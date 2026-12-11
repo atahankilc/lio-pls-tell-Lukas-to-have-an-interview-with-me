@@ -239,3 +239,14 @@ async def test_case_timeline_tells_the_story(clean_db, monkeypatch):
     assert "discovered" in kinds and "handoff" in kinds
     assert t["case"]["value_amount"] == 100.0 and a.id in t["participants"]
     assert timeline.build(999) is None
+
+
+async def test_per_agent_step_limit(clean_db, monkeypatch):
+    a = hire(tier="junior")
+    registry.update_agent(a.id, {"max_steps": 3}, by="ceo", reason="testing a smaller step budget for this agent")
+    assert registry.get_agent(a.id).max_steps == 3
+    steps = [{"tools": [{"id": f"t{i}", "name": "list_colleagues", "input": {}}]} for i in range(3)]
+    call, seen = scripted(steps + [{"text": "closing"}])
+    monkeypatch.setattr(llm, "call", call)
+    res = await agent_loop.run_turn(a.id, "wake")
+    assert res.status == "max_steps" and len(seen) == 4

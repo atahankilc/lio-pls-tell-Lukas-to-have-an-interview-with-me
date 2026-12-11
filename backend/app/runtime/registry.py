@@ -13,7 +13,7 @@ from app.core import events
 from app.core.db import session
 from app.core.models import Agent, AgentVersion
 
-CONFIG_FIELDS = ("name", "title", "role", "system_prompt", "tier", "model", "effort", "tools", "duties",
+CONFIG_FIELDS = ("name", "title", "role", "system_prompt", "tier", "model", "effort", "max_steps", "tools", "duties",
                  "scope", "manager_id", "appearance")
 TIERS = ("senior", "mid", "junior")
 
@@ -28,6 +28,7 @@ class AgentSpec(BaseModel):
     tier: str = Field(default="mid", description="senior | mid | junior")
     model: str | None = Field(default=None, description='Optional "provider:model" override of the tier')
     effort: str | None = Field(default=None, description="low | medium | high")
+    max_steps: int | None = Field(default=None, description="Tool steps per turn; None means the tier default")
     tools: list[str] = Field(default_factory=list, description="Names of tools it may call")
     duties: list[dict] = Field(default_factory=list, description='Standing work: [{"instruction": str, "every_minutes": int}]')
     scope: dict = Field(default_factory=dict, description='What it is responsible for, e.g. {"customer": "acme"}')
@@ -42,7 +43,7 @@ def snapshot(a: Agent) -> dict:
 
 def public(a: Agent) -> dict:
     return {"id": a.id, "name": a.name, "title": a.title, "role": a.role, "tier": a.tier, "model": a.model,
-            "effort": a.effort, "status": a.status, "location": a.location, "activity": a.activity,
+            "effort": a.effort, "max_steps": a.max_steps, "status": a.status, "location": a.location, "activity": a.activity,
             "manager_id": a.manager_id, "scope": a.scope, "appearance": a.appearance, "version": a.version}
 
 

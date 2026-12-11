@@ -84,7 +84,7 @@ class TurnResult:
 
 def _config(a: Agent, override: dict | None) -> dict:
     cfg = {"system_prompt": a.system_prompt, "tier": a.tier, "model": a.model, "effort": a.effort,
-           "tools": list(a.tools or []), "scope": dict(a.scope or {})}
+           "max_steps": a.max_steps, "tools": list(a.tools or []), "scope": dict(a.scope or {})}
     if override:
         cfg.update({k: v for k, v in override.items() if k in cfg})
     return cfg
@@ -320,7 +320,7 @@ async def run_turn(agent_id: str, trigger: str = "wake", *, messages: list[Messa
             if tr is not None:
                 res.trace_id = getattr(tr, "trace_id", None)
                 trace_url = getattr(tr, "url", None)
-            max_steps = MAX_STEPS.get(cfg["tier"], 20)
+            max_steps = cfg.get("max_steps") or MAX_STEPS.get(cfg["tier"], 20)
             for step in range(max_steps):
                 _shorten_old_results(convo)
                 r = await llm.call(model=model, system=system, messages=convo, tools=tool_defs, name="agent-step",

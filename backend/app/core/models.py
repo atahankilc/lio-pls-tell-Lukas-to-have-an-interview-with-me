@@ -42,6 +42,7 @@ class Agent(Base):
     tier: Mapped[str] = mapped_column(String(16), default="mid")  # senior | mid | junior
     model: Mapped[str | None] = mapped_column(String(100), nullable=True)  # "provider:model" override of the tier
     effort: Mapped[str | None] = mapped_column(String(16), nullable=True)  # low | medium | high
+    max_steps: Mapped[int | None] = mapped_column(Integer, nullable=True)  # None: the tier default
     tools: Mapped[list] = mapped_column(Json, default=list)  # tool names this agent may call
     duties: Mapped[list] = mapped_column(Json, default=list)  # [{"instruction": str, "every_minutes": int}]
     scope: Mapped[dict] = mapped_column(Json, default=dict)  # e.g. {"customer": "acme", "supplier": "..."}
