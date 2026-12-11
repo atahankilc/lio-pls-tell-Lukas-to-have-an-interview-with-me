@@ -49,6 +49,7 @@ class TurnStat:
     source: str = "local"  # local | langfuse | both
     input_text: str = ""
     summary: str = ""
+    tool_log: list | None = None  # [{"name", "input", "ok", "result"}] from the turn log, when there is one
 
 
 def clear_cache() -> None:
@@ -87,7 +88,9 @@ def collect_turns(agent_id: str | None = None, since: datetime | None = None, un
                 status=t.status, started_at=t.started_at, latency_s=latency, cost_usd=t.cost_usd or 0.0,
                 input_tokens=t.input_tokens, output_tokens=t.output_tokens, llm_calls=t.llm_calls,
                 tool_calls=t.tool_calls, tool_errors=t.tool_errors, trace_id=t.trace_id, turn_id=t.id,
-                input_text=t.input_text or "", summary=t.summary or "")
+                input_text=t.input_text or "", summary=t.summary or "",
+                # An empty log on a turn that made tool calls is a row from before the log existed.
+                tool_log=list(t.tool_call_log or []) if (t.tool_call_log or not t.tool_calls) else None)
     data = _lf_window(agent_id, since, until)
     want_synthetic = bool(agent_id and agent_id.startswith(lf.SYNTHETIC_PREFIX))
     for lt in data["turns"]:
@@ -386,5 +389,6 @@ def review_dict(r: Review) -> dict:
 
 def turn_dict(t: TurnStat) -> dict:
     d = asdict(t)
+    d.pop("tool_log", None)
     d["started_at"] = t.started_at.isoformat() if t.started_at else None
     return d

@@ -11,14 +11,15 @@ from app.runtime.registry import AgentSpec
 
 
 def obs(trace_id, type, name, *, user_id="a1", level="DEFAULT", cost=None, usage=None, metadata=None, tags=None,
-        start=None, latency=None, input=None, output=None, version=None, environment="default"):
+        start=None, latency=None, input=None, output=None, version=None, environment="default",
+        trace_name="agent-turn"):
     start = start or datetime.now(UTC) - timedelta(minutes=5)
     return SimpleNamespace(
         id=f"{trace_id}-{name}-{id(object())}", trace_id=trace_id, parent_observation_id=None, type=type, name=name,
         level=level, status_message=None, version=version, environment=environment, user_id=user_id, session_id=None,
         is_root_observation=name == "agent-turn", start_time=start, end_time=start + timedelta(seconds=latency or 1),
         latency=latency, model="m", usage_details=usage or {}, cost_details=None, total_cost=cost,
-        metadata=metadata or {}, tags=tags or [], trace_name="agent-turn", input=input, output=output)
+        metadata=metadata or {}, tags=tags or [], trace_name=trace_name, input=input, output=output)
 
 
 def turn_trace(trace_id, agent_id="a1", version=1, tier="mid", cost=0.1, tool_errors=0, trigger="duty", tools=None,
@@ -133,3 +134,19 @@ def add_turn(agent_id, *, version=1, cost=0.1, tier="mid", status="ok", tool_cal
         s.add(t)
         s.flush()
         return t.id
+
+
+async def fake_run_experiment(self, *, name, run_name, data, task, evaluators, **_):
+    """Mimics the SDK runner: task per item, then item evaluators."""
+    results = []
+    for item in data:
+        output = await task(item=item)
+        evs = []
+        for ev in evaluators:
+            evs.extend(await ev(input=item.input, output=output, expected_output=item.expected_output, metadata=item.metadata))
+        results.append(SimpleNamespace(item=item, output=output, evaluations=evs, trace_id="exp-trace"))
+    self.calls.append(("experiment", run_name, len(data)))
+    return SimpleNamespace(item_results=results, experiment_url=f"https://langfuse.test/experiments/{run_name}")
+
+
+FakeLangfuse._run_experiment_async = fake_run_experiment

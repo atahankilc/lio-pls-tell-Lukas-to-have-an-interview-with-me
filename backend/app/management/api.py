@@ -50,6 +50,14 @@ def get_budget():
     return performance.budget()
 
 
+@router.get("/changes")
+def get_changes(agent_id: str | None = None, problem: str | None = None, limit: int = 20):
+    """Improvement attempts with predicted and observed effect, newest first."""
+    from app.management import changes
+
+    return {"problems": changes.known_problems(), "attempts": changes.history(agent_id, problem, min(limit, 50))}
+
+
 @router.get("/experiments")
 def get_experiments(agent_id: str | None = None, limit: int = 20):
     return experiments.list_records(agent_id, min(limit, 100))

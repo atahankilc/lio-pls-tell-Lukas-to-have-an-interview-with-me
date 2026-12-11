@@ -1,8 +1,10 @@
 """Mail routes for the UI."""
 from fastapi import APIRouter, HTTPException, Query
+from pydantic import BaseModel
 
 from app.mail import service
 from app.mail.config import cfg
+from app.mail.provider import MailProviderError
 
 router = APIRouter(prefix="/api/mail", tags=["mail"])
 
@@ -26,4 +28,41 @@ def thread(thread_id: int):
 def status():
     inbox = service.inbox_for(None)
     return {"dry_run": cfg.dry_run, "provider_ready": service.get_provider() is not None,
-            "inbox": inbox.address if inbox else None, "daily_cap": cfg.daily_cap}
+            "inbox": inbox.address if inbox else None, "daily_cap": cfg.daily_cap,
+            "require_approval": cfg.require_approval, "pending_drafts": len(service.list_drafts("pending"))}
+
+
+@router.get("/drafts")
+def drafts(status: str | None = "pending", limit: int = Query(100, le=500)):
+    """Outgoing mail waiting for a human. `status=` (empty) lists all."""
+    return [service.draft_dict(d) for d in service.list_drafts(status or None, limit)]
+
+
+@router.get("/drafts/{draft_id}")
+def draft(draft_id: int):
+    d = service.get_draft(draft_id)
+    if d is None:
+        raise HTTPException(404, "no such draft")
+    return service.draft_dict(d)
+
+
+class Decision(BaseModel):
+    status: str  # approved | rejected
+    note: str = ""
+    by: str = "human"
+
+
+@router.post("/drafts/{draft_id}/decide")
+async def decide(draft_id: int, body: Decision):
+    """Approve (the mail is sent now) or reject a draft."""
+    if body.status not in ("approved", "rejected"):
+        raise HTTPException(422, "status must be approved or rejected")
+    if service.get_draft(draft_id) is None:
+        raise HTTPException(404, "no such draft")
+    try:
+        d = await service.decide_draft(draft_id, approve=body.status == "approved", by=body.by, note=body.note)
+    except service.MailRefused as e:
+        raise HTTPException(409, str(e)) from e
+    except MailProviderError as e:
+        raise HTTPException(502, str(e)) from e
+    return service.draft_dict(d)

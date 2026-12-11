@@ -19,9 +19,16 @@ from app.core.db import Base, create_all, engine  # noqa: E402
 @pytest.fixture(scope="session", autouse=True)
 def _tables():
     assert engine.url.database.endswith("_test"), "tests must run against a *_test database"
+    # Several sessions share this database. Let one pytest run at a time: the others wait.
+    import fcntl
+    import tempfile
+    lock = open(os.path.join(tempfile.gettempdir(), f"{engine.url.database}.pytest.lock"), "w")  # noqa: SIM115
+    fcntl.flock(lock, fcntl.LOCK_EX)
     import app.main  # noqa: F401  (imports every module so all tables are registered)
     create_all()
     yield
+    fcntl.flock(lock, fcntl.LOCK_UN)
+    lock.close()
 
 
 @pytest.fixture

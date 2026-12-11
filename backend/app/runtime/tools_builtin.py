@@ -80,14 +80,21 @@ async def kb_write(ctx: ToolContext, args: KbWriteArgs) -> str:
 class SendMessageArgs(BaseModel):
     to: str = Field(description='A colleague\'s id (see list_colleagues), or "human" for the person running the company')
     body: str = Field(description="What you want to tell or ask. They only see this text, so include what they need.")
-    kind: str = Field(default="chat", description="chat | task (you are handing over work) | report (you are reporting a result)")
+    kind: str = Field(default="chat", description=(
+        "task: you hand over work or need an answer; wakes the recipient now. "
+        "chat: a question or conversation; wakes the recipient now. "
+        "report: a result or status update; does NOT wake anyone, the recipient reads it at their next turn. "
+        "Use report for anything that needs no action now."))
 
 
 @tool("send_message", "Send a message to a colleague or to the human. This is how work moves between people here: hand "
-      "over a task, ask a question, report a result. The recipient is woken by it.", SendMessageArgs, mutating=True)
+      "over a task, ask a question, report a result. task and chat wake the recipient; report waits for their next "
+      "turn.", SendMessageArgs, mutating=True)
 async def send_message(ctx: ToolContext, args: SendMessageArgs) -> str:
     if args.to == ctx.agent_id:
         raise ToolError("you cannot message yourself; use remember for notes")
+    if args.kind not in ("task", "chat", "report"):
+        raise ToolError("kind must be task, chat or report")
     if args.to != "human":
         with session() as s:
             a = s.get(Agent, args.to)

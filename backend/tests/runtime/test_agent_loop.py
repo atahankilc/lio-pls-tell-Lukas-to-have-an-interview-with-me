@@ -116,3 +116,25 @@ async def test_registry_versions_and_fire(clean_db):
     registry.fire_agent(a.id, by="ceo", reason="no longer needed")
     assert registry.list_agents() == []
     assert await agent_loop.run_turn(a.id, "wake") is None
+
+
+async def test_step_limit_still_ends_with_a_closing_note(clean_db, monkeypatch):
+    a = hire(tier="junior")
+    n = agent_loop.MAX_STEPS["junior"]
+    steps = [{"tools": [{"id": f"t{i}", "name": "list_colleagues", "input": {}}]} for i in range(n)]
+    call, seen = scripted(steps + [{"text": "Ran out of steps; next I would check X."}])
+    monkeypatch.setattr(llm, "call", call)
+    res = await agent_loop.run_turn(a.id, "wake")
+    assert res.status == "max_steps" and res.summary.startswith("Ran out of steps")
+    assert len(seen) == n + 1
+    assert "step limit reached" in seen[-1]["messages"][-1]["content"][-1]["text"]
+    assert any("3 steps left" in b.get("text", "") for m in seen[-1]["messages"] if isinstance(m["content"], list) for b in m["content"])
+
+
+def test_reports_do_not_wake_but_ride_along(clean_db):
+    a = hire()
+    messaging.send_message("someone", a.id, "FYI: done.", kind="report")
+    assert messaging.has_wake(a.id) is False
+    messaging.send_message("human", a.id, "Please look at case 1.", kind="task")
+    assert messaging.has_wake(a.id) is True
+    assert [m.kind for m in messaging.unread(a.id)] == ["report", "task"]

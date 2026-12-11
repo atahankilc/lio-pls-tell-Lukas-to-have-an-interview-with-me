@@ -16,6 +16,7 @@ from app.core import events
 from app.core.db import session
 from app.core.models import Agent, AgentVersion
 from app.core.tools import ToolContext, ToolError, all_tools, tool
+from app.management import changes as change_log
 from app.management import evaluators as evals
 from app.management import experiments, guardrails, performance
 from app.management.models import Review
@@ -26,7 +27,7 @@ from app.runtime.tools_builtin import BASE_TOOLS
 MANAGEMENT_TOOLS = [
     "team_performance", "agent_performance", "compare_versions", "budget_status", "list_team", "hire_agent",
     "update_agent", "fire_agent", "list_available_tools", "list_evaluators", "create_evaluator", "update_evaluator",
-    "run_evaluators", "build_dataset", "run_experiment", "record_review",
+    "run_evaluators", "build_dataset", "run_experiment", "record_review", "change_history",
 ]
 MEASURED_FIELDS = ("system_prompt", "tier", "model", "effort")  # changes whose effect needs time to show
 
@@ -42,12 +43,36 @@ def _agent(agent_id: str) -> Agent:
     return a
 
 
-async def _snapshot_line(agent_id: str) -> str:
+PREDICTION_FIELDS = ("expected_effect", "expected_metric", "expected_direction", "problem")
+
+
+async def _snapshot(agent_id: str) -> dict | None:
     try:
-        snap = await asyncio.to_thread(performance.snapshot, agent_id)
-        return performance.snapshot_line(snap)
-    except Exception as e:  # the decision still goes through; the record says the numbers were missing
-        return f"metrics unavailable ({type(e).__name__})"
+        return await asyncio.to_thread(performance.snapshot, agent_id)
+    except Exception:  # the decision still goes through; the record says the numbers were missing
+        return None
+
+
+def _require_prediction(args) -> str:
+    expected = (args.expected_effect or "").strip()
+    if len(expected) < 15:
+        raise ToolError("Say what you expect this to do before you do it (expected_effect): which numbers should move, "
+                        "which should stay. The prediction is checked against the measurements at the next review.")
+    if args.expected_direction and args.expected_direction not in change_log.DIRECTIONS:
+        raise ToolError(f"expected_direction must be one of {change_log.DIRECTIONS}")
+    return expected
+
+
+async def _earlier_attempts(problem: str | None, this_agent: str) -> str:
+    """What was tried before against the same problem, on any agent, with how it turned out."""
+    label = change_log.problem_label(problem)
+    if not label:
+        return ""
+    past = [p for p in await asyncio.to_thread(change_log.history, None, label, 6)]
+    past = past[1:]  # the newest one is the attempt just recorded
+    if not past:
+        return f" This is the first recorded attempt at problem {label!r}."
+    return f" Earlier attempts at problem {label!r}: " + _json(past)
 
 
 # --------------------------------------------------------------------------- reading
@@ -80,6 +105,7 @@ async def agent_performance(ctx: ToolContext, args: AgentPerformanceArgs) -> str
     report = await asyncio.to_thread(performance.agent_report, args.agent_id, args.version, args.window_hours)
     report["recent_failures"] = _recent_failures(args.agent_id)
     report["since_last_review"] = await asyncio.to_thread(performance.since_last_review, args.agent_id)
+    report["past_changes"] = await asyncio.to_thread(change_log.history, args.agent_id, None, 4)
     with session() as s:
         report["history"] = [{"version": v.version, "by": v.changed_by, "at": v.created_at.isoformat(),
                               "reason": v.reason[:300]} for v in s.scalars(
@@ -149,6 +175,14 @@ async def list_available_tools(ctx: ToolContext, args: NoArgs) -> str:
 class HireArgs(AgentSpec):
     reason: str = Field(description="Why the company needs this hire now, citing the evidence (a gap, a workload, a "
                                     "colleague's request, numbers)")
+    expected_effect: str = Field(description="Your prediction, made now, before it is tried: what will change and what "
+                                             'will stay the same, e.g. "cost per turn down by about half, finding_supported '
+                                             'unchanged". It is checked against the measurements later.')
+    expected_metric: str | None = Field(default=None, description="The one metric that decides whether this worked: "
+                                        "cost_per_turn_usd, latency_avg_s, tool_error_rate, or a score name")
+    expected_direction: str | None = Field(default=None, description="Where you expect that metric to go: up | down | same")
+    problem: str | None = Field(default=None, description="Short snake_case label of the recurring problem this addresses, "
+                                "e.g. unsupported_findings. Reuse a label from change_history when it is the same problem.")
 
 
 @tool("hire_agent", "Hire a new agent. You write the whole spec: who it is and how it works (system_prompt), its tier, "
@@ -156,11 +190,12 @@ class HireArgs(AgentSpec):
       "acts when it gets a message or a duty is due, so send it its first task afterwards.", HireArgs, mutating=True)
 async def hire_agent(ctx: ToolContext, args: HireArgs) -> str:
     reason = guardrails.require_reason(args.reason)
+    expected = _require_prediction(args)
     guardrails.check_headcount()
     if len(args.system_prompt.strip()) < 80:
         raise ToolError("The system prompt is the hire's whole understanding of its job. Write who it is, what it owns, "
                         "how it works and what good looks like.")
-    spec = AgentSpec(**args.model_dump(exclude={"reason"}))
+    spec = AgentSpec(**args.model_dump(exclude={"reason", *PREDICTION_FIELDS}))
     if spec.manager_id is None:
         spec.manager_id = ctx.agent_id
     known = all_tools()
@@ -170,6 +205,10 @@ async def hire_agent(ctx: ToolContext, args: HireArgs) -> str:
     except ValueError as e:
         raise ToolError(str(e)) from e
     note = f" Note: these tools do not exist (yet) and will be ignored: {unknown}." if unknown else ""
+    change_log.record(agent_id=a.id, kind="hire", by=ctx.agent_id, reason=reason, expected_effect=expected, to_version=1,
+                      changes={"role": [None, a.role], "tier": [None, a.tier]}, problem=args.problem,
+                      expected_metric=args.expected_metric, expected_direction=args.expected_direction)
+    note += await _earlier_attempts(args.problem, a.id)
     return f"Hired {a.name} as {a.title}: id {a.id}, tier {a.tier}, version 1.{note} Send {a.id} a task to get it started."
 
 
@@ -179,6 +218,14 @@ class UpdateAgentArgs(BaseModel):
                                       "Allowed: name, title, role, system_prompt, tier, model, effort, tools, duties, scope, "
                                       'manager_id, appearance, status ("active" | "paused")')
     reason: str = Field(description="Why, citing the numbers that led to it")
+    expected_effect: str = Field(description="Your prediction, made now, before it is tried: what will change and what "
+                                             'will stay the same, e.g. "cost per turn down by about half, finding_supported '
+                                             'unchanged". It is checked against the measurements later.')
+    expected_metric: str | None = Field(default=None, description="The one metric that decides whether this worked: "
+                                        "cost_per_turn_usd, latency_avg_s, tool_error_rate, or a score name")
+    expected_direction: str | None = Field(default=None, description="Where you expect that metric to go: up | down | same")
+    problem: str | None = Field(default=None, description="Short snake_case label of the recurring problem this addresses, "
+                                "e.g. unsupported_findings. Reuse a label from change_history when it is the same problem.")
 
 
 @tool("update_agent", "Change an agent's config: demote or promote its tier, rewrite its system prompt, change its "
@@ -187,6 +234,7 @@ class UpdateAgentArgs(BaseModel):
       UpdateAgentArgs, mutating=True)
 async def update_agent(ctx: ToolContext, args: UpdateAgentArgs) -> str:
     reason = guardrails.require_reason(args.reason)
+    expected = _require_prediction(args)
     a = _agent(args.agent_id)
     if a.status == "fired":
         raise ToolError(f"{a.id} was fired; hire a new agent instead.")
@@ -198,7 +246,9 @@ async def update_agent(ctx: ToolContext, args: UpdateAgentArgs) -> str:
     if "status" in args.changes and args.changes["status"] not in ("active", "paused"):
         raise ToolError('status can be "active" or "paused"; use fire_agent to fire.')
     before = a.version
-    measured = await _snapshot_line(a.id)
+    described = change_log.describe_changes(a, args.changes)
+    snap = await _snapshot(a.id)
+    measured = performance.snapshot_line(snap) if snap else "metrics unavailable"
     try:
         updated = registry.update_agent(a.id, args.changes, by=ctx.agent_id,
                                         reason=f"{reason} [measured at decision: {measured}]")
@@ -206,8 +256,13 @@ async def update_agent(ctx: ToolContext, args: UpdateAgentArgs) -> str:
         raise ToolError(str(e)) from e
     if updated.version == before:
         return f"Nothing changed: {a.id} already has these values."
+    change_log.record(agent_id=a.id, kind="update", by=ctx.agent_id, reason=reason, expected_effect=expected,
+                      from_version=before, to_version=updated.version, changes=described, problem=args.problem,
+                      expected_metric=args.expected_metric, expected_direction=args.expected_direction,
+                      measured_before=snap or {})
     return (f"{a.id} is now version {updated.version} ({', '.join(sorted(args.changes))} changed). Before: {measured}. "
-            f"Check the effect later with compare_versions({a.id}, {before}, {updated.version}).")
+            f"Your prediction is recorded: {expected!r}. Check it later with agent_performance({a.id}) or "
+            f"compare_versions({a.id}, {before}, {updated.version})." + await _earlier_attempts(args.problem, a.id))
 
 
 class FireAgentArgs(BaseModel):
@@ -223,8 +278,11 @@ async def fire_agent(ctx: ToolContext, args: FireAgentArgs) -> str:
     if a.status == "fired":
         return f"{a.id} was already fired."
     guardrails.check_fire(ctx.agent_id, a)
-    measured = await _snapshot_line(a.id)
+    snap = await _snapshot(a.id)
+    measured = performance.snapshot_line(snap) if snap else "metrics unavailable"
     registry.fire_agent(a.id, by=ctx.agent_id, reason=f"{reason} [measured at decision: {measured}]")
+    change_log.record(agent_id=a.id, kind="fire", by=ctx.agent_id, reason=reason, expected_effect="", from_version=a.version,
+                      changes={"status": [a.status, "fired"]}, measured_before=snap or {})
     return f"{a.id} ({a.title}) has been fired. Last numbers: {measured}."
 
 
@@ -327,18 +385,22 @@ class RunExperimentArgs(BaseModel):
     dataset: str | None = Field(default=None, description="Langfuse dataset name; default is the agent's own")
     limit: int = Field(default=10, ge=1, le=25, description="Items to replay. Each is replayed twice (live and candidate)")
     include_baseline: bool = Field(default=True, description="Also replay with the live config, for a fair comparison")
+    split: str = Field(default="all", description='Which items: "all", or one of two fixed halves, "dev" and "holdout". '
+                                                  "When you rewrite a prompt after looking at failures, tune it on dev and "
+                                                  "confirm it once on holdout, which the tuning never saw.")
 
 
 @tool("run_experiment", "Try a config change before making it: replay real past inputs of an agent with its live "
       "config and with your candidate, without touching the live agent or the outside world, score both with the "
-      "evaluators and get cost and quality side by side. This costs model calls for every item, twice; keep the limit "
-      "small.", RunExperimentArgs, mutating=True)
+      "evaluators and get cost and quality side by side. The result lists the items used and flags those an earlier "
+      "experiment already replayed. This costs model calls for every item, twice; keep the limit small.", RunExperimentArgs, mutating=True)
 async def run_experiment(ctx: ToolContext, args: RunExperimentArgs) -> str:
     _agent(args.agent_id)
     ctx.set_state(activity=f"Testing a config change for {args.agent_id}")
     try:
         result = await experiments.run_experiment(args.agent_id, args.candidate_changes, args.dataset, limit=args.limit,
-                                                  include_baseline=args.include_baseline, by=ctx.agent_id)
+                                                  include_baseline=args.include_baseline, by=ctx.agent_id,
+                                                  split=args.split)
     except ValueError as e:
         raise ToolError(str(e)) from e
     return _json(result)
@@ -375,4 +437,22 @@ async def record_review(ctx: ToolContext, args: RecordReviewArgs) -> str:
     out = {"review_id": rid, "recorded_for": f"{a.id} v{a.version}"}
     if previous:
         out["since_previous_review"] = previous
+    past = await asyncio.to_thread(change_log.history, a.id, None, 4)
+    if past:
+        out["past_changes_predicted_vs_observed"] = past
     return _json(out)
+
+
+class ChangeHistoryArgs(BaseModel):
+    problem: str | None = Field(default=None, description="Only attempts at this recurring problem (label), on any agent")
+    agent_id: str | None = Field(default=None, description="Only changes to this agent")
+    limit: int = Field(default=6, ge=1, le=20)
+
+
+@tool("change_history", "The company's memory of improvement attempts: every hire, config change and firing with why it "
+      "was made, what it was predicted to do, and what the measurements showed afterwards, including attempts that made "
+      "things worse or were reverted. Filter by a recurring problem to see what was already tried against it, on any "
+      "agent, before trying again. Also lists the problem labels in use.", ChangeHistoryArgs)
+async def change_history(ctx: ToolContext, args: ChangeHistoryArgs) -> str:
+    attempts = await asyncio.to_thread(change_log.history, args.agent_id, args.problem, args.limit)
+    return _json({"problems_seen": change_log.known_problems(), "attempts": attempts})

@@ -68,6 +68,9 @@ def check_fire(actor: str, agent: Agent) -> None:
     if agent.id == actor:
         raise ToolError("You cannot fire yourself.")
     with session() as s:
+        me = s.get(Agent, actor)
+        if me is not None and me.manager_id == agent.id:
+            raise ToolError("You cannot fire your own manager.")
         same_role = s.scalar(select(func.count()).select_from(Agent).where(
             Agent.role == agent.role, Agent.status == "active", Agent.id != agent.id))
         open_cases = s.scalar(select(func.count()).select_from(Case).where(

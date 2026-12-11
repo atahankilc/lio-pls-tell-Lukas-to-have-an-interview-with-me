@@ -1,0 +1,289 @@
+/* Connects the backend to the scene.
+
+   Live: load what exists, fold the event history into the state, then follow the
+   stream and hand each event to the scene. Replay: play the same history from the
+   first event at 1x to 60x through the same reducer and the same scene. */
+import { API_URL, allEvents, api, type WorldEvent } from "./api";
+import type { World } from "./scene/World";
+import { emptyState, fold, reduce, seedAgents, seedApprovals, seedCases, seedPlaces, type WorldState } from "./state";
+
+export type Link = "connecting" | "open" | "lost";
+
+export interface ReplayInfo {
+  loading: boolean;
+  playing: boolean;
+  speed: number;
+  index: number;
+  total: number;
+  ts: string | null;
+}
+
+export interface Snapshot {
+  state: WorldState;
+  link: Link;
+  ready: boolean;
+  replay: ReplayInfo | null;
+}
+
+export const SPEEDS = [1, 4, 16, 60];
+const MAX_GAP = 4; // seconds: longer silences in the history are cut to this
+
+class Director {
+  private live = emptyState();
+  private view = this.live;
+  private link: Link = "connecting";
+  private ready = false;
+  private world: World | null = null;
+  private source: EventSource | null = null;
+  private retry = 0;
+  private stale = false;
+  private listeners = new Set<() => void>();
+  private eventListeners = new Set<(e: WorldEvent) => void>();
+  private snapshot: Snapshot = { state: this.view, link: this.link, ready: false, replay: null };
+  private pending = false;
+  private started = false;
+
+  // replay
+  private rp: { events: WorldEvent[]; at: number[]; base: WorldState; index: number; clock: number; speed: number; playing: boolean; loading: boolean } | null = null;
+  private rpRaf = 0;
+  private rpLast = 0;
+
+  subscribe = (fn: () => void) => {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  };
+  getSnapshot = () => this.snapshot;
+  onEvent(fn: (e: WorldEvent) => void) {
+    this.eventListeners.add(fn);
+    return () => {
+      this.eventListeners.delete(fn);
+    };
+  }
+
+  private publish() {
+    if (this.pending) return;
+    this.pending = true;
+    requestAnimationFrame(() => {
+      this.pending = false;
+      const r = this.rp;
+      this.snapshot = {
+        state: this.view,
+        link: this.link,
+        ready: this.ready,
+        replay: r
+          ? { loading: r.loading, playing: r.playing, speed: r.speed, index: r.index, total: r.events.length, ts: r.events[Math.max(0, r.index - 1)]?.ts ?? null }
+          : null,
+      };
+      for (const fn of this.listeners) fn();
+    });
+  }
+
+  attach(world: World) {
+    this.world = world;
+    world.snap(this.view);
+    world.setSpeed(this.rp ? Math.min(this.rp.speed, 16) : 1);
+  }
+  detach(world: World) {
+    if (this.world === world) this.world = null;
+  }
+
+  start() {
+    if (this.started) return;
+    this.started = true;
+    document.addEventListener("visibilitychange", this.onVisible);
+    void this.boot();
+  }
+
+  private onVisible = () => {
+    if (!document.hidden && this.stale && !this.rp) {
+      this.stale = false;
+      this.world?.snap(this.live);
+    }
+  };
+
+  private async boot() {
+    this.link = "connecting";
+    this.publish();
+    try {
+      const [world, agents, cases, approvals, history] = await Promise.all([
+        api.world(),
+        api.agents(),
+        api.cases(),
+        api.approvals().catch(() => []),
+        allEvents(0),
+      ]);
+      let s = seedPlaces(emptyState(), world.places);
+      s = fold(s, history);
+      s = seedAgents(s, agents);
+      s = seedCases(s, cases);
+      s = seedApprovals(s, approvals);
+      this.live = s;
+      this.ready = true;
+      if (!this.rp) {
+        this.view = s;
+        this.world?.snap(s);
+      }
+      api.runtimeStatus().then(
+        (st) => {
+          if (this.live.running === null) {
+            this.live = { ...this.live, running: st.running };
+            if (!this.rp) this.view = this.live;
+            this.publish();
+          }
+        },
+        () => {},
+      );
+      this.listen();
+    } catch {
+      this.link = "lost";
+      this.retry = window.setTimeout(() => void this.boot(), 2500);
+    }
+    this.publish();
+  }
+
+  private listen() {
+    this.source?.close();
+    const src = new EventSource(`${API_URL}/api/events/stream?after=${this.live.lastId}`);
+    this.source = src;
+    src.onopen = () => {
+      this.link = "open";
+      this.publish();
+    };
+    src.onmessage = (m) => {
+      let e: WorldEvent;
+      try {
+        e = JSON.parse(m.data);
+      } catch {
+        return;
+      }
+      this.take(e);
+    };
+    src.onerror = () => {
+      // reconnect ourselves, from the last event we have seen
+      src.close();
+      if (this.source !== src) return;
+      this.link = "lost";
+      this.publish();
+      clearTimeout(this.retry);
+      this.retry = window.setTimeout(() => this.listen(), 1500);
+    };
+  }
+
+  private take(e: WorldEvent) {
+    if (typeof e?.id !== "number" || e.id <= this.live.lastId) return;
+    const before = this.live;
+    this.live = reduce(before, e);
+    for (const fn of this.eventListeners) fn(e);
+    if (this.rp) return;
+    this.view = this.live;
+    if (document.hidden) this.stale = true;
+    else this.world?.apply(e, before, this.live);
+    this.publish();
+  }
+
+  /* ---------- replay ---------- */
+
+  async startReplay() {
+    if (this.rp) return;
+    const base = (() => {
+      const keep = Object.values(this.live.places).filter((p) => p.kind === "hq" || p.kind === "archive" || p.kind === "customer");
+      return seedPlaces(emptyState(), keep);
+    })();
+    this.rp = { events: [], at: [], base, index: 0, clock: 0, speed: 16, playing: false, loading: true };
+    this.view = base;
+    this.world?.snap(base);
+    this.world?.setSpeed(16);
+    this.publish();
+    try {
+      const events = await allEvents(0);
+      if (!this.rp) return;
+      const at: number[] = [];
+      let clock = 0.6, prev = 0;
+      for (const e of events) {
+        const ms = Date.parse(e.ts);
+        if (prev) clock += Math.min(MAX_GAP, Math.max(0, (ms - prev) / 1000));
+        prev = ms || prev;
+        at.push(clock);
+      }
+      Object.assign(this.rp, { events, at, loading: false, playing: events.length > 0 });
+      this.rpLast = performance.now();
+      this.rpRaf = requestAnimationFrame(this.tick);
+    } catch {
+      this.exitReplay();
+    }
+    this.publish();
+  }
+
+  private tick = (now: number) => {
+    const r = this.rp;
+    if (!r) return;
+    this.rpRaf = requestAnimationFrame(this.tick);
+    const dt = Math.min(0.1, (now - this.rpLast) / 1000);
+    this.rpLast = now;
+    if (!r.playing) return;
+    r.clock += dt * r.speed;
+    let moved = false;
+    while (r.index < r.events.length && r.at[r.index] <= r.clock) {
+      const e = r.events[r.index++];
+      const before = this.view;
+      this.view = reduce(before, e);
+      if (!document.hidden) this.world?.apply(e, before, this.view);
+      else this.stale = true;
+      moved = true;
+    }
+    if (r.index >= r.events.length) r.playing = false;
+    if (moved || !r.playing) this.publish();
+  };
+
+  toggleReplay() {
+    const r = this.rp;
+    if (!r || r.loading) return;
+    if (r.index >= r.events.length) return this.seek(0, true);
+    r.playing = !r.playing;
+    this.publish();
+  }
+
+  setSpeed(x: number) {
+    if (!this.rp) return;
+    this.rp.speed = x;
+    this.world?.setSpeed(Math.min(x, 16));
+    this.publish();
+  }
+
+  /** Jump to a point in the history (0..1): fold up to it and put the scene there. */
+  seek(frac: number, play = false) {
+    const r = this.rp;
+    if (!r || r.loading) return;
+    const index = Math.round(Math.min(1, Math.max(0, frac)) * r.events.length);
+    r.index = index;
+    r.clock = index > 0 ? r.at[index - 1] : 0;
+    this.view = fold(r.base, r.events.slice(0, index));
+    this.world?.snap(this.view);
+    if (play) r.playing = true;
+    this.publish();
+  }
+
+  exitReplay() {
+    cancelAnimationFrame(this.rpRaf);
+    this.rp = null;
+    this.view = this.live;
+    this.world?.setSpeed(1);
+    this.world?.snap(this.live);
+    this.publish();
+  }
+
+  /* ---------- the clock of the real company ---------- */
+
+  async setRunning(run: boolean) {
+    try {
+      const st = run ? await api.resume() : await api.pause();
+      this.live = { ...this.live, running: !!st.running };
+      if (!this.rp) this.view = this.live;
+      this.publish();
+    } catch {
+      /* the status stays as it was */
+    }
+  }
+}
+
+export const director = new Director();

@@ -3,9 +3,15 @@ from pydantic import BaseModel, Field
 
 from app.core.tools import ToolContext, ToolError, tool
 from app.mail import service
+from app.mail.models import MailDraft
 from app.mail.provider import MailProviderError
 
 READ_LIMIT = 4000
+
+
+def _queued(d: MailDraft) -> str:
+    return (f"NOT sent yet: stored as draft #{d.id} for {d.to_name or d.to_address}. A human reviews outgoing mail; "
+            "you will be told when it is approved and sent, or rejected. Do not write it again; go on with other work.")
 
 
 class SendEmailArgs(BaseModel):
@@ -26,12 +32,15 @@ class SendEmailArgs(BaseModel):
       SendEmailArgs, mutating=True)
 async def send_email(ctx: ToolContext, args: SendEmailArgs) -> str:
     try:
-        t, m = await service.send_email(
+        res = await service.send_email(
             agent_id=ctx.agent_id, customer_id=ctx.customer_id, to=args.to, subject=args.subject, body=args.body,
             to_name=args.to_name, party_kind=args.party_kind, party_key=args.party_key,
             case_id=args.case_id if args.case_id is not None else ctx.case_id)
     except (service.MailRefused, MailProviderError) as e:
         raise ToolError(str(e)) from e
+    if isinstance(res, MailDraft):
+        return _queued(res)
+    t, m = res
     note = " (dry run: stored, not delivered; no reply will come)" if m.dry_run else ""
     return f"sent{note}: email thread #{t.id} to {t.counterpart_name or t.counterpart_address}. You will be woken on reply."
 
@@ -45,9 +54,12 @@ class ReplyEmailArgs(BaseModel):
       ReplyEmailArgs, mutating=True)
 async def reply_email(ctx: ToolContext, args: ReplyEmailArgs) -> str:
     try:
-        t, m = await service.reply_email(agent_id=ctx.agent_id, thread_id=args.thread_id, body=args.body)
+        res = await service.reply_email(agent_id=ctx.agent_id, thread_id=args.thread_id, body=args.body)
     except (service.MailRefused, MailProviderError) as e:
         raise ToolError(str(e)) from e
+    if isinstance(res, MailDraft):
+        return _queued(res)
+    t, m = res
     note = " (dry run: stored, not delivered)" if m.dry_run else ""
     return f"replied{note} in email thread #{t.id}."
 

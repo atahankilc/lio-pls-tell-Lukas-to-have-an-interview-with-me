@@ -23,7 +23,7 @@ from app.runtime.tools_builtin import BASE_TOOLS
 
 log = logging.getLogger("runtime.agent")
 
-MAX_STEPS = {"senior": 24, "mid": 20, "junior": 16}
+MAX_STEPS = {"senior": 24, "mid": 24, "junior": 16}
 MAX_TOOL_RESULT_CHARS = 12000
 
 CHARTER = """\
@@ -48,8 +48,9 @@ how a supplier numbers things, how a person likes to be addressed, a mistake you
 company needs in kb_write. Check your memory before redoing work.
 - Work through colleagues. If something is outside your scope or skill, hand it over with send_message (kind "task") \
 and say exactly what you need. If the company lacks a skill, tell the CEO.
-- Be economical. Every step costs money the CEO sees. Prefer one precise query over many broad ones. Do not repeat \
+- Be economical. Every step costs money the CEO sees. Do not tell someone what they already know, do not acknowledge an acknowledgement, and do not remind the founder of an item already waiting in their approval queue: the interface shows it. Results that need no action now go as kind "report", which does not wake anyone. Prefer one precise query over many broad ones. Do not repeat \
 work that is in memory or in a case.
+- Outgoing email goes through the email tools, by whoever owns the matter. While the company requires approval, send_email and reply_email do not deliver: they store your exact text as a draft that the founder approves or rejects in the interface, and you are told the outcome. That is the clearance step. Do not paste drafts into messages to colleagues or the CEO to ask for clearance, and do not wait for someone to relay it.
 - Write to suppliers and customer staff the way a competent professional would: specific, polite, one clear ask, \
 with the references they need. Never invent a commitment.
 
@@ -246,7 +247,8 @@ async def run_turn(agent_id: str, trigger: str = "wake", *, messages: list[Messa
             if tr is not None:
                 res.trace_id = getattr(tr, "trace_id", None)
                 trace_url = getattr(tr, "url", None)
-            for step in range(MAX_STEPS.get(cfg["tier"], 20)):
+            max_steps = MAX_STEPS.get(cfg["tier"], 20)
+            for step in range(max_steps):
                 r = await llm.call(model=model, system=system, messages=convo, tools=tool_defs, name="agent-step",
                                    agent_id=agent_id, effort=cfg["effort"], max_tokens=16000,
                                    metadata={"turn_id": turn_id, "step": step, "agent_version": a.version})
@@ -281,10 +283,26 @@ async def run_turn(agent_id: str, trigger: str = "wake", *, messages: list[Messa
                     if not dry_run:
                         events.emit("tool.finished", agent_id=agent_id, tool=name, ok=ok, result_preview=out[:300])
                     results.append({"type": "tool_result", "tool_use_id": tc["id"], "content": out, "is_error": not ok})
+                left = max_steps - step - 1
+                if left == 3:
+                    results.append({"type": "text", "text": "(System: you have 3 steps left in this turn. Finish what "
+                                    "matters most, save what you must not lose with remember, then write your closing note.)"})
+                elif left == 0:
+                    results.append({"type": "text", "text": "(System: step limit reached. Do not call any tool. Write your "
+                                    "closing note now: what you did, what you found, what is still open and where you "
+                                    "would continue. You will see this note at the start of your next turn.)"})
                 convo.append({"role": "user", "content": results})
             else:
+                # Out of steps: one last call for the closing note, so the next turn knows where this one stopped.
                 res.status = "max_steps"
-                res.summary = "(Stopped: step limit reached before the agent wrote a closing note.)"
+                r = await llm.call(model=model, system=system, messages=convo, tools=tool_defs, name="agent-closing-note",
+                                   agent_id=agent_id, effort=cfg["effort"], max_tokens=16000,
+                                   metadata={"turn_id": turn_id, "step": max_steps, "agent_version": a.version})
+                stats["llm_calls"] += 1
+                res.cost_usd += r.cost_usd
+                res.input_tokens += r.input_tokens
+                res.output_tokens += r.output_tokens
+                res.summary = r.text.strip() or "(Stopped: step limit reached before the agent wrote a closing note.)"
     except llm_budget_errors() as e:
         res.status, error = "budget", str(e)
     except Exception as e:
@@ -296,6 +314,7 @@ async def run_turn(agent_id: str, trigger: str = "wake", *, messages: list[Messa
         t.status, t.summary, t.error = res.status, res.summary, error
         t.llm_calls, t.tool_calls, t.tool_errors = stats["llm_calls"], stats["tool_calls"], stats["tool_errors"]
         t.tools_used = sorted(set(stats["tools_used"]))
+        t.tool_call_log = res.tool_calls
         t.input_tokens, t.output_tokens, t.cost_usd = res.input_tokens, res.output_tokens, res.cost_usd
         t.trace_id, t.trace_url, t.finished_at = res.trace_id, trace_url, now()
 

@@ -28,6 +28,8 @@ class Turn(Base):
     tool_calls: Mapped[int] = mapped_column(Integer, default=0)
     tool_errors: Mapped[int] = mapped_column(Integer, default=0)
     tools_used: Mapped[list] = mapped_column(Json, default=list)
+    # Every tool call of the turn: [{name, input, ok, result (first 2000 chars)}].
+    tool_call_log: Mapped[list] = mapped_column(Json, default=list)
     input_tokens: Mapped[int] = mapped_column(Integer, default=0)
     output_tokens: Mapped[int] = mapped_column(Integer, default=0)
     cost_usd: Mapped[float] = mapped_column(Float, default=0.0)

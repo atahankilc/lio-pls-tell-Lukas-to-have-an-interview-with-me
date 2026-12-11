@@ -26,6 +26,17 @@ def send_message(from_id: str, to_id: str, body: str, kind: str = "chat", thread
     return mid
 
 
+# Messages of these kinds do not wake their recipient; they are read at the next turn.
+QUIET_KINDS = ("report",)
+
+
+def has_wake(agent_id: str) -> bool:
+    """True if the agent has an unread message that should wake it now."""
+    with session() as s:
+        return s.scalar(select(Message.id).where(Message.to_id == agent_id, Message.read_at.is_(None),
+                                                 Message.kind.notin_(QUIET_KINDS)).limit(1)) is not None
+
+
 def unread(agent_id: str) -> list[Message]:
     with session() as s:
         return list(s.scalars(select(Message).where(Message.to_id == agent_id, Message.read_at.is_(None)).order_by(Message.id)))

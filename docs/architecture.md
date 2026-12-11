@@ -58,7 +58,8 @@ Python 3.13, `uv`. Run anything Python with `cd backend && uv run ...`.
 Tests run against a separate database, `company_test` (`backend/tests/conftest.py`,
 owned by the main session). Use the `clean_db` fixture for empty tables. Put your tests
 in `backend/tests/<module>/` with an `__init__.py`. Never run tests or scripts that
-write against the real `company` database.
+write against the real `company` database. Only one pytest run uses the test database
+at a time: a second run waits for the first (file lock in `conftest.py`).
 
 ## Hard rules that shape the code
 
@@ -169,13 +170,33 @@ ones. Each turn the agent sees: its system prompt, the company charter
 (`app/runtime/agent.py`, `CHARTER`), who it is and who its colleagues are, its recent
 memories and the knowledge base, its last closing notes, its open cases, and what is
 new (messages or a due duty). The `turns` table (`app/runtime/models.py`) records every
-turn with agent version, tier, model, cost, tokens, tool counts and errors, trace id.
+turn with agent version, tier, model, cost, tokens, tool counts and errors, trace id,
+and `tool_call_log` (every tool call: name, input, ok, result preview), so evaluators
+work without Langfuse.
 
 **The clock starts paused**, so starting the API never spends money. `POST
 /api/runtime/resume` starts it, `POST /api/runtime/pause` stops it, `GET
 /api/runtime/status` shows state and spend. `GET /api/runtime/turns?agent_id=` lists
 turns. `POST /api/runtime/approvals/{id}/decide {status, answer}` lets a human decide
 an approval from the UI.
+
+
+Installed tool names (give these in an agent's `tools`):
+- management (the CEO's): `team_performance`, `agent_performance`, `compare_versions`,
+  `budget_status`, `list_team`, `list_available_tools`, `list_evaluators`, `hire_agent`,
+  `update_agent`, `fire_agent`, `create_evaluator`, `update_evaluator`,
+  `run_evaluators`, `build_dataset`, `run_experiment`, `record_review`, `change_history`
+
+  Every `hire_agent` / `update_agent` must state `expected_effect` (with optional
+  `expected_metric`, `expected_direction` up/down/same, and `problem`, a short label for
+  the recurring problem it addresses). Each change is stored in `change_attempts`
+  (append-only) and later shown predicted versus observed, also when it was reverted.
+  `change_history(problem?, agent_id?)` and `GET /api/management/changes` list earlier
+  attempts. `run_experiment(split="dev"|"holdout"|"all")` reports the items it used,
+  so the CEO does not tune on the items it reports as passing.
+- workspace: `sync_workspace`, `list_files`, `changed_files`, `load_table`, `sql`,
+  `describe_tables`, `read_document`, `extract_fields`
+- mail: `send_email`, `reply_email`, `list_email_threads`, `read_email_thread`
 
 
 ## Langfuse conventions
@@ -228,6 +249,9 @@ status. Every event: `{id, ts, type, agent_id, customer_id, payload}`.
 | `eval.scored` | `name`, `subject_agent`, `value`, `n` | management |
 | `budget.updated` | `spent_usd` `{provider: n}`, `limit_usd` `{provider: n}` | runtime |
 | `company.resumed` / `company.paused` | none | runtime |
+| `experiment.completed` | `subject_agent`, `candidate`, `comparison` (`agent_id` is who ran it) | management |
+| `email.draft_created` | `draft_id`, `thread_id` (null for a new thread), `party`, `to_name`, `to_kind`, `subject`, `preview` | mail |
+| `email.draft_decided` | `draft_id`, `status` (`approved`/`rejected`), `by`, `thread_id`, `email_id` | mail |
 | `workspace.synced` | `customer_id`, `added`, `changed`, `removed` (counts) | workspace |
 | `document.read` | `path`, `kind`, `cached` | workspace |
 

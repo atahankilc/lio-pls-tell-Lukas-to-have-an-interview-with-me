@@ -75,3 +75,26 @@ class ExperimentRecord(Base):
     result: Mapped[dict] = mapped_column(Json, default=dict)  # arms, comparison, caveats, links
     created_by: Mapped[str] = mapped_column(String(64), default="system")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class ChangeAttempt(Base):
+    """One attempt to improve the company: a hire, a config change or a firing, with why it was
+    made and what it was predicted to do. Append-only: attempts that made things worse or were
+    reverted stay, so nobody repeats them unknowingly. What actually happened is computed from
+    the measurements of the version the change produced."""
+
+    __tablename__ = "change_attempts"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    agent_id: Mapped[str] = mapped_column(String(64), index=True)
+    kind: Mapped[str] = mapped_column(String(8))  # hire | update | fire
+    from_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    to_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    changes: Mapped[dict] = mapped_column(Json, default=dict)  # {field: [old, new]}; long texts as fingerprints
+    reason: Mapped[str] = mapped_column(Text, default="")
+    problem: Mapped[str | None] = mapped_column(String(64), index=True, nullable=True)  # recurring problem label
+    expected_effect: Mapped[str] = mapped_column(Text, default="")  # the prediction, made before testing
+    expected_metric: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    expected_direction: Mapped[str | None] = mapped_column(String(8), nullable=True)  # up | down | same
+    measured_before: Mapped[dict] = mapped_column(Json, default=dict)
+    made_by: Mapped[str] = mapped_column(String(64), default="system")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)

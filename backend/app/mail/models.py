@@ -59,3 +59,28 @@ class MailMessage(Base):
     agent_id: Mapped[str | None] = mapped_column(String(64), nullable=True)  # who sent it (out)
     read_by_agent: Mapped[bool] = mapped_column(Boolean, default=False)  # an agent has seen it (in)
     dry_run: Mapped[bool] = mapped_column(Boolean, default=False)  # stored but never handed to the provider
+
+
+class MailDraft(Base):
+    """An outgoing mail an agent wrote that waits for a human to approve it."""
+
+    __tablename__ = "mail_drafts"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    op: Mapped[str] = mapped_column(String(8))  # send | reply
+    status: Mapped[str] = mapped_column(String(16), default="pending", index=True)  # pending | approved | rejected
+    agent_id: Mapped[str] = mapped_column(String(64), index=True)
+    customer_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    thread_id: Mapped[int | None] = mapped_column(Integer, index=True, nullable=True)  # the thread replied in, or created
+    to_address: Mapped[str] = mapped_column(String(320))
+    to_name: Mapped[str] = mapped_column(String(200), default="")
+    party_kind: Mapped[str] = mapped_column(String(16), default="")
+    party_key: Mapped[str] = mapped_column(String(100), default="")
+    case_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    subject: Mapped[str] = mapped_column(String(500), default="")
+    body: Mapped[str] = mapped_column(Text)  # what the agent wrote
+    text: Mapped[str] = mapped_column(Text)  # what goes out: body plus signature
+    message_id: Mapped[int | None] = mapped_column(Integer, nullable=True)  # mail_messages.id once sent
+    decided_by: Mapped[str] = mapped_column(String(64), default="")
+    note: Mapped[str] = mapped_column(Text, default="")  # the human's reason or instruction
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

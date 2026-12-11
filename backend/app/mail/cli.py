@@ -38,7 +38,7 @@ async def main(argv: list[str]) -> int:
             t, m = await service.send_email(
                 agent_id=o.get("--as", "human"), customer_id=o.get("--customer"), to=o["--to"],
                 subject=o["--subject"], body=Path(o["--body-file"]).read_text(), to_name=o["--to-name"],
-                party_kind=o["--kind"], party_key=o["--key"], signature_text=sig)
+                party_kind=o["--kind"], party_key=o["--key"], signature_text=sig, approved=True)
             print(f"{'DRY RUN, not delivered' if m.dry_run else 'SENT'}: thread #{t.id}, subject {t.subject!r}")
             print("--- text as stored ---")
             print(m.text)

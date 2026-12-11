@@ -37,7 +37,7 @@ def turns(agent_id: str | None = None, limit: int = 100):
         return [{"id": t.id, "agent_id": t.agent_id, "agent_version": t.agent_version, "trigger": t.trigger,
                  "status": t.status, "model": t.model, "tier": t.tier, "case_id": t.case_id, "summary": t.summary,
                  "error": t.error, "llm_calls": t.llm_calls, "tool_calls": t.tool_calls, "tool_errors": t.tool_errors,
-                 "tools_used": t.tools_used, "input_tokens": t.input_tokens, "output_tokens": t.output_tokens,
+                 "tools_used": t.tools_used, "tool_call_log": t.tool_call_log, "input_tokens": t.input_tokens, "output_tokens": t.output_tokens,
                  "cost_usd": t.cost_usd, "trace_id": t.trace_id, "trace_url": t.trace_url, "dry_run": t.dry_run,
                  "started_at": t.started_at.isoformat(),
                  "finished_at": t.finished_at.isoformat() if t.finished_at else None} for t in s.scalars(q)]

@@ -339,6 +339,9 @@ def load_record(t: performance.TurnStat, roles: dict[str, str]) -> TurnRecord:
     """Build what evaluators see: the turn's own text plus its tool calls from the Langfuse trace."""
     rec = TurnRecord(key=t.key, agent_id=t.agent_id, role=t.role or roles.get(t.agent_id), version=t.version,
                      status=t.status, input_text=t.input_text, summary=t.summary, trace_id=t.trace_id, turn_id=t.turn_id)
+    if t.tool_log is not None:  # the runtime's own log of the turn: no round trip, no ingestion delay
+        rec.tool_calls = list(t.tool_log)
+        return rec
     detail = lf.trace_detail(t.trace_id) if t.trace_id and lf.enabled() else None
     if detail is None:
         rec.has_detail = False

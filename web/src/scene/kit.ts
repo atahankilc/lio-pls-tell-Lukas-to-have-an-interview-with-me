@@ -125,8 +125,13 @@ export function carton(w: number, h: number, d: number, mat: THREE.Material = kr
   const m = new THREE.Mesh(geo, mat);
   m.castShadow = true;
   m.receiveShadow = true;
-  if (edges) m.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo), edgeMat));
+  if (edges) addEdges(m);
   return m;
+}
+
+/** Draw a mesh's cut edges. Call after any change to its geometry. */
+export function addEdges(m: THREE.Mesh) {
+  m.add(new THREE.LineSegments(new THREE.EdgesGeometry(m.geometry), edgeMat));
 }
 
 /** A flat strip lying on the ground between two points (masking tape, a label). */

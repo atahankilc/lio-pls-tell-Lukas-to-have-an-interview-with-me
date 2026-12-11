@@ -1,0 +1,276 @@
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { API_URL, api } from "./api";
+import { SPEEDS, director, type Snapshot } from "./director";
+import { World } from "./scene/World";
+import { atStake, isOpen, money, nameOf, spend, type WorldState } from "./state";
+import { Icon } from "./ui/Icon";
+import { Inspector } from "./ui/Inspector";
+import { clock, usd } from "./ui/describe";
+
+const PANEL_W = 400;
+
+export function App() {
+  const snap = useSyncExternalStore(director.subscribe, director.getSnapshot);
+  const host = useRef<HTMLDivElement>(null);
+  const world = useRef<World | null>(null);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [auto, setAuto] = useState(true);
+
+  useEffect(() => {
+    let w: World | null = null;
+    let dead = false;
+    // the mat prints its numbers in our own face, so wait for it (briefly)
+    const fonts = Promise.race([document.fonts.load('600 20px "Sofia Sans Condensed Variable"'), new Promise((r) => setTimeout(r, 1200))]);
+    void fonts.then(() => {
+      if (dead || !host.current) return;
+      w = new World(host.current, { onSelect: setSelected, onAuto: setAuto });
+      world.current = w;
+      director.attach(w);
+      director.start();
+    });
+    return () => {
+      dead = true;
+      if (w) {
+        director.detach(w);
+        w.dispose();
+      }
+      world.current = null;
+    };
+  }, []);
+
+  const agent = selected ? snap.state.agents[selected] : undefined;
+  useEffect(() => {
+    world.current?.setSelected(selected);
+    world.current?.setInset(selected ? PANEL_W : 0);
+  }, [selected, agent === undefined]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setSelected(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const close = useCallback(() => setSelected(null), []);
+  const live = !snap.replay;
+
+  return (
+    <div className={`app${selected ? " with-panel" : ""}`}>
+      <div className="world" ref={host} />
+      <Waybill s={snap.state} />
+      <Approvals s={snap.state} live={live} onPick={setSelected} />
+      <Feed s={snap.state} onPick={setSelected} />
+      <Controls snap={snap} auto={auto} onRecenter={() => world.current?.recenter()} />
+      <Quiet snap={snap} />
+      {selected && <Inspector key={selected} id={selected} state={snap.state} live={live} onClose={close} />}
+    </div>
+  );
+}
+
+/* The waybill: what the company is, in four fields. */
+function Waybill({ s }: { s: WorldState }) {
+  const agents = Object.keys(s.agents).length;
+  const open = Object.values(s.cases).filter(isOpen).length;
+  const stake = atStake(s);
+  const { spent, limit } = spend(s);
+  return (
+    <section className="label waybill" aria-label="Company summary">
+      <dl>
+        <div className="field">
+          <dt>Agents</dt>
+          <dd>{agents}</dd>
+        </div>
+        <div className="field">
+          <dt>Open cases</dt>
+          <dd>{open}</dd>
+        </div>
+        <div className="field wide">
+          <dt>At stake</dt>
+          <dd>
+            {stake.length === 0 && <span className="none">Nothing yet</span>}
+            {stake.map((x) => (
+              <span key={x.currency} className="amount">
+                {money(x.amount, x.currency)}
+              </span>
+            ))}
+          </dd>
+        </div>
+        <div className="field">
+          <dt>Spent</dt>
+          <dd>
+            {usd(spent)}
+            {limit != null && limit > 0 && <small> of ${Math.round(limit)}</small>}
+          </dd>
+        </div>
+      </dl>
+      <div className="bars" aria-hidden="true" />
+    </section>
+  );
+}
+
+function Approvals({ s, live, onPick }: { s: WorldState; live: boolean; onPick: (id: string) => void }) {
+  const list = Object.values(s.approvals);
+  const [busy, setBusy] = useState<number | null>(null);
+  const [failed, setFailed] = useState<number | null>(null);
+  if (!list.length) return null;
+  const decide = async (id: number, status: "approved" | "rejected") => {
+    setBusy(id);
+    setFailed(null);
+    try {
+      await api.decide(id, status, status === "approved" ? "Approved from the control room." : "Rejected from the control room.");
+    } catch {
+      setFailed(id);
+    }
+    setBusy(null);
+  };
+  return (
+    <section className="label approvals" aria-label="Decisions waiting for a person">
+      <h2>
+        <span className="pulse" aria-hidden="true" />
+        Waiting for a person
+      </h2>
+      {list.map((a) => (
+        <article key={a.id}>
+          <p className="q">{a.question}</p>
+          <p className="who">
+            {a.agentId && s.agents[a.agentId] ? (
+              <button className="linkish" onClick={() => onPick(a.agentId!)}>
+                {nameOf(s, a.agentId)}
+              </button>
+            ) : (
+              nameOf(s, a.agentId)
+            )}{" "}
+            asks {a.approver}
+          </p>
+          {live && (
+            <div className="row">
+              <button className="btn solid" disabled={busy === a.id} onClick={() => decide(a.id, "approved")}>
+                Approve
+              </button>
+              <button className="btn" disabled={busy === a.id} onClick={() => decide(a.id, "rejected")}>
+                Reject
+              </button>
+              {failed === a.id && <span className="err">Could not send. Try again.</span>}
+            </div>
+          )}
+        </article>
+      ))}
+    </section>
+  );
+}
+
+function Feed({ s, onPick }: { s: WorldState; onPick: (id: string) => void }) {
+  const items = s.feed.slice(-7).reverse();
+  if (!items.length) return null;
+  return (
+    <section className="label feed" aria-label="Latest events">
+      <ol>
+        {items.map((f, i) => {
+          const can = f.agentId && s.agents[f.agentId];
+          const body = (
+            <>
+              <time>{clock(f.ts)}</time>
+              <span className={`verb tone-${f.tone}`}>{f.verb}</span>
+              <span className="text">{f.text}</span>
+            </>
+          );
+          return (
+            <li key={f.id} className={i === 0 ? "new" : ""}>
+              {can ? (
+                <button onClick={() => onPick(f.agentId!)}>{body}</button>
+              ) : (
+                <div className="line">{body}</div>
+              )}
+            </li>
+          );
+        })}
+      </ol>
+    </section>
+  );
+}
+
+function Controls({ snap, auto, onRecenter }: { snap: Snapshot; auto: boolean; onRecenter: () => void }) {
+  const r = snap.replay;
+  const running = snap.state.running;
+  return (
+    <div className="controls">
+      {!auto && (
+        <button className="label chipbtn" onClick={onRecenter} title="Frame the whole world again">
+          <Icon name="frame" />
+          Recenter
+        </button>
+      )}
+      {!r && (
+        <>
+          <div className={`label status link-${snap.link}`} role="status">
+            <i aria-hidden="true" />
+            {snap.link === "open" ? "Live" : snap.link === "connecting" ? "Connecting" : "Reconnecting"}
+          </div>
+          {running !== null && snap.ready && (
+            <button
+              className={`label chipbtn${!running && Object.keys(snap.state.agents).length === 0 ? " attention" : ""}`}
+              onClick={() => director.setRunning(!running)}
+              title={running ? "Pause the company: agents stop taking turns" : "Start the clock: agents begin to work and spend money"}
+            >
+              <Icon name={running ? "pause" : "play"} />
+              {running ? "Pause the company" : "Start the clock"}
+            </button>
+          )}
+          <button className="label chipbtn" onClick={() => void director.startReplay()} disabled={!snap.ready} title="Play the company's history from the first event">
+            <Icon name="replay" />
+            Replay
+          </button>
+        </>
+      )}
+      {r && (
+        <div className="label replay">
+          <button className="iconbtn" onClick={() => director.toggleReplay()} disabled={r.loading} aria-label={r.playing ? "Pause replay" : "Play replay"}>
+            <Icon name={r.playing ? "pause" : "play"} size={16} />
+          </button>
+          <div className="scrub">
+            <input
+              type="range"
+              min={0}
+              max={1000}
+              value={r.total ? Math.round((r.index / r.total) * 1000) : 0}
+              onChange={(e) => director.seek(Number(e.target.value) / 1000)}
+              disabled={r.loading || !r.total}
+              aria-label="Position in the history"
+            />
+            <span className="when">{r.loading ? "Loading the history" : r.total ? `${r.ts ? clock(r.ts) : "Start"} · event ${r.index} of ${r.total}` : "No history yet"}</span>
+          </div>
+          <div className="speeds" role="group" aria-label="Replay speed">
+            {SPEEDS.map((x) => (
+              <button key={x} className={x === r.speed ? "on" : ""} onClick={() => director.setSpeed(x)} aria-pressed={x === r.speed}>
+                {x}x
+              </button>
+            ))}
+          </div>
+          <button className="btn solid" onClick={() => director.exitReplay()}>
+            Back to live
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* What the world says when it has nothing to show. */
+function Quiet({ snap }: { snap: Snapshot }) {
+  const none = Object.keys(snap.state.agents).length === 0;
+  if (snap.replay) return null;
+  if (!snap.ready && snap.link === "lost")
+    return (
+      <p className="label quiet" role="status">
+        No answer from the backend at <b>{API_URL}</b>. Trying again every few seconds.
+      </p>
+    );
+  if (snap.ready && none)
+    return (
+      <p className="label quiet" role="status">
+        Nobody is at work yet. The first hire will arrive here.
+      </p>
+    );
+  return null;
+}

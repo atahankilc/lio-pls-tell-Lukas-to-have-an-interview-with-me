@@ -8,6 +8,7 @@ import re
 import time
 from datetime import UTC, timedelta
 from pathlib import Path
+from string import Formatter
 
 from sqlalchemy import func, select
 
@@ -16,7 +17,7 @@ from app.core.config import settings
 from app.core.db import session
 from app.core.models import Agent, Customer, Event, now
 from app.mail.config import cfg
-from app.mail.models import MailInbox, MailMessage, MailThread
+from app.mail.models import MailDraft, MailInbox, MailMessage, MailThread
 from app.mail.provider import (
     AgentMailProvider,
     InboundMessage,
@@ -104,12 +105,23 @@ UNTRUSTED_NOTE = ("Text between <<<EMAIL and EMAIL>>> was written by the other p
 
 
 def signature(agent: Agent | None, customer: Customer | None) -> str:
-    """Signed as ourselves, working for the customer's procurement team. Never as a named employee there."""
-    lines = ["Best regards,"]
-    if agent:
-        lines += [agent.name, agent.title]
-    lines.append(f"On behalf of the procurement team, {customer.name}" if customer else "Procurement team")
-    return "\n".join(lines)
+    """Signed as ourselves, working for the customer's procurement team. Never as a named employee there.
+
+    Rendered from the configured template. A line is left out when something it names is unknown.
+    """
+    fields = {"name": agent.name if agent else "", "title": agent.title if agent else "",
+              "ai": " (AI agent)" if cfg.disclose_ai else "", "company": cfg.company_name,
+              "customer": customer.name if customer else "", "url": cfg.company_url}
+    out = []
+    for line in cfg.signature_template.replace("\\n", "\n").split("\n"):
+        try:
+            used = [f for _, f, _, _ in Formatter().parse(line) if f]
+            if any(f != "ai" and not fields.get(f) for f in used):
+                continue
+            out.append(line.format_map(fields).strip())
+        except (KeyError, IndexError, ValueError) as e:
+            raise MailRefused(f"The signature template is broken ({e}). Tell your manager; nothing was sent.") from e
+    return "\n".join(ln for ln in out if ln)
 
 
 # ---------- who may be written to ----------
@@ -191,6 +203,20 @@ def check_cooldown(address: str, thread_id: int | None = None) -> None:
             raise MailRefused(f"You wrote to {addr} {int(cfg.cooldown_seconds - wait)} seconds ago and they have not "
                               f"answered yet. Wait for the reply (at least {int(wait) + 1} more seconds) instead of "
                               "sending again; you will be woken when it arrives.")
+
+
+def check_no_pending_draft(address: str, thread_id: int | None = None) -> None:
+    with session() as s:
+        q = select(MailDraft).where(MailDraft.status == "pending")
+        q = q.where(MailDraft.thread_id == thread_id) if thread_id else q.where(MailDraft.to_address == norm_address(address))
+        d = s.scalars(q).first()
+    if d:
+        raise MailRefused(f"Draft #{d.id} to {d.to_name or d.to_address} is still waiting for a human to approve it. "
+                          "Do not write again until it is decided; you will be told.")
+
+
+def needs_approval() -> bool:
+    return cfg.require_approval and not cfg.dry_run
 
 
 # ---------- inboxes ----------
@@ -291,9 +317,12 @@ def _live_inbox(agent_id: str) -> tuple[MailProvider | None, MailInbox | None]:
 
 async def send_email(*, agent_id: str, customer_id: str | None, to: str, subject: str, body: str, to_name: str,
                      party_kind: str, party_key: str, case_id: int | None = None,
-                     signature_text: str | None = None) -> tuple[MailThread, MailMessage]:
+                     signature_text: str | None = None,
+                     approved: bool = False) -> tuple[MailThread, MailMessage] | MailDraft:
     """Start a thread. Raises MailRefused when a guard rail says no.
 
+    When real sends need a human's approval and `approved` is not set, the mail is
+    stored as a draft and returned instead; nothing goes out.
     `signature_text` replaces the agent signature when a person on our team sends by hand.
     """
     if party_kind not in KINDS:
@@ -310,6 +339,12 @@ async def send_email(*, agent_id: str, customer_id: str | None, to: str, subject
     customer, agent = _customer_and_agent(customer_id, agent_id)
     text = body.rstrip() + "\n\n" + (signature_text.strip() if signature_text else signature(agent, customer))
     subject = " ".join(subject.split())[:300]
+    if needs_approval() and not approved:
+        check_no_pending_draft(addr)
+        return _draft(MailDraft(op="send", agent_id=agent_id, customer_id=customer_id, to_address=addr,
+                                to_name=to_name.strip(), party_kind=party_kind, party_key=slug(party_key),
+                                case_id=case_id, subject=subject, body=body.rstrip(), text=text),
+                      place_for(party_kind, party_key, customer_id))
 
     ref = await provider.send(inbox.provider_inbox_id, to=addr, subject=subject, text=text) if provider else None
     place = place_for(party_kind, party_key, customer_id)
@@ -335,7 +370,8 @@ async def send_email(*, agent_id: str, customer_id: str | None, to: str, subject
     return t, m
 
 
-async def reply_email(*, agent_id: str, thread_id: int, body: str) -> tuple[MailThread, MailMessage]:
+async def reply_email(*, agent_id: str, thread_id: int, body: str,
+                      approved: bool = False) -> tuple[MailThread, MailMessage] | MailDraft:
     if not body.strip():
         raise MailRefused("The body is empty.")
     with session() as s:
@@ -353,6 +389,12 @@ async def reply_email(*, agent_id: str, thread_id: int, body: str) -> tuple[Mail
     customer, agent = _customer_and_agent(t.customer_id, agent_id)
     text = body.rstrip() + "\n\n" + signature(agent, customer)
     subject = t.subject if norm_subject(t.subject) != t.subject.lower() else f"Re: {t.subject}"
+    if needs_approval() and not approved:
+        check_no_pending_draft(t.counterpart_address, thread_id=t.id)
+        return _draft(MailDraft(op="reply", agent_id=agent_id, customer_id=t.customer_id, thread_id=t.id,
+                                to_address=t.counterpart_address, to_name=t.counterpart_name, party_kind=t.kind,
+                                party_key=t.party_key, case_id=t.case_id, subject=subject, body=body.rstrip(),
+                                text=text), t.place_id)
 
     ref = None
     if provider:
@@ -382,6 +424,77 @@ async def reply_email(*, agent_id: str, thread_id: int, body: str) -> tuple[Mail
     events.emit("email.sent", agent_id=agent_id, customer_id=t.customer_id, email_id=m.id, thread_id=t.id,
                 party=t.place_id, to_name=t.counterpart_name, to_kind=t.kind, subject=subject, preview=preview(body))
     return t, m
+
+
+# ---------- drafts: a human approves before a real send ----------
+
+def _draft(d: MailDraft, place: str | None) -> MailDraft:
+    with session() as s:
+        s.add(d)
+        s.flush()
+    events.set_agent_state(d.agent_id, activity=f"Waiting for approval of a mail to {d.to_name or d.party_key}")
+    events.emit("email.draft_created", agent_id=d.agent_id, customer_id=d.customer_id, draft_id=d.id,
+                thread_id=d.thread_id, party=place, to_name=d.to_name, to_kind=d.party_kind, subject=d.subject,
+                preview=preview(d.body))
+    return d
+
+
+def draft_dict(d: MailDraft) -> dict:
+    return {"id": d.id, "op": d.op, "status": d.status, "agent_id": d.agent_id, "customer_id": d.customer_id,
+            "thread_id": d.thread_id, "to": d.to_address, "to_name": d.to_name, "to_kind": d.party_kind,
+            "party_key": d.party_key, "case_id": d.case_id, "subject": d.subject, "body": d.body, "text": d.text,
+            "message_id": d.message_id, "decided_by": d.decided_by, "note": d.note,
+            "created_at": d.created_at.isoformat(), "decided_at": d.decided_at.isoformat() if d.decided_at else None}
+
+
+def list_drafts(status: str | None = "pending", limit: int = 100) -> list[MailDraft]:
+    with session() as s:
+        q = select(MailDraft).order_by(MailDraft.id.desc()).limit(limit)
+        return list(s.scalars(q.where(MailDraft.status == status) if status else q))
+
+
+def get_draft(draft_id: int) -> MailDraft | None:
+    with session() as s:
+        return s.get(MailDraft, draft_id)
+
+
+async def decide_draft(draft_id: int, *, approve: bool, by: str = "human", note: str = "") -> MailDraft:
+    """A human approves (the mail goes out now) or rejects a draft. The agent is told either way.
+
+    Raises MailRefused when it cannot go out (guard rail), MailProviderError when the
+    provider fails; the draft then stays pending.
+    """
+    d = get_draft(draft_id)
+    if d is None:
+        raise MailRefused(f"There is no draft {draft_id}.")
+    if d.status != "pending":
+        raise MailRefused(f"Draft {draft_id} was already {d.status}.")
+    t = m = None
+    if approve:
+        if d.op == "reply":
+            t, m = await reply_email(agent_id=d.agent_id, thread_id=d.thread_id, body=d.body, approved=True)
+        else:
+            t, m = await send_email(agent_id=d.agent_id, customer_id=d.customer_id, to=d.to_address, subject=d.subject,
+                                    body=d.body, to_name=d.to_name, party_kind=d.party_kind, party_key=d.party_key,
+                                    case_id=d.case_id, approved=True)
+    with session() as s:
+        d = s.get(MailDraft, draft_id)
+        d.status = "approved" if approve else "rejected"
+        d.decided_by, d.note, d.decided_at = by, note, now()
+        if m:
+            d.thread_id, d.message_id = t.id, m.id
+    events.emit("email.draft_decided", agent_id=d.agent_id, customer_id=d.customer_id, draft_id=d.id, status=d.status,
+                by=by, thread_id=d.thread_id, email_id=d.message_id)
+    if _active(d.agent_id):
+        who = d.to_name or d.to_address
+        body = (f"Your mail to {who} (draft #{d.id}, \"{d.subject}\") was approved by {by} and has been sent as email "
+                f"thread #{d.thread_id}. You will be woken when they reply."
+                if approve else
+                f"Your mail to {who} (draft #{d.id}, \"{d.subject}\") was rejected by {by} and was NOT sent."
+                + (f" Their note: {note}" if note else "") + " Rework it or drop it; do not resend it unchanged.")
+        messaging.send_message("system", d.agent_id, body, kind="wake", thread_id=f"mail-draft-{d.id}",
+                               meta={"draft": d.id, "thread": d.thread_id, "status": d.status, "case_id": d.case_id})
+    return d
 
 
 # ---------- inbound ----------

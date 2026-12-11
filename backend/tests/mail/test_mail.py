@@ -9,7 +9,7 @@ from app.core.models import Customer, Event, Message, now
 from app.core.tools import ToolContext, ToolError, get_tool
 from app.mail import service
 from app.mail.config import cfg
-from app.mail.models import MailInbox, MailMessage, MailThread
+from app.mail.models import MailDraft, MailInbox, MailMessage, MailThread
 from app.mail.provider import FakeProvider, InboxInfo, MailProviderError
 from app.runtime import registry
 from app.runtime.registry import AgentSpec
@@ -35,6 +35,7 @@ def world(clean_db, tmp_path, monkeypatch):
     monkeypatch.setattr(cfg, "daily_cap", 80)
     monkeypatch.setattr(cfg, "cooldown_seconds", 60)
     monkeypatch.setattr(cfg, "allowlist", "")
+    monkeypatch.setattr(cfg, "require_approval", False)
     yield agent, fake
     service.set_provider(None)
 
@@ -70,7 +71,8 @@ async def test_send_stores_signs_moves_and_emits(world):
     assert "thread #1" in out and "dry run" not in out
     sent = fake.sent[0]
     assert sent["to"] == SUPPLIER and sent["text"].startswith("Please confirm the unit price.")
-    assert "Tess" in sent["text"] and "Contract Analyst" in sent["text"] and "procurement team, Test Co" in sent["text"]
+    assert sent["text"].endswith("Best regards,\nTess\nContract Analyst (AI agent), Atem\n"
+                                 "on behalf of Test Co Procurement\natem-lab.com")
     with session() as s:
         t = s.scalars(select(MailThread)).one()
         m = s.scalars(select(MailMessage)).one()
@@ -242,6 +244,93 @@ async def test_provider_failure_stores_nothing(world):
     with session() as s:
         assert s.scalars(select(MailThread)).all() == []
     assert events_of("email.sent") == []
+
+
+async def test_signature_is_a_template(world, monkeypatch):
+    agent, fake = world
+    monkeypatch.setattr(cfg, "disclose_ai", False)
+    monkeypatch.setattr(cfg, "signature_template", "Regards\\n{name}, {title}{ai}\\n{company} for {customer}\\n{url}")
+    monkeypatch.setattr(cfg, "company_url", "")
+    await send(agent)
+    assert fake.sent[0]["text"].endswith("Regards\nTess, Contract Analyst\nAtem for Test Co")
+
+
+async def test_real_sends_wait_for_human_approval(world):
+    agent, fake = world
+    cfg.require_approval = True
+    out = await send(agent)
+    assert "NOT sent yet" in out and "draft #1" in out and fake.sent == []
+    with session() as s:
+        assert s.scalars(select(MailThread)).all() == []
+        d = s.scalars(select(MailDraft)).one()
+    assert d.status == "pending" and d.text.startswith(d.body) and "(AI agent), Atem" in d.text
+    ev = events_of("email.draft_created")[0].payload
+    assert ev["draft_id"] == 1 and ev["party"] == "supplier:s-1" and events_of("email.sent") == []
+    with pytest.raises(ToolError, match="still waiting for a human"):
+        await send(agent, subject="Again")
+
+    d = await service.decide_draft(1, approve=True, by="human")
+    assert d.status == "approved" and d.thread_id == 1 and d.message_id == 1
+    assert fake.sent[0]["to"] == SUPPLIER and fake.sent[0]["text"] == d.text
+    assert registry.get_agent(agent.id).location == "supplier:s-1" and len(events_of("email.sent")) == 1
+    assert events_of("email.draft_decided")[0].payload["status"] == "approved"
+    with session() as s:
+        wake = s.scalars(select(Message).where(Message.to_id == agent.id, Message.kind == "wake")).one()
+    assert "approved" in wake.body and wake.meta["thread"] == 1
+    with pytest.raises(service.MailRefused, match="already approved"):
+        await service.decide_draft(1, approve=True)
+    assert len(fake.sent) == 1
+
+    # a reply is drafted too; rejecting it sends nothing and tells the agent why
+    fake.deliver(SUPPLIER, "Re: Price on order 1", "4.20", thread_id=fake.sent[0]["thread_id"])
+    await service.poll_once()
+    assert "NOT sent yet" in await call("reply_email", ctx(agent), thread_id=1, body="We accept.")
+    d = await service.decide_draft(2, approve=False, by="human", note="Agents never accept prices.")
+    assert d.status == "rejected" and len(fake.sent) == 1
+    with session() as s:
+        last = s.scalars(select(Message).where(Message.to_id == agent.id).order_by(Message.id.desc())).first()
+    assert "rejected" in last.body and "never accept prices" in last.body
+
+
+async def test_failed_delivery_keeps_the_draft_pending(world):
+    agent, fake = world
+    cfg.require_approval = True
+    await send(agent)
+    fake.fail = "mail provider failed to send: HTTP 500"
+    with pytest.raises(MailProviderError):
+        await service.decide_draft(1, approve=True)
+    assert service.get_draft(1).status == "pending"
+
+
+async def test_dry_run_never_drafts(world):
+    agent, fake = world
+    cfg.require_approval = True
+    cfg.dry_run = True
+    assert "dry run" in await send(agent)
+    assert service.list_drafts() == [] and fake.sent == []
+
+
+def test_drafts_api(world):
+    import asyncio
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app.mail.api import router
+
+    agent, fake = world
+    cfg.require_approval = True
+    asyncio.run(send(agent))
+    app = FastAPI()
+    app.include_router(router)
+    c = TestClient(app)
+    assert [d["id"] for d in c.get("/api/mail/drafts").json()] == [1]
+    assert c.post("/api/mail/drafts/9/decide", json={"status": "approved"}).status_code == 404
+    assert c.post("/api/mail/drafts/1/decide", json={"status": "maybe"}).status_code == 422
+    r = c.post("/api/mail/drafts/1/decide", json={"status": "approved"})
+    assert r.status_code == 200 and r.json()["status"] == "approved" and len(fake.sent) == 1
+    assert c.post("/api/mail/drafts/1/decide", json={"status": "approved"}).status_code == 409
+    assert c.get("/api/mail/drafts").json() == [] and c.get("/api/mail/status").json()["pending_drafts"] == 0
 
 
 @pytest.fixture

@@ -152,6 +152,12 @@ def group_turns(rows: list[dict]) -> tuple[list[dict], dict[str, float]]:
     for trace_id, obs in by_trace.items():
         root = next((o for o in obs if o["name"] == TURN_TRACE_NAME and o["type"] in ("AGENT", "SPAN", "")), None)
         cost = sum(o["cost"] for o in obs if o["type"] == "GENERATION")
+        if root is None and any(o["trace_name"] == TURN_TRACE_NAME for o in obs):
+            # The turn started before the window: its root row is outside it. Trace attributes are
+            # propagated to every observation, so any row identifies the turn; only latency is unknown.
+            first = min(obs, key=lambda o: o["start_time"] or datetime.max.replace(tzinfo=UTC))
+            root = first | {"latency": None, "start_time": first["start_time"], "end_time": None, "level": "DEFAULT",
+                            "input": None, "output": None}
         if root is None:
             label = next((o["trace_name"] for o in obs if o["trace_name"]), None) or obs[0]["name"] or "unknown"
             other[label] = other.get(label, 0.0) + cost

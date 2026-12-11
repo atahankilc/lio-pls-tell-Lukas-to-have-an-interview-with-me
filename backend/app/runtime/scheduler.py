@@ -56,6 +56,13 @@ def _due_duty(a: Agent) -> str | None:
     return None
 
 
+def budget_limits() -> dict[str, float]:
+    """USD credit per provider; override with BUDGET_ANTHROPIC_USD / BUDGET_OPENAI_USD."""
+    import os
+    return {"anthropic": float(os.environ.get("BUDGET_ANTHROPIC_USD") or 100),
+            "openai": float(os.environ.get("BUDGET_OPENAI_USD") or 150)}
+
+
 def spend_by_provider() -> dict[str, float]:
     """Money spent so far across all runs, from the turns table."""
     out: dict[str, float] = {}
@@ -73,8 +80,7 @@ async def _run(agent_id: str, trigger: str, msgs, duty) -> None:
     try:
         async with _sem:
             await agent_loop.run_turn(agent_id, trigger, messages=msgs, duty=duty)
-            events.emit("budget.updated", spent_usd=spend_by_provider(),
-                        limit_usd={"anthropic": 100, "openai": 150})
+            events.emit("budget.updated", spent_usd=spend_by_provider(), limit_usd=budget_limits())
     except Exception as e:  # never let one agent kill the clock
         log.exception("turn crashed for %s", agent_id)
         state["last_error"] = f"{agent_id}: {e}"
@@ -88,8 +94,11 @@ async def _tick() -> None:
     for a in agents:
         if a.id in _busy:
             continue
-        msgs = messaging.unread(a.id)
+        # Quiet messages (reports) never wake an agent; they ride along with the next wake.
+        msgs = messaging.unread(a.id) if messaging.has_wake(a.id) else []
         duty = None if msgs else _due_duty(a)
+        if duty:
+            msgs = messaging.unread(a.id)
         if not msgs and not duty:
             continue
         _busy.add(a.id)

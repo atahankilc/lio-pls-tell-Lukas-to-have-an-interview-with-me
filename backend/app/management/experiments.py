@@ -13,12 +13,14 @@ agent's dataset; without them the same loop runs locally on recent turns.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 from datetime import timedelta
 from typing import Any
 
 from sqlalchemy import select
 
+from app.core import events
 from app.core.db import session
 from app.core.models import Agent, now
 from app.management import evaluators as evals
@@ -31,6 +33,7 @@ log = logging.getLogger("management.experiments")
 CANDIDATE_FIELDS = ("system_prompt", "tier", "model", "effort", "tools", "scope")  # what run_turn can override
 MAX_ITEMS = 25
 MAX_CONCURRENCY = 2
+SPLITS = ("all", "dev", "holdout")
 
 
 def dataset_name(agent_id: str) -> str:
@@ -83,21 +86,43 @@ def build_dataset(agent_id: str, limit: int = 20, since_hours: float = 72) -> di
             "stored_in_langfuse": lf.enabled()}
 
 
-def load_items(agent_id: str, dataset: str | None, limit: int) -> tuple[list[Any], str]:
+def _field(item: Any, key: str) -> Any:
+    return item.get(key) if isinstance(item, dict) else getattr(item, key, None)
+
+
+def item_id(item: Any) -> str:
+    return str(_field(item, "id") or (_field(item, "metadata") or {}).get("source_turn") or "")
+
+
+def split_of(item: Any) -> str:
+    """Which half an item belongs to. Fixed by its id, so "dev" and "holdout" never overlap:
+    tune a prompt on dev, then confirm it on holdout, which the tuning never saw."""
+    return "dev" if int(hashlib.sha1(item_id(item).encode()).hexdigest(), 16) % 2 == 0 else "holdout"
+
+
+def load_items(agent_id: str, dataset: str | None, limit: int, split: str = "all") -> tuple[list[Any], str]:
     """Items to replay: the Langfuse dataset when there is one, else recent turns built on the spot."""
     name = dataset or dataset_name(agent_id)
     items = lf.dataset_items(name)
     if items:
         # Hard cases first: they are the ones a cheaper config is most likely to break.
         items.sort(key=lambda i: (getattr(i, "metadata", None) or {}).get("kind") != "hard_case")
-        return items[:limit], name
-    turns, scores = _candidate_turns(agent_id, 72)
-    local = [_item(t, "sample", None, scores.get(t.key)) for t in turns[:limit]]
-    return local, f"{name} (not stored: recent turns)"
+    else:
+        turns, scores = _candidate_turns(agent_id, 72)
+        items = [_item(t, "sample", None, scores.get(t.key)) for t in turns]
+        name = f"{name} (not stored: recent turns)"
+    if split != "all":
+        items = [i for i in items if split_of(i) == split]
+    return items[:limit], name
 
 
-def _field(item: Any, key: str) -> Any:
-    return item.get(key) if isinstance(item, dict) else getattr(item, key, None)
+def _used_before(agent_id: str) -> set[str]:
+    """Ids of items that earlier experiments on this agent have already replayed."""
+    seen: set[str] = set()
+    with session() as s:
+        for r in s.scalars(select(ExperimentRecord).where(ExperimentRecord.agent_id == agent_id)):
+            seen.update(i.get("id", "") for i in (r.result or {}).get("items_used", []))
+    return seen
 
 
 def _aggregate(results: list[dict]) -> dict:
@@ -213,19 +238,22 @@ def _compare(base: dict | None, cand: dict) -> tuple[dict, list[str]]:
 
 
 async def run_experiment(agent_id: str, candidate_changes: dict, dataset: str | None = None, *, limit: int = 10,
-                         include_baseline: bool = True, with_judges: bool = True, by: str = "system") -> dict:
+                         include_baseline: bool = True, with_judges: bool = True, by: str = "system",
+                         split: str = "all") -> dict:
     """Replay dataset items with the live config and with `candidate_changes`; return the comparison."""
     bad = [k for k in candidate_changes if k not in CANDIDATE_FIELDS]
     if bad or not candidate_changes:
         raise ValueError(f"candidate_changes must set some of {CANDIDATE_FIELDS}; cannot test {bad}")
     if candidate_changes.get("tier") not in (None, "senior", "mid", "junior"):
         raise ValueError("tier must be senior, mid or junior")
+    if split not in SPLITS:
+        raise ValueError(f"split must be one of {SPLITS}")
     limit = max(1, min(int(limit), MAX_ITEMS))
     with session() as s:
         agent = s.get(Agent, agent_id)
     if agent is None:
         raise ValueError(f"no agent {agent_id!r}")
-    items, source = await asyncio.to_thread(load_items, agent_id, dataset, limit)
+    items, source = await asyncio.to_thread(load_items, agent_id, dataset, limit, split)
     if not items:
         raise ValueError(f"no items to replay for {agent_id}: it has no finished turns with an input yet. "
                          "Let it work first, or build the dataset with more history.")
@@ -236,8 +264,17 @@ async def run_experiment(agent_id: str, candidate_changes: dict, dataset: str | 
             if include_baseline else None)
     cand = await _run_arm(agent, "candidate", dict(candidate_changes), items, active, f"{agent_id} candidate {stamp}")
     comparison, caveats = _compare(base, cand)
+    seen = _used_before(agent_id)
+    used = [{"id": item_id(i), "kind": (_field(i, "metadata") or {}).get("kind"), "split": split_of(i),
+             "used_in_earlier_experiment": item_id(i) in seen} for i in items]
+    repeats = sum(1 for u in used if u["used_in_earlier_experiment"])
+    if repeats:
+        caveats.append(f"{repeats} of {len(used)} items were already replayed in earlier experiments on this agent. If this "
+                       "candidate was written after seeing those results, these items do not test it independently: "
+                       'tune on split "dev" and confirm on split "holdout".')
     shown = {k: (f"(new prompt, {len(v)} chars)" if k == "system_prompt" else v) for k, v in candidate_changes.items()}
     result = {"agent_id": agent_id, "agent_version": agent.version, "dataset": source, "candidate_changes": shown,
+              "split": split, "items_used": used,
               "baseline": base, "candidate": cand, "comparison": comparison, "caveats": caveats,
               "evaluators": [e.name for e in active]}
     with session() as s:
@@ -246,6 +283,8 @@ async def run_experiment(agent_id: str, candidate_changes: dict, dataset: str | 
         s.add(rec)
         s.flush()
         result["experiment_record_id"] = rec.id
+    events.emit("experiment.completed", agent_id=by if by != "system" else None, subject_agent=agent_id,
+                candidate=shown, comparison=comparison)
     await asyncio.to_thread(lf.flush)
     return result
 

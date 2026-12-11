@@ -117,3 +117,19 @@ Decision: Sessions do not use worktrees or branches. Each owns a path
 Why: No merge work, no need for an initial commit before starting, and the code is
 structured as independent modules loaded through `app/plugins.py`.
 Consequence: Shared files are touched only through `uv add` and the main session.
+
+## D-016: The startup is called "Atem" (Fri 11 Dec, evening)
+
+The user: "Atem şirketin adı"; the site atem-lab.com (the user's real startup site) goes
+at the bottom of mail signatures. The AgentMail inbox carries the
+`atem-lab` name. Used from the first email to Acme onwards. Not yet decided: whether
+agents state in their mail that they are AI agents (main session recommends yes), and
+whether hired agents get generated personal names.
+
+## D-017: Agents say they are AI agents in their mail; first real mail is sent by an agent (Fri 11 Dec, evening)
+
+The user: "yazsın". Signature of agent mail: name, "<title> (AI agent), Atem", "on
+behalf of <customer> Procurement", atem-lab.com. Hired agents get generated personal
+names. The founder does not send mail by hand under their own name: the first real mail
+to Acme is found, written and sent by a hired agent, with the user approving the first
+ones before they go out.

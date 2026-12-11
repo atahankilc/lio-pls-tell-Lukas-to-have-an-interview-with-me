@@ -4,27 +4,28 @@
    customer's plant to the right. Suppliers are built along the far edge in the order they
    are discovered, each at the end of its own strip of tape from the junction. */
 import * as THREE from "three";
-import { C, carton, hash, kraft, labelTexture, matte, rng, strip } from "./kit";
+import { C, addEdges, carton, hash, kraft, labelTexture, matte, rng, strip } from "./kit";
 
 const V = (x: number, z: number, y = 0) => new THREE.Vector3(x, y, z);
 
 export const HUB = V(0, 0);
 export const JUNCTION = V(0, -8.2);
-export const SKY_Y = 8.4;
-const HQ_BACK = V(0, -3.7);
+export const SKY_Y = 7.2;
+export const HQ_BACK = V(0, -3.7);
 const HQ_LEFT = V(-5.7, 0.2);
 const HQ_RIGHT = V(5.7, 0.2);
 const ARCHIVE = V(-10.9, 0.2);
 const ARCHIVE_DOOR = V(-7.9, 0.2);
 
-const SUPPLIER_ANGLES = [0, -34, 34, -63, 63, -88, 88];
-const SUPPLIER_ANGLES_OUTER = [-17, 17, -49, 49, -76, 76, 0];
+// the middle of the far edge stays free: that is where the sky hangs
+const SUPPLIER_ANGLES = [-24, 24, -50, 50, -73, 73, -92, 92];
+const SUPPLIER_ANGLES_OUTER = [-12, 12, -37, 37, -61, 61, -83, 83];
 const ACCENTS = ["#e4572e", "#2f6fde", "#e9b213", "#1f9d6b", "#b04fd1", "#16a3b8", "#e0457b"];
 
 export function supplierSpot(n: number): THREE.Vector3 {
-  const ring = Math.floor(n / 7);
+  const ring = Math.floor(n / 8);
   const list = ring % 2 ? SUPPLIER_ANGLES_OUTER : SUPPLIER_ANGLES;
-  const a = (list[n % 7] * Math.PI) / 180;
+  const a = (list[n % 8] * Math.PI) / 180;
   const grow = 1 + ring * 0.46;
   return V(Math.sin(a) * 16.8 * grow, -5.6 - Math.cos(a) * 9.4 * grow);
 }
@@ -90,8 +91,9 @@ function tray(w: number, d: number, doors: { side: "back" | "left" | "right"; at
 }
 
 function flap(len: number, depth: number): THREE.Mesh {
-  const m = carton(len, 0.07, depth);
+  const m = carton(len, 0.07, depth, kraft(), false);
   m.geometry.translate(0, 0, -depth / 2);
+  addEdges(m);
   return m;
 }
 
@@ -110,10 +112,11 @@ function buildHQ(): Partial<Site> & { group: THREE.Group } {
     g.add(f);
   }
   for (const s of [-1, 1]) {
-    const f = carton(0.07, 2.1, 3.0);
-    f.geometry.translate(0, 1.05, 0);
+    const f = carton(0.07, 1.5, 2.6, kraft(), false);
+    f.geometry.translate(0, 0.75, 0);
+    addEdges(f);
     f.position.set(s * 5.8, 0.9, -1.9);
-    f.rotation.z = -s * 1.0;
+    f.rotation.z = -s * 1.15;
     g.add(f);
   }
   // desks along the back wall
@@ -242,7 +245,7 @@ function buildCustomer(centre: THREE.Vector3, seed: number): Partial<Site> & { g
     slot: grid(V(centre.x, centre.z), [0, -2.1, 2.1], [1.9, 3.4]),
     labelAt: V(centre.x, centre.z - 1.6, 4.4),
     mailAt: V(centre.x, centre.z + 0.2, 1.6),
-    radius: 5.2,
+    radius: 4.4,
     tick: (t) => {
       puffs.forEach((p, i) => {
         const k = (t * 0.22 + i / puffs.length) % 1;
@@ -394,7 +397,7 @@ export function roadSlot(i: number): THREE.Vector3 {
 }
 
 export function skySlot(i: number): THREE.Vector3 {
-  if (i === 0) return V(0, -4.2, SKY_Y);
+  if (i === 0) return V(0, -3.4, SKY_Y);
   const side = i % 2 ? -1 : 1;
   return V(side * Math.ceil(i / 2) * 5.2, -4.6, SKY_Y - 0.9);
 }

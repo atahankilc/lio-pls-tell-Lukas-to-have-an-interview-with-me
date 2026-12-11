@@ -1,0 +1,1100 @@
+/* The scene: the mat, the places, the agents, and what they visibly do.
+
+   It has two inputs. `snap(state)` puts everything where the state says, at once
+   (first load, after a reload, when a replay seeks). `apply(event, before, after)`
+   plays one event: someone walks, a letter flies, the CEO acts. Nothing here knows
+   about particular agents, suppliers or customers. */
+import * as THREE from "three";
+import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import type { WorldEvent } from "../api";
+import { iconSvg } from "../icons";
+import { money, tierRank, toolFamily, type AgentState, type WorldState } from "../state";
+import { BODY_R, Character, type Waypoint } from "./character";
+import { C, Spring, carton, clamp, easeInOut, easeOut, lerp, matte, overshoot, rng } from "./kit";
+import { HQ_BACK, HUB, JUNCTION, SKY_Y, buildJunction, buildSite, roadSlot, routeBetween, skySlot, type Site } from "./places";
+
+export interface WorldHooks {
+  onSelect(id: string | null): void;
+  onAuto(auto: boolean): void;
+}
+
+type Fx = (dt: number) => boolean; // returns true when finished
+
+interface Tag {
+  el: HTMLDivElement;
+  anchor: (out: THREE.Vector3) => THREE.Vector3;
+  stamps: HTMLDivElement;
+  depthBias: number;
+}
+
+interface AgentTag extends Tag {
+  bubble: HTMLDivElement;
+  act: HTMLDivElement;
+  actIco: HTMLSpanElement;
+  actText: HTMLSpanElement;
+  name: HTMLElement;
+  title: HTMLDivElement;
+  swatch: HTMLElement;
+  bubbleUntil: number;
+}
+
+const TIER_SIZE: Record<string, number> = { junior: 0.84, mid: 1, senior: 1.15 };
+const MAT_W = 64, MAT_D = 44, MAT_Z = -5;
+const ROAD_ROUTE = [HQ_BACK, JUNCTION];
+const tmp = new THREE.Vector3();
+const tmp2 = new THREE.Vector3();
+
+const clip = (s: unknown, n: number) => {
+  const t = typeof s === "string" ? s.trim() : "";
+  return t.length > n ? t.slice(0, n - 1).trimEnd() + "…" : t;
+};
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, parent?: HTMLElement): HTMLElementTagNameMap[K] {
+  const e = document.createElement(tag);
+  e.className = cls;
+  parent?.appendChild(e);
+  return e;
+}
+
+function matTexture(): THREE.CanvasTexture {
+  const PX = 32;
+  const c = document.createElement("canvas");
+  c.width = MAT_W * PX;
+  c.height = MAT_D * PX;
+  const g = c.getContext("2d")!;
+  g.fillStyle = "#1d6a57";
+  g.fillRect(0, 0, c.width, c.height);
+  const r = rng(3);
+  for (let i = 0; i < 9000; i++) {
+    g.fillStyle = r() < 0.5 ? `rgba(255,255,255,${r() * 0.035})` : `rgba(0,0,0,${r() * 0.05})`;
+    g.fillRect(r() * c.width, r() * c.height, 2 + r() * 3, 2);
+  }
+  const line = (x0: number, y0: number, x1: number, y1: number, w: number, a: number) => {
+    g.strokeStyle = `rgba(191,233,216,${a})`;
+    g.lineWidth = w;
+    g.beginPath();
+    g.moveTo(x0, y0);
+    g.lineTo(x1, y1);
+    g.stroke();
+  };
+  const M = 2 * PX; // margin to the printed frame
+  for (let x = 2; x <= MAT_W - 2; x++) line(x * PX, M, x * PX, c.height - M, x % 5 === 2 ? 2 : 1, x % 5 === 2 ? 0.3 : 0.13);
+  for (let y = 2; y <= MAT_D - 2; y++) line(M, y * PX, c.width - M, y * PX, y % 5 === 2 ? 2 : 1, y % 5 === 2 ? 0.3 : 0.13);
+  // the angle guides every cutting mat has
+  const cx = c.width / 2, cy = c.height - M;
+  for (const deg of [30, 45, 60, 120, 135, 150]) {
+    const a = (deg * Math.PI) / 180;
+    line(cx, cy, cx + Math.cos(a) * 1500, cy - Math.sin(a) * 1500, 1.5, 0.12);
+  }
+  g.strokeStyle = "rgba(191,233,216,0.14)";
+  g.lineWidth = 1.5;
+  for (const rad of [10, 20]) {
+    g.beginPath();
+    g.arc(cx, cy, rad * PX, Math.PI, 2 * Math.PI);
+    g.stroke();
+  }
+  g.strokeStyle = "rgba(191,233,216,0.5)";
+  g.lineWidth = 3;
+  g.strokeRect(M, M, c.width - 2 * M, c.height - 2 * M);
+  g.fillStyle = "rgba(191,233,216,0.62)";
+  g.font = `600 ${PX * 0.62}px "Sofia Sans Condensed Variable", "Arial Narrow", sans-serif`;
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  for (let x = 2; x <= MAT_W - 2; x += 5) g.fillText(String(x - 2), x * PX, c.height - M * 0.5);
+  for (let x = 2; x <= MAT_W - 2; x += 5) g.fillText(String(x - 2), x * PX, M * 0.5);
+  for (let y = 7; y <= MAT_D - 2; y += 5) {
+    g.fillText(String(MAT_D - 2 - y), M * 0.5, y * PX);
+    g.fillText(String(MAT_D - 2 - y), c.width - M * 0.5, y * PX);
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 8;
+  return t;
+}
+
+function roundedRect(w: number, h: number, r: number): THREE.Shape {
+  const s = new THREE.Shape();
+  const x = -w / 2, y = -h / 2;
+  s.moveTo(x + r, y);
+  s.lineTo(x + w - r, y);
+  s.quadraticCurveTo(x + w, y, x + w, y + r);
+  s.lineTo(x + w, y + h - r);
+  s.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  s.lineTo(x + r, y + h);
+  s.quadraticCurveTo(x, y + h, x, y + h - r);
+  s.lineTo(x, y + r);
+  s.quadraticCurveTo(x, y, x + r, y);
+  return s;
+}
+
+export class World {
+  private renderer: THREE.WebGLRenderer;
+  private scene = new THREE.Scene();
+  private camera = new THREE.PerspectiveCamera(30, 1, 0.5, 400);
+  private controls: OrbitControls;
+  private layer: HTMLDivElement;
+  private raf = 0;
+  private clock = new THREE.Clock();
+  private now = 0; // scene time: runs faster in a replay
+  private speed = 1;
+  private ro: ResizeObserver;
+
+  private sites = new Map<string, Site>();
+  private siteTags = new Map<string, Tag>();
+  private chars = new Map<string, Character>();
+  private tags = new Map<string, AgentTag>();
+  private leavingChars: Character[] = [];
+  private occupancy = new Map<string, (string | null)[]>();
+  private where = new Map<string, { place: string; index: number }>();
+  private fx: Fx[] = [];
+  private beams = new Map<string, { t: number; total: number }>();
+  private timers: { at: number; fn: () => void }[] = [];
+  private flyers: Tag[] = [];
+
+  private auto = true;
+  private goal = { target: new THREE.Vector3(0, 1.5, -3), dist: 52 };
+  private camDir = new THREE.Vector3();
+  private inset = new Spring(0, 70, 17);
+  private insetTo = 0;
+  private lastInset = -1;
+  private size = { w: 1, h: 1 };
+  private selected: string | null = null;
+  private hovered: string | null = null;
+  private ray = new THREE.Raycaster();
+  private down: { x: number; y: number } | null = null;
+  private dim = new Spring(0, 40, 12);
+  private dimTo = 0;
+  private hemi: THREE.HemisphereLight;
+  private key: THREE.DirectionalLight;
+
+  constructor(private host: HTMLElement, private hooks: WorldHooks) {
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+    this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.NeutralToneMapping;
+    this.renderer.toneMappingExposure = 1.05;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.domElement.className = "world-canvas";
+    host.appendChild(this.renderer.domElement);
+    this.layer = el("div", "world-tags", host);
+
+    this.scene.background = new THREE.Color(C.desk);
+    this.scene.fog = new THREE.Fog(C.desk, 95, 210);
+
+    this.hemi = new THREE.HemisphereLight(0xfff7e6, 0x1f5a4a, 1.25);
+    this.key = new THREE.DirectionalLight(0xfff0d8, 2.3);
+    this.key.position.set(-16, 30, 16);
+    this.key.target.position.set(0, 0, -5);
+    this.key.castShadow = true;
+    this.key.shadow.mapSize.set(4096, 4096);
+    const sc = this.key.shadow.camera;
+    sc.left = -40; sc.right = 40; sc.top = 32; sc.bottom = -32; sc.near = 1; sc.far = 90;
+    this.key.shadow.bias = -0.0004;
+    this.key.shadow.normalBias = 0.03;
+    this.key.shadow.radius = 5;
+    const fill = new THREE.DirectionalLight(0xcfe8ff, 0.5);
+    fill.position.set(14, 10, 20);
+    this.scene.add(this.hemi, this.key, this.key.target, fill);
+
+    this.buildGround();
+    this.scene.add(buildJunction());
+
+    this.camDir.setFromSphericalCoords(1, THREE.MathUtils.degToRad(57), 0.12);
+    this.camera.position.copy(this.goal.target).addScaledVector(this.camDir, this.goal.dist);
+    this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+    this.controls.target.copy(this.goal.target);
+    this.controls.enableDamping = true;
+    this.controls.dampingFactor = 0.09;
+    this.controls.minDistance = 14;
+    this.controls.maxDistance = 130;
+    this.controls.minPolarAngle = 0.25;
+    this.controls.maxPolarAngle = 1.42;
+    this.controls.zoomSpeed = 0.7;
+    const dom = this.renderer.domElement;
+    dom.addEventListener("pointermove", this.onMove);
+    dom.addEventListener("pointerdown", this.onDown);
+    dom.addEventListener("pointerup", this.onUp);
+    dom.addEventListener("pointerleave", this.onLeave);
+    dom.addEventListener("wheel", this.takeOver, { passive: true });
+
+    this.ro = new ResizeObserver(() => this.resize());
+    this.ro.observe(host);
+    this.resize();
+    this.frame();
+  }
+
+  /* ---------- ground ---------- */
+
+  private buildGround() {
+    const desk = new THREE.Mesh(new THREE.PlaneGeometry(600, 600), matte(0x132b25, 1));
+    desk.rotation.x = -Math.PI / 2;
+    desk.position.y = -0.16;
+    desk.receiveShadow = true;
+    const geo = new THREE.ExtrudeGeometry(roundedRect(MAT_W, MAT_D, 1.4), { depth: 0.15, bevelEnabled: false, curveSegments: 10 });
+    const uv = geo.attributes.uv as THREE.BufferAttribute;
+    const pos = geo.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, pos.getX(i) / MAT_W + 0.5, pos.getY(i) / MAT_D + 0.5);
+    geo.rotateX(-Math.PI / 2);
+    geo.translate(0, -0.15, MAT_Z);
+    const mat = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map: matTexture(), roughness: 0.93 }));
+    mat.receiveShadow = true;
+    mat.castShadow = true;
+    this.scene.add(desk, mat);
+  }
+
+  /* ---------- places ---------- */
+
+  private siteIndex(state: WorldState, id: string): number {
+    const p = state.places[id];
+    const fixed = p.kind === "hq" || p.kind === "archive" || p.kind === "customer";
+    return Object.values(state.places).filter((q) => (fixed ? q.kind === p.kind : q.kind !== "hq" && q.kind !== "archive" && q.kind !== "customer") && q.order < p.order).length;
+  }
+
+  private ensureSites(state: WorldState, instant: boolean) {
+    let changed = false;
+    for (const p of Object.values(state.places).sort((a, b) => a.order - b.order)) {
+      const known = this.sites.get(p.id);
+      if (known && known.leaving < 0) {
+        const tag = this.siteTags.get(p.id);
+        const nameEl = tag?.el.querySelector(".site-name");
+        if (nameEl && nameEl.textContent !== p.name) nameEl.textContent = p.name;
+        continue;
+      }
+      if (known) this.dropSite(known);
+      const site = buildSite(p.id, p.kind, this.siteIndex(state, p.id), this.now, instant);
+      this.sites.set(p.id, site);
+      this.scene.add(site.group);
+      if (site.road) this.scene.add(site.road);
+      const tagEl = el("div", `tag site kind-${p.kind}`, this.layer);
+      const stack = el("div", "tag-stack", tagEl);
+      const stamps = el("div", "stamps", stack);
+      const name = el("div", "site-name", stack);
+      name.textContent = p.name;
+      this.siteTags.set(p.id, { el: tagEl, anchor: (out) => out.copy(site.labelAt), stamps, depthBias: -1000 });
+      if (!instant) tagEl.classList.add("fresh");
+      changed = true;
+    }
+    for (const site of this.sites.values())
+      if (!state.places[site.id] && site.leaving < 0) {
+        if (instant) this.dropSite(site);
+        else site.leaving = this.now;
+        changed = true;
+      }
+    if (changed) this.reframe();
+  }
+
+  private dropSite(site: Site) {
+    this.scene.remove(site.group);
+    if (site.road) this.scene.remove(site.road);
+    this.siteTags.get(site.id)?.el.remove();
+    this.siteTags.delete(site.id);
+    if (this.sites.get(site.id) === site) this.sites.delete(site.id);
+  }
+
+  /* ---------- where agents stand ---------- */
+
+  private placeOf(location: string): string {
+    if (location === "sky" || location === "road") return location;
+    return this.sites.has(location) ? location : "hq";
+  }
+
+  private spot(place: string, index: number): THREE.Vector3 {
+    if (place === "sky") return skySlot(index);
+    if (place === "road") return roadSlot(index);
+    return this.sites.get(place)?.slot(index) ?? HUB.clone();
+  }
+
+  private take(agentId: string, place: string): THREE.Vector3 {
+    const cur = this.where.get(agentId);
+    if (cur && cur.place === place) return this.spot(place, cur.index);
+    this.release(agentId);
+    let row = this.occupancy.get(place);
+    if (!row) this.occupancy.set(place, (row = []));
+    let i = row.indexOf(null);
+    if (i < 0) i = row.length;
+    row[i] = agentId;
+    this.where.set(agentId, { place, index: i });
+    return this.spot(place, i);
+  }
+
+  private release(agentId: string) {
+    const cur = this.where.get(agentId);
+    if (!cur) return;
+    const row = this.occupancy.get(cur.place);
+    if (row && row[cur.index] === agentId) row[cur.index] = null;
+    this.where.delete(agentId);
+  }
+
+  private routeOf(place: string): THREE.Vector3[] {
+    if (place === "road") return ROAD_ROUTE;
+    return this.sites.get(place)?.route ?? [];
+  }
+
+  private send(agentId: string, to: string) {
+    const ch = this.chars.get(agentId);
+    if (!ch) return;
+    const from = this.where.get(agentId)?.place ?? "hq";
+    const place = this.placeOf(to);
+    if (place === from) return;
+    const dest = this.take(agentId, place);
+    const pts: Waypoint[] = [];
+    if (place === "sky") pts.push({ p: dest, fly: true });
+    else if (from === "sky") {
+      // down to the office first, then out by road like everyone else
+      if (place === "hq") pts.push({ p: dest, fly: true });
+      else {
+        pts.push({ p: HUB.clone(), fly: true });
+        for (const p of this.routeOf(place)) pts.push({ p });
+        pts.push({ p: dest });
+      }
+    } else {
+      for (const p of routeBetween(this.routeOf(from), this.routeOf(place))) pts.push({ p });
+      pts.push({ p: dest });
+    }
+    ch.walk(pts);
+  }
+
+  /* ---------- agents ---------- */
+
+  private sizeOf(a: AgentState, state: WorldState): number {
+    const boss = /ceo|chief exec/.test(a.role.toLowerCase()) || (!a.managerId && Object.values(state.agents).some((o) => o.managerId === a.id));
+    return BODY_R * (TIER_SIZE[a.tier] ?? 1) * (boss ? 1.5 : 1);
+  }
+
+  private addChar(a: AgentState, state: WorldState): Character {
+    const ch = new Character(a.id, this.sizeOf(a, state));
+    ch.setLook(a.role, a.accessory, a.color);
+    this.chars.set(a.id, ch);
+    this.scene.add(ch.root);
+    ch.teleport(this.take(a.id, this.placeOf(a.location)));
+
+    const tagEl = el("div", "tag agent", this.layer);
+    const stack = el("div", "tag-stack", tagEl);
+    const stamps = el("div", "stamps", stack);
+    const bubble = el("div", "bubble", stack);
+    const act = el("div", "act", stack);
+    const actIco = el("span", "act-ico", act);
+    const actText = el("span", "act-text", act);
+    const nameRow = el("div", "name", stack);
+    const swatch = el("i", "swatch", nameRow);
+    const name = el("b", "", nameRow);
+    const pips = el("span", "pips", nameRow);
+    for (let i = 0; i < 3; i++) el("i", "", pips);
+    el("em", "alert", nameRow).textContent = "!";
+    const title = el("div", "title", stack);
+    const tag: AgentTag = { el: tagEl, anchor: (out) => ch.top(out), stamps, bubble, act, actIco, actText, name, title, swatch, bubbleUntil: 0, depthBias: 0 };
+    this.tags.set(a.id, tag);
+    this.syncTag(a, state);
+    return ch;
+  }
+
+  private syncTag(a: AgentState, state: WorldState) {
+    const tag = this.tags.get(a.id);
+    const ch = this.chars.get(a.id);
+    if (!tag || !ch) return;
+    if (tag.name.textContent !== a.name) tag.name.textContent = a.name;
+    const title = [a.title, a.tier].filter(Boolean).join(" · ");
+    if (tag.title.textContent !== title) tag.title.textContent = title;
+    tag.el.dataset.tier = a.tier;
+    tag.swatch.style.background = ch.look.color;
+    const line = a.activity || "";
+    const busy = !!line;
+    tag.act.classList.toggle("on", busy);
+    if (busy && tag.actText.textContent !== line) tag.actText.textContent = clip(line, 64);
+    const fam = a.tool ? toolFamily(a.tool) : "";
+    if (tag.actIco.dataset.fam !== fam) {
+      tag.actIco.dataset.fam = fam;
+      tag.actIco.innerHTML = fam ? iconSvg(fam, 13) : "";
+      if (a.tool) tag.actIco.title = a.tool;
+    }
+    tag.el.classList.toggle("waiting", Object.values(state.approvals).some((p) => p.agentId === a.id));
+    tag.el.classList.toggle("selected", this.selected === a.id);
+    ch.thinking = a.thinking;
+    ch.sizeTo = this.sizeOf(a, state);
+    ch.setLook(a.role, a.accessory, a.color);
+  }
+
+  private removeChar(id: string, how: "now" | "fade") {
+    const ch = this.chars.get(id);
+    if (!ch) return;
+    this.chars.delete(id);
+    this.release(id);
+    this.tags.get(id)?.el.remove();
+    this.tags.delete(id);
+    if (this.hovered === id) this.hovered = null;
+    if (how === "now") {
+      this.scene.remove(ch.root);
+      ch.dispose();
+    } else {
+      ch.vanish();
+      this.leavingChars.push(ch);
+    }
+  }
+
+  /* ---------- the two inputs ---------- */
+
+  /** Put everything where the state says, with no animation. */
+  snap(state: WorldState) {
+    for (const id of [...this.chars.keys()]) this.removeChar(id, "now");
+    for (const ch of this.leavingChars) { this.scene.remove(ch.root); ch.dispose(); }
+    this.leavingChars = [];
+    for (const f of this.fx) f(1e6);
+    this.fx = [];
+    this.beams.clear();
+    this.timers = [];
+    for (const f of this.flyers) f.el.remove();
+    this.flyers = [];
+    this.occupancy.clear();
+    this.where.clear();
+    for (const site of [...this.sites.values()]) if (!state.places[site.id] || site.leaving >= 0) this.dropSite(site);
+    this.ensureSites(state, true);
+    for (const site of this.sites.values()) site.born = -100;
+    for (const t of this.siteTags.values()) t.stamps.replaceChildren();
+    this.dimTo = 0;
+    for (const a of Object.values(state.agents)) this.addChar(a, state).appear(true);
+    this.reframe();
+  }
+
+  /** Play one event. `before` and `after` are the states around it. */
+  apply(e: WorldEvent, before: WorldState, after: WorldState) {
+    const p = e.payload || {};
+    const id = e.agent_id;
+
+    if (after.epoch !== before.epoch) {
+      // the world behind the stream was restarted: everyone we knew packs up
+      for (const cid of [...this.chars.keys()]) this.removeChar(cid, "fade");
+    }
+    this.ensureSites(after, false);
+
+    switch (e.type) {
+      case "agent.hired": {
+        const a = after.agents[p.agent?.id];
+        if (a) this.hire(a, after, p.by);
+        break;
+      }
+      case "agent.fired":
+        if (id) this.fire(id, p.by);
+        break;
+      case "agent.updated": {
+        const a = id ? after.agents[id] : undefined;
+        const was = id ? before.agents[id] : undefined;
+        if (!a || !was || !this.chars.has(a.id)) break;
+        this.syncTag(a, after);
+        const ch = this.chars.get(a.id)!;
+        this.beam(p.by, a.id, 1.5, true);
+        ch.hop();
+        if (a.tier !== was.tier) {
+          const up = tierRank(a.tier) > tierRank(was.tier);
+          this.stamp(a.id, `${up ? "Up" : "Down"} to ${a.tier}`, up ? "good" : "ceo", 4.2);
+        } else this.stamp(a.id, `Retuned · v${a.version}`, "ceo", 3.4);
+        break;
+      }
+      case "agent.moved":
+        if (id && after.agents[id]) this.send(id, after.agents[id].location);
+        break;
+      case "message.sent":
+        this.message(String(p.from ?? ""), String(p.to ?? ""), String(p.preview ?? ""), p.kind);
+        break;
+      case "email.sent":
+        if (id) this.letter(id, String(p.party ?? ""), true, String(p.subject ?? ""));
+        break;
+      case "email.received":
+        if (id) this.letter(id, String(p.party ?? ""), false, String(p.subject ?? ""));
+        break;
+      case "case.opened": {
+        const worth = typeof p.value_amount === "number" ? money(p.value_amount, p.value_currency) : "";
+        if (id) this.stamp(id, worth ? `Case · ${worth}` : "Case opened", "money", 4.2);
+        if (id) this.chars.get(id)?.hop();
+        break;
+      }
+      case "case.updated": {
+        const status = String(p.status || "").replace(/_/g, " ");
+        if (id && status) this.stamp(id, status, /resolv|done|closed/.test(status) ? "good" : "plain", 3.4);
+        break;
+      }
+      case "approval.requested":
+        if (id) this.stamp(id, "Needs a human", "signal", 4.2);
+        break;
+      case "approval.decided":
+        if (id) this.stamp(id, String(p.status || "decided"), p.status === "approved" ? "good" : "signal", 3.6);
+        break;
+      case "review.completed": {
+        const subject = String(p.subject_agent ?? "");
+        this.beam(id, subject, 3.2, false);
+        if (this.chars.has(subject)) this.stamp(subject, `Review · ${clip(p.verdict, 22)}`, "ceo", 4.4);
+        break;
+      }
+      case "eval.created":
+        if (id) this.stamp(id, `New check · ${clip(String(p.name || "").replace(/_/g, " "), 26)}`, "ceo", 4);
+        break;
+      case "eval.scored": {
+        const subject = String(p.subject_agent ?? "");
+        const v = typeof p.value === "number" ? (Math.abs(p.value) <= 1 ? p.value.toFixed(2) : String(p.value)) : "";
+        this.beam(id, subject, 1.8, false);
+        if (this.chars.has(subject)) this.stamp(subject, `${clip(String(p.name || "score").replace(/_/g, " "), 22)} ${v}`, "ceo", 3.8);
+        break;
+      }
+      case "memory.added":
+        if (id) this.stamp(id, p.scope === "company" ? "Shared a lesson" : "Noted", "quiet", 2.4);
+        break;
+      case "place.discovered":
+        if (after.places[p.place] && !before.places[p.place]) this.siteStamp(p.place, "Found", "plain", 3);
+        break;
+    }
+    // whoever the event is about shows its new line of work
+    const touched = id && after.agents[id] ? after.agents[id] : null;
+    if (touched && this.chars.has(touched.id)) this.syncTag(touched, after);
+    if (e.type.startsWith("approval.")) for (const a of Object.values(after.agents)) if (this.chars.has(a.id)) this.syncTag(a, after);
+  }
+
+  /* ---------- acts ---------- */
+
+  private makeCrate(size: number): THREE.Group {
+    const g = new THREE.Group();
+    const box = carton(size, size, size);
+    box.position.y = size / 2;
+    const tape = new THREE.Mesh(new THREE.BoxGeometry(size * 0.24, 0.02, size + 0.02), matte(C.tape));
+    tape.position.y = size + 0.011;
+    const side = new THREE.Mesh(new THREE.BoxGeometry(size * 0.24, size * 0.36, size + 0.02), matte(C.tape));
+    side.position.y = size * 0.83;
+    g.add(box, tape, side);
+    return g;
+  }
+
+  private hire(a: AgentState, state: WorldState, by: unknown) {
+    if (this.chars.has(a.id)) this.removeChar(a.id, "now");
+    const ch = this.addChar(a, state);
+    const boss = typeof by === "string" ? this.chars.get(by) : undefined;
+    const spot = ch.root.position.clone();
+    if (spot.y > 3 || !boss) {
+      // nobody above to send it down: it simply arrives
+      ch.hide();
+      if (spot.y <= 3) {
+        const crate = this.makeCrate(ch.sizeTo * 2.3);
+        this.dropCrate(crate, spot.clone().setY(22), spot, 0.85, () => { ch.appear(); ch.hop(); });
+      } else ch.appear();
+      this.stamp(a.id, "Joined", "plain", 3.2);
+      return;
+    }
+    ch.hide();
+    const from = boss.centre(new THREE.Vector3());
+    this.beam(by as string, a.id, 2.3, false);
+    const crate = this.makeCrate(ch.sizeTo * 2.3);
+    this.dropCrate(crate, from, spot, 1.25, () => { ch.appear(); ch.hop(); });
+    boss.hop();
+    this.stamp(a.id, "Hired", "good", 4.2);
+  }
+
+  /** A crate comes down, lands with a bump, and folds away to show what was inside. */
+  private dropCrate(crate: THREE.Group, from: THREE.Vector3, to: THREE.Vector3, seconds: number, opened: () => void) {
+    this.scene.add(crate);
+    crate.position.copy(from);
+    let t = 0, done = false;
+    this.fx.push((dt) => {
+      t += dt;
+      const k = clamp(t / seconds, 0, 1);
+      if (k < 1) {
+        const e = k * k;
+        crate.position.lerpVectors(from, to, easeInOut(k));
+        crate.position.y = lerp(from.y, to.y, e);
+        crate.scale.setScalar(0.35 + 0.65 * easeOut(k * 1.6));
+        crate.rotation.y = (1 - k) * 2.4;
+        return false;
+      }
+      const after = t - seconds;
+      if (!done) { done = true; opened(); }
+      const s = clamp(after / 0.45, 0, 1);
+      crate.position.copy(to);
+      crate.rotation.y = 0;
+      crate.scale.set(1 + s * 0.5, Math.max(0.001, 1 - easeOut(s)), 1 + s * 0.5);
+      if (s >= 1) {
+        this.scene.remove(crate);
+        return true;
+      }
+      return false;
+    });
+  }
+
+  private fire(id: string, by: unknown) {
+    const ch = this.chars.get(id);
+    if (!ch) return;
+    this.beam(by, id, 2.2, true);
+    this.stamp(id, "Let go", "signal", 2.6);
+    const tag = this.tags.get(id);
+    const at = ch.root.position.clone();
+    this.chars.delete(id);
+    this.release(id);
+    if (this.hovered === id) this.hovered = null;
+    const crate = this.makeCrate(ch.sizeTo * 2.5);
+    this.scene.add(crate);
+    let t = 0, packed = false;
+    this.fx.push((dt) => {
+      t += dt;
+      if (t < 0.6) {
+        // the crate comes down over it
+        const k = easeInOut(t / 0.6);
+        crate.position.set(at.x, lerp(at.y + 9, at.y, k * k), at.z);
+        crate.scale.setScalar(1);
+        return false;
+      }
+      if (!packed) {
+        packed = true;
+        this.scene.remove(ch.root);
+        ch.dispose();
+        tag?.el.remove();
+        this.tags.delete(id);
+      }
+      const k = clamp((t - 1.0) / 1.5, 0, 1);
+      if (t < 1.0) {
+        const b = Math.sin(((t - 0.6) / 0.4) * Math.PI);
+        crate.scale.set(1 + b * 0.08, 1 - b * 0.1, 1 + b * 0.08);
+        return false;
+      }
+      crate.position.y = at.y + k * k * 26;
+      crate.rotation.y = k * 2;
+      crate.scale.setScalar(1 - k * 0.5);
+      if (k >= 1) {
+        this.scene.remove(crate);
+        return true;
+      }
+      return false;
+    });
+  }
+
+  /** The CEO's light: a cone from whoever acts down onto whoever it concerns. */
+  private beam(from: unknown, to: unknown, seconds: number, sharp: boolean) {
+    const a = typeof from === "string" ? this.chars.get(from) : undefined;
+    const b = typeof to === "string" ? this.chars.get(to) : undefined;
+    if (!a || !b || a === b) return;
+    // several acts on the same agent in one breath share one light
+    const key = `${from}>${to}`;
+    const running = this.beams.get(key);
+    if (running) {
+      running.total = Math.max(running.total, running.t + seconds * 0.8);
+      return;
+    }
+    const life = { t: 0, total: seconds };
+    this.beams.set(key, life);
+    const geo = new THREE.CylinderGeometry(0.12, 1, 1, 28, 1, true);
+    geo.translate(0, -0.5, 0);
+    const mat = new THREE.MeshBasicMaterial({ color: sharp ? 0xfff6cf : C.beam, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending });
+    const cone = new THREE.Mesh(geo, mat);
+    const pool = new THREE.Mesh(new THREE.CircleGeometry(1, 36), mat.clone());
+    pool.rotation.x = -Math.PI / 2;
+    this.scene.add(cone, pool);
+    this.dimTo += 1;
+    const up = new THREE.Vector3(0, -1, 0);
+    this.fx.push((dt) => {
+      life.t += dt;
+      const t = life.t;
+      const left = life.total - t;
+      if (left <= 0) {
+        this.scene.remove(cone, pool);
+        geo.dispose(); mat.dispose(); pool.geometry.dispose(); (pool.material as THREE.Material).dispose();
+        this.dimTo = Math.max(0, this.dimTo - 1);
+        this.beams.delete(key);
+        return true;
+      }
+      const src = a.centre(tmp);
+      const dst = b.root.position;
+      const dir = tmp2.copy(dst).sub(src);
+      const len = dir.length();
+      cone.position.copy(src);
+      cone.quaternion.setFromUnitVectors(up, dir.normalize());
+      const w = b.radius * (sharp ? 1.25 : 2.3);
+      cone.scale.set(w, len, w);
+      const fade = Math.min(1, t * 4) * Math.min(1, left * 2.5);
+      const flick = sharp ? 0.75 + 0.25 * Math.sin(t * 46) : 1;
+      mat.opacity = (sharp ? 0.34 : 0.24) * fade * flick;
+      pool.position.set(dst.x, dst.y + 0.13, dst.z);
+      pool.scale.setScalar(w * 1.02);
+      (pool.material as THREE.MeshBasicMaterial).opacity = 0.3 * fade * flick;
+      return false;
+    });
+  }
+
+  private message(from: string, to: string, preview: string, kind: unknown) {
+    if (kind === "wake" || from === "system") return;
+    const a = this.chars.get(from);
+    const b = this.chars.get(to);
+    const text = clip(preview, 120);
+    const hold = clamp(2.6 + text.length * 0.035, 3.2, 6.5);
+    if (a) {
+      this.bubble(from, text, hold, to === "human" ? "to-you" : "");
+      a.talk(Math.min(hold, 3));
+      if (b) a.face(b.root.position, hold);
+    } else if (from === "human" && b) {
+      this.bubble(to, text, hold, "from-you");
+      b.hop();
+    }
+    if (a && b) {
+      b.face(a.root.position, hold);
+      if (a.root.position.distanceTo(b.root.position) > 4.5) this.flyNote(a, b);
+    }
+  }
+
+  private bubble(id: string, text: string, seconds: number, cls: string) {
+    const tag = this.tags.get(id);
+    if (!tag || !text) return;
+    tag.bubble.className = `bubble on ${cls}`;
+    tag.bubble.textContent = text;
+    // restart the entrance
+    tag.bubble.style.animation = "none";
+    void tag.bubble.offsetWidth;
+    tag.bubble.style.animation = "";
+    const until = this.now + seconds;
+    tag.bubbleUntil = until;
+    this.after(seconds, () => {
+      if (tag.bubbleUntil === until) tag.bubble.classList.remove("on");
+    });
+  }
+
+  private flyNote(a: Character, b: Character) {
+    const note = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.05, 0.62), matte(a.look.color || 0xf7d94c, 0.8));
+    note.castShadow = true;
+    this.flight(note, () => a.centre(tmp), () => b.centre(tmp2), 0.95, 3.2, () => b.hop());
+  }
+
+  private letter(agentId: string, party: string, out: boolean, subject: string) {
+    const ch = this.chars.get(agentId);
+    const site = this.sites.get(party);
+    if (!ch || !site) return;
+    const env = new THREE.Group();
+    const body = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.07, 0.85), matte(C.paper, 0.8));
+    body.castShadow = true;
+    const flapShape = new THREE.Shape();
+    flapShape.moveTo(-0.62, 0.42);
+    flapShape.lineTo(0, -0.08);
+    flapShape.lineTo(0.62, 0.42);
+    const flapLine = new THREE.Line(new THREE.BufferGeometry().setFromPoints(flapShape.getPoints().map((q) => new THREE.Vector3(q.x, 0.04, -q.y))), new THREE.LineBasicMaterial({ color: C.ink }));
+    const seal = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.03, 14), matte(C.signal));
+    seal.position.set(0, 0.045, 0.06);
+    env.add(body, flapLine, seal);
+    const atAgent = () => ch.centre(tmp);
+    const atSite = () => tmp2.copy(site.mailAt);
+    const dist = ch.root.position.distanceTo(site.mailAt);
+    const secs = clamp(dist / 9, 1.3, 2.4);
+    const label = el("div", "tag flyer", this.layer);
+    const stack = el("div", "tag-stack", label);
+    const chip = el("div", `chip mail ${out ? "out" : "in"}`, stack);
+    chip.innerHTML = iconSvg("mail", 12);
+    el("span", "", chip).textContent = clip(subject, 44) || (out ? "Mail out" : "Mail in");
+    const flyer: Tag = { el: label, anchor: (o) => o.copy(env.position).setY(env.position.y + 0.7), stamps: stack, depthBias: 500 };
+    this.flyers.push(flyer);
+    const end = () => {
+      label.remove();
+      this.flyers = this.flyers.filter((f) => f !== flyer);
+      if (out) this.bump(site);
+      else ch.hop();
+    };
+    this.flight(env, out ? atAgent : atSite, out ? atSite : atAgent, secs, Math.max(3.5, dist * 0.32), end);
+    if (out) ch.talk(0.8);
+    else this.bump(site);
+  }
+
+  /** Something small travels in an arc from one moving point to another. */
+  private flight(obj: THREE.Object3D, from: () => THREE.Vector3, to: () => THREE.Vector3, seconds: number, height: number, done: () => void) {
+    this.scene.add(obj);
+    const a = new THREE.Vector3(), b = new THREE.Vector3();
+    obj.position.copy(from());
+    let t = 0;
+    this.fx.push((dt) => {
+      t += dt;
+      const k = clamp(t / seconds, 0, 1);
+      if (k >= 1) {
+        this.scene.remove(obj);
+        obj.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
+        done();
+        return true;
+      }
+      a.copy(from());
+      b.copy(to());
+      const e = easeInOut(k);
+      obj.position.lerpVectors(a, b, e);
+      obj.position.y += Math.sin(Math.PI * e) * height;
+      obj.rotation.set(Math.sin(k * Math.PI) * 0.5, Math.atan2(b.x - a.x, b.z - a.z), Math.sin(k * 9) * 0.12);
+      obj.scale.setScalar(Math.min(1, k * 6, (1 - k) * 6 + 0.25));
+      return false;
+    });
+  }
+
+  /** A building takes a little knock: mail has landed, or left. */
+  private bump(site: Site) {
+    let t = 0;
+    this.fx.push((dt) => {
+      t += dt;
+      const k = clamp(t / 0.5, 0, 1);
+      const b = Math.sin(k * Math.PI);
+      site.group.scale.set(1 + b * 0.04, 1 - b * 0.07, 1 + b * 0.04);
+      if (k >= 1) site.group.scale.setScalar(1);
+      return k >= 1;
+    });
+  }
+
+  private stamp(agentId: string, text: string, tone: string, seconds: number) {
+    const tag = this.tags.get(agentId);
+    if (tag) this.pushStamp(tag, text, tone, seconds);
+  }
+  private siteStamp(placeId: string, text: string, tone: string, seconds: number) {
+    const tag = this.siteTags.get(placeId);
+    if (tag) this.pushStamp(tag, text, tone, seconds);
+  }
+  private pushStamp(tag: Tag, text: string, tone: string, seconds: number) {
+    const s = el("div", `stamp tone-${tone}`);
+    s.textContent = text;
+    s.style.setProperty("--tilt", `${(Math.random() * 6 - 3).toFixed(1)}deg`);
+    tag.stamps.prepend(s);
+    while (tag.stamps.children.length > 3) tag.stamps.lastElementChild!.remove();
+    this.after(seconds, () => {
+      s.classList.add("out");
+      this.after(0.3, () => s.remove());
+    });
+  }
+
+  private after(seconds: number, fn: () => void) {
+    this.timers.push({ at: this.now + seconds, fn });
+  }
+
+  /* ---------- camera ---------- */
+
+  /** Choose the distance that keeps every place, and the sky, inside the free part of the view. */
+  private reframe() {
+    const pts: THREE.Vector3[] = [new THREE.Vector3(0, SKY_Y + 3.6, -3.4), new THREE.Vector3(0, 0, 5.2)];
+    let minX = -8, maxX = 8, minZ = -9, maxZ = 6;
+    for (const s of this.sites.values()) {
+      if (s.leaving >= 0) continue;
+      const r = s.radius;
+      minX = Math.min(minX, s.centre.x - r); maxX = Math.max(maxX, s.centre.x + r);
+      minZ = Math.min(minZ, s.centre.z - r * 0.8); maxZ = Math.max(maxZ, s.centre.z + r);
+      for (const [dx, dz] of [[-r, 0], [r, 0], [0, -r * 0.8], [0, r]]) pts.push(new THREE.Vector3(s.centre.x + dx, 0, s.centre.z + dz));
+      pts.push(s.labelAt.clone().setY(s.labelAt.y + 1.2));
+    }
+    const target = new THREE.Vector3((minX + maxX) / 2, 2.2, (minZ + maxZ) / 2 + 0.5);
+    const cam = this.camera.clone();
+    cam.clearViewOffset();
+    cam.aspect = this.size.w / this.size.h;
+    cam.updateProjectionMatrix();
+    const free = clamp((this.size.w - this.insetTo) / this.size.w, 0.4, 1);
+    const fits = (d: number) => {
+      cam.position.copy(target).addScaledVector(this.camDir, d);
+      cam.lookAt(target);
+      cam.updateMatrixWorld();
+      for (const p of pts) {
+        tmp.copy(p).project(cam);
+        if (Math.abs(tmp.x) > 0.94 * free || tmp.y > 0.86 || tmp.y < -0.93) return false;
+      }
+      return true;
+    };
+    let lo = 16, hi = 170;
+    for (let i = 0; i < 16; i++) {
+      const mid = (lo + hi) / 2;
+      if (fits(mid)) hi = mid;
+      else lo = mid;
+    }
+    this.goal.target.copy(target);
+    this.goal.dist = hi;
+  }
+
+  recenter() {
+    this.auto = true;
+    this.hooks.onAuto(true);
+    this.reframe();
+  }
+
+  setInset(px: number) {
+    if (px === this.insetTo) return;
+    this.insetTo = px;
+    this.reframe();
+  }
+
+  setSpeed(x: number) {
+    this.speed = clamp(x, 0, 16);
+  }
+
+  setSelected(id: string | null) {
+    this.selected = id;
+    for (const [cid, ch] of this.chars) {
+      ch.selected = cid === id;
+      this.tags.get(cid)?.el.classList.toggle("selected", cid === id);
+    }
+  }
+
+  private resize() {
+    const w = Math.max(1, this.host.clientWidth), h = Math.max(1, this.host.clientHeight);
+    this.size = { w, h };
+    this.renderer.setSize(w, h, false);
+    this.camera.aspect = w / h;
+    this.lastInset = -1;
+    this.camera.updateProjectionMatrix();
+    this.reframe();
+  }
+
+  /* ---------- pointer ---------- */
+
+  private pick(ev: PointerEvent): string | null {
+    const r = this.renderer.domElement.getBoundingClientRect();
+    const ndc = new THREE.Vector2(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1);
+    this.ray.setFromCamera(ndc, this.camera);
+    const bodies = [...this.chars.values()].map((c) => c.bodyMesh);
+    const hit = this.ray.intersectObjects(bodies, false)[0];
+    return hit ? (hit.object.userData.agentId as string) : null;
+  }
+
+  private setHover(id: string | null) {
+    if (id === this.hovered) return;
+    if (this.hovered) {
+      const c = this.chars.get(this.hovered);
+      if (c) c.hovered = false;
+      this.tags.get(this.hovered)?.el.classList.remove("hover");
+    }
+    this.hovered = id;
+    if (id) {
+      const c = this.chars.get(id);
+      if (c) c.hovered = true;
+      this.tags.get(id)?.el.classList.add("hover");
+    }
+    this.renderer.domElement.style.cursor = id ? "pointer" : "";
+  }
+
+  /** The viewer moved the camera: stop framing the world for them until they ask. */
+  private takeOver = () => {
+    if (!this.auto) return;
+    this.auto = false;
+    this.hooks.onAuto(false);
+  };
+
+  private onMove = (ev: PointerEvent) => {
+    if (ev.buttons) {
+      if (this.down && Math.hypot(ev.clientX - this.down.x, ev.clientY - this.down.y) > 5) this.takeOver();
+      return;
+    }
+    this.setHover(this.pick(ev));
+  };
+  private onDown = (ev: PointerEvent) => {
+    this.down = { x: ev.clientX, y: ev.clientY };
+  };
+  private onUp = (ev: PointerEvent) => {
+    const d = this.down;
+    this.down = null;
+    if (!d || Math.hypot(ev.clientX - d.x, ev.clientY - d.y) > 5) return;
+    const id = this.pick(ev);
+    if (id) {
+      this.chars.get(id)?.hop();
+      this.hooks.onSelect(id);
+    } else this.hooks.onSelect(null);
+  };
+  private onLeave = () => this.setHover(null);
+
+  /* ---------- the loop ---------- */
+
+  private frame = () => {
+    this.raf = requestAnimationFrame(this.frame);
+    const real = Math.min(this.clock.getDelta(), 0.1);
+    const dt = real * this.speed;
+    this.now += dt;
+    const t = this.clock.elapsedTime;
+
+    if (this.timers.length) {
+      const due = this.timers.filter((x) => x.at <= this.now);
+      if (due.length) {
+        this.timers = this.timers.filter((x) => x.at > this.now);
+        for (const x of due) x.fn();
+      }
+    }
+    if (this.fx.length) this.fx = this.fx.filter((f) => !f(dt));
+
+    for (const ch of this.chars.values()) ch.update(dt, t, this.speed);
+    if (this.leavingChars.length) {
+      for (const ch of this.leavingChars) ch.update(dt, t, this.speed);
+      this.leavingChars = this.leavingChars.filter((ch) => {
+        if (!ch.gone) return true;
+        this.scene.remove(ch.root);
+        ch.dispose();
+        return false;
+      });
+    }
+
+    for (const s of this.sites.values()) {
+      s.tick?.(t);
+      if (s.leaving >= 0) {
+        const k = clamp((this.now - s.leaving) / 0.6, 0, 1);
+        s.group.scale.setScalar(Math.max(0.001, 1 - easeOut(k)));
+        if (s.road) s.road.scale.x = Math.max(0.001, 1 - k);
+        if (k >= 1) this.dropSite(s);
+      } else if (s.born > -50) {
+        const age = this.now - s.born;
+        const k = clamp((age - 0.5) / 0.75, 0, 1);
+        s.group.scale.set(1, Math.max(0.001, overshoot(k)), 1);
+        s.group.position.y = (1 - easeOut(clamp(age / 0.5, 0, 1))) * -0.01;
+        s.group.visible = age > 0.5;
+        if (s.road) s.road.scale.x = Math.max(0.001, easeOut(clamp(age / 0.7, 0, 1)));
+        if (age > 1.4) {
+          s.born = -100;
+          s.group.scale.setScalar(1);
+          this.siteTags.get(s.id)?.el.classList.remove("fresh");
+        }
+      }
+    }
+
+    // the room dims a little while the CEO's light is on
+    const dim = clamp(this.dim.step(this.dimTo > 0 ? 1 : 0, real), 0, 1);
+    this.hemi.intensity = 1.25 - dim * 0.4;
+    this.key.intensity = 2.3 - dim * 0.75;
+
+    // camera
+    const inset = this.inset.step(this.insetTo, real);
+    if (Math.abs(inset - this.lastInset) > 0.5) {
+      this.lastInset = inset;
+      if (inset > 1) this.camera.setViewOffset(this.size.w, this.size.h, inset / 2, 0, this.size.w, this.size.h);
+      else this.camera.clearViewOffset();
+    }
+    if (this.auto) {
+      const k = 1 - Math.exp(-real * 2.6);
+      this.controls.target.lerp(this.goal.target, k);
+      const d = lerp(this.camera.position.distanceTo(this.controls.target), this.goal.dist, k);
+      this.camera.position.copy(this.controls.target).addScaledVector(this.camDir, d);
+      this.camera.lookAt(this.controls.target);
+    } else this.controls.update();
+
+    this.renderer.render(this.scene, this.camera);
+    this.placeTags();
+  };
+
+  private placeTags() {
+    const { w, h } = this.size;
+    const put = (tag: Tag) => {
+      tag.anchor(tmp).project(this.camera);
+      if (tmp.z > 1 || tmp.z < -1) {
+        tag.el.style.visibility = "hidden";
+        return;
+      }
+      const x = (tmp.x * 0.5 + 0.5) * w, y = (-tmp.y * 0.5 + 0.5) * h;
+      tag.el.style.visibility = "";
+      tag.el.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0)`;
+      tag.el.style.zIndex = String(Math.round(1000 + y + tag.depthBias));
+    };
+    for (const tag of this.tags.values()) put(tag);
+    for (const tag of this.siteTags.values()) put(tag);
+    for (const tag of this.flyers) put(tag);
+  }
+
+  dispose() {
+    cancelAnimationFrame(this.raf);
+    this.ro.disconnect();
+    const dom = this.renderer.domElement;
+    dom.removeEventListener("pointermove", this.onMove);
+    dom.removeEventListener("pointerdown", this.onDown);
+    dom.removeEventListener("pointerup", this.onUp);
+    dom.removeEventListener("pointerleave", this.onLeave);
+    dom.removeEventListener("wheel", this.takeOver);
+    this.controls.dispose();
+    this.scene.traverse((o) => {
+      const m = o as THREE.Mesh;
+      m.geometry?.dispose();
+    });
+    this.renderer.dispose();
+    dom.remove();
+    this.layer.remove();
+  }
+}

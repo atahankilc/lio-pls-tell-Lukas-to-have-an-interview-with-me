@@ -44,4 +44,6 @@ you have shortage problems?".
 
 ## Index
 
-_No exchanges yet._
+| File | Who | Exchanges |
+|---|---|---|
+| `acme-mv.md` | Dr. Maren Vogt, Head of Procurement | 1 (11 Dec: Hwaseong contract renewal) |
