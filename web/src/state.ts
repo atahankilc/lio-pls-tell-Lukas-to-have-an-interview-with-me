@@ -2,7 +2,7 @@
 
    `reduce(state, event)` never mutates its input, so the same code runs live, folds
    history after a reload, and replays the company's past at any speed. */
-import type { AgentPublic, ApprovalRow, CaseRow, PlaceRow, WorldEvent } from "./api";
+import type { AgentPublic, ApprovalRow, CaseRow, MailDraft, PlaceRow, WorldEvent } from "./api";
 
 export interface AgentState {
   id: string;
@@ -50,6 +50,16 @@ export interface ApprovalState {
   agentId: string | null;
 }
 
+export interface DraftState {
+  id: number;
+  authorId: string | null;
+  reviewer: string; // agent id or "human"
+  subject: string;
+  toName: string;
+  party: string;
+  threadId: number | null;
+}
+
 export type FeedTone = "plain" | "ceo" | "money" | "human" | "mail" | "quiet";
 
 export interface FeedItem {
@@ -66,6 +76,8 @@ export interface WorldState {
   places: Record<string, PlaceState>;
   cases: Record<number, CaseState>;
   approvals: Record<number, ApprovalState>;
+  drafts: Record<number, DraftState>; // outgoing mail waiting for its reviewer
+  threadOwner: Record<string, string>; // mail thread id -> the agent who writes on it
   spent: Record<string, number> | null; // per provider, from budget.updated
   limit: Record<string, number> | null;
   turnSpend: number; // sum of turn costs, used until a budget event arrives
@@ -87,6 +99,8 @@ export function emptyState(): WorldState {
     },
     cases: {},
     approvals: {},
+    drafts: {},
+    threadOwner: {},
     spent: null,
     limit: null,
     turnSpend: 0,
@@ -163,6 +177,20 @@ export function nameOf(s: WorldState, id: string | null | undefined): string {
   return s.agents[id]?.name || id;
 }
 
+/** Whoever writes on a mail thread: the event's agent when it is one of ours, else the thread's owner. */
+export function mailAgent(s: WorldState, id: string | null, thread: unknown): string | null {
+  if (id && s.agents[id]) return id;
+  const owner = thread != null ? s.threadOwner[String(thread)] : undefined;
+  return owner && s.agents[owner] ? owner : null;
+}
+
+function ownThread(s: WorldState, thread: unknown, id: string | null): WorldState {
+  if (thread == null || !id || id === "human" || id === "system") return s;
+  const k = String(thread);
+  if (s.threadOwner[k] === id) return s;
+  return { ...s, threadOwner: { ...s.threadOwner, [k]: id } };
+}
+
 function feed(s: WorldState, e: WorldEvent, verb: string, text: string, tone: FeedTone = "plain"): WorldState {
   const item: FeedItem = { id: e.id, ts: e.ts, agentId: e.agent_id, verb, text, tone };
   const next = s.feed.length >= FEED_MAX ? s.feed.slice(s.feed.length - FEED_MAX + 1) : s.feed.slice();
@@ -231,7 +259,8 @@ export function reduce(s: WorldState, e: WorldEvent): WorldState {
       const agents = { ...s.agents };
       delete agents[id];
       const approvals = Object.fromEntries(Object.entries(s.approvals).filter(([, v]) => v.agentId !== id));
-      s = { ...s, agents, approvals };
+      const drafts = Object.fromEntries(Object.entries(s.drafts).filter(([, v]) => v.authorId !== id));
+      s = { ...s, agents, approvals, drafts };
       return feed(s, e, "Let go", `${nameOf(s, p.by)} let ${a.name} go. ${clip(p.reason, 120)}`.trim(), "ceo");
     }
     case "agent.updated": {
@@ -296,13 +325,49 @@ export function reduce(s: WorldState, e: WorldEvent): WorldState {
     }
     case "email.sent": {
       s = withPlace(s, p.party);
-      const to = s.places[p.party]?.name || p.to_name || "someone";
-      return feed(s, e, "Mail out", `${nameOf(s, id)} wrote to ${to}: ${clip(p.subject, 100)}`, "mail");
+      s = ownThread(s, p.thread_id, id);
+      const who = mailAgent(s, id, p.thread_id);
+      const to = p.to_name || s.places[p.party]?.name || "someone";
+      return feed(s, e, "Mail out", `${who ? nameOf(s, who) : "Someone"} wrote to ${to}: ${clip(p.subject, 100)}`, "mail");
     }
     case "email.received": {
       s = withPlace(s, p.party);
-      const from = s.places[p.party]?.name || p.from_name || "Someone";
-      return feed(s, e, "Mail in", `${from} replied to ${nameOf(s, id)}: ${clip(p.subject, 100)}`, "mail");
+      s = ownThread(s, p.thread_id, id);
+      const who = mailAgent(s, id, p.thread_id);
+      const from = p.from_name || s.places[p.party]?.name || "Someone";
+      return feed(s, e, "Mail in", `${from} replied${who ? ` to ${nameOf(s, who)}` : ""}: ${clip(p.subject, 100)}`, "mail");
+    }
+    case "email.draft_created": {
+      if (typeof p.draft_id !== "number") return s;
+      s = withPlace(s, p.party);
+      s = ownThread(s, p.thread_id, id);
+      const d: DraftState = {
+        id: p.draft_id,
+        authorId: id,
+        reviewer: typeof p.reviewer === "string" && p.reviewer ? p.reviewer : "human",
+        subject: p.subject || "",
+        toName: p.to_name || "",
+        party: p.party || "",
+        threadId: typeof p.thread_id === "number" ? p.thread_id : null,
+      };
+      s = { ...s, drafts: { ...s.drafts, [d.id]: d } };
+      const rev = d.reviewer === "human" ? "you" : nameOf(s, d.reviewer);
+      return feed(s, e, "Draft", `${nameOf(s, id)} drafted mail to ${d.toName || "someone"} for ${rev} to review: ${clip(d.subject, 80)}`, d.reviewer === "human" ? "human" : "mail");
+    }
+    case "email.draft_decided": {
+      const drafts = { ...s.drafts };
+      const d = drafts[p.draft_id];
+      delete drafts[p.draft_id];
+      s = { ...s, drafts };
+      const by = p.by === "human" ? "You" : nameOf(s, p.by);
+      const ok = p.status === "approved";
+      const what = d?.subject ? `: ${clip(d.subject, 80)}` : "";
+      return feed(s, e, ok ? "Approved" : "Rejected", `${by} ${ok ? "approved" : "rejected"} ${nameOf(s, d?.authorId ?? id)}'s draft${what}`, ok ? "mail" : "human");
+    }
+    case "experiment.completed": {
+      const c = p.candidate;
+      const cand = typeof c === "string" ? c : c && typeof c === "object" ? Object.entries(c).map(([k, v]) => `${k} ${typeof v === "string" ? clip(v, 30) : JSON.stringify(v)}`).join(", ") : "a change";
+      return feed(s, e, "Experiment", `${nameOf(s, id)} tested ${clip(cand, 80)} on ${nameOf(s, p.subject_agent)}`, "ceo");
     }
     case "place.discovered": {
       const known = !!s.places[p.place];
@@ -363,11 +428,9 @@ export function reduce(s: WorldState, e: WorldEvent): WorldState {
     }
     case "eval.created":
       return feed(s, e, "New eval", `${nameOf(s, p.by || id)} added a check, ${p.name}: ${clip(p.description, 110)}`, "ceo");
-    case "eval.scored": {
-      const v = typeof p.value === "number" ? (Math.abs(p.value) <= 1 ? p.value.toFixed(2) : String(p.value)) : String(p.value);
-      const n = typeof p.n === "number" ? ` over ${p.n}` : "";
-      return feed(s, e, "Score", `${nameOf(s, p.subject_agent)} scored ${v} on ${p.name}${n}`, "ceo");
-    }
+    case "eval.scored":
+      // scores arrive after every turn; they show on the agent in the world, not in the feed
+      return s;
     case "budget.updated":
       return {
         ...s,
@@ -380,6 +443,7 @@ export function reduce(s: WorldState, e: WorldEvent): WorldState {
       return feed({ ...s, running: false }, e, "Clock", "The company is paused", "quiet");
     case "workspace.synced": {
       const n = (p.added || 0) + (p.changed || 0) + (p.removed || 0);
+      if (n === 0) return s;
       return feed(s, e, "Synced", `New customer data arrived: ${n} file${n === 1 ? "" : "s"} changed`, "quiet");
     }
     default:
@@ -419,6 +483,23 @@ export function seedCases(s: WorldState, rows: CaseRow[]): WorldState {
   return { ...s, cases };
 }
 
+export function seedDrafts(s: WorldState, rows: MailDraft[]): WorldState {
+  const drafts: Record<number, DraftState> = {};
+  let threadOwner = s.threadOwner;
+  for (const r of rows) {
+    if (r.thread_id != null && r.agent_id && !threadOwner[String(r.thread_id)]) threadOwner = { ...threadOwner, [String(r.thread_id)]: r.agent_id };
+    if (r.status === "pending")
+      drafts[r.id] = { id: r.id, authorId: r.agent_id, reviewer: r.reviewer || "human", subject: r.subject, toName: r.to_name, party: "", threadId: r.thread_id };
+  }
+  return { ...s, drafts, threadOwner };
+}
+
+export function seedThreads(s: WorldState, rows: { id: number; owner_agent_id: string | null }[]): WorldState {
+  let threadOwner = s.threadOwner;
+  for (const r of rows) if (r.owner_agent_id) threadOwner = { ...threadOwner, [String(r.id)]: r.owner_agent_id };
+  return { ...s, threadOwner };
+}
+
 export function seedApprovals(s: WorldState, rows: ApprovalRow[]): WorldState {
   const approvals: Record<number, ApprovalState> = {};
   for (const r of rows)
@@ -430,7 +511,8 @@ export function seedApprovals(s: WorldState, rows: ApprovalRow[]): WorldState {
 /* Derived numbers for the HUD. */
 
 const CLOSED = new Set(["resolved", "dropped", "closed", "done"]);
-export const isOpen = (c: CaseState) => !CLOSED.has(c.status);
+export const isOpenStatus = (status: string) => !CLOSED.has(status);
+export const isOpen = (c: CaseState) => isOpenStatus(c.status);
 
 /** Money at stake in open cases, one total per currency (never summed across). */
 export function atStake(s: WorldState): { currency: string; amount: number }[] {

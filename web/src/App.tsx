@@ -5,6 +5,7 @@ import { World } from "./scene/World";
 import { atStake, isOpen, money, nameOf, spend, type WorldState } from "./state";
 import { Icon } from "./ui/Icon";
 import { Inspector } from "./ui/Inspector";
+import { CasesPanel, MailPanel, type PanelState } from "./ui/Panels";
 import { clock, usd } from "./ui/describe";
 
 const PANEL_W = 400;
@@ -13,7 +14,9 @@ export function App() {
   const snap = useSyncExternalStore(director.subscribe, director.getSnapshot);
   const host = useRef<HTMLDivElement>(null);
   const world = useRef<World | null>(null);
-  const [selected, setSelected] = useState<string | null>(null);
+  const [panel, setPanel] = useState<PanelState | null>(null);
+  const selected = panel?.kind === "agent" ? panel.id : null;
+  const setSelected = useCallback((id: string | null) => setPanel(id ? { kind: "agent", id } : null), []);
   const [auto, setAuto] = useState(true);
 
   useEffect(() => {
@@ -41,29 +44,33 @@ export function App() {
   const agent = selected ? snap.state.agents[selected] : undefined;
   useEffect(() => {
     world.current?.setSelected(selected);
-    world.current?.setInset(selected ? PANEL_W : 0);
-  }, [selected, agent === undefined]);
+    world.current?.setInset(panel ? PANEL_W : 0);
+  }, [selected, panel !== null, agent === undefined]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setSelected(null);
+      if (e.key === "Escape") setPanel(null);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const close = useCallback(() => setSelected(null), []);
+  const close = useCallback(() => setPanel(null), []);
   const live = !snap.replay;
 
   return (
-    <div className={`app${selected ? " with-panel" : ""}`}>
+    <div className={`app${panel ? " with-panel" : ""}`}>
       <div className="world" ref={host} />
-      <Waybill s={snap.state} />
-      <Approvals s={snap.state} live={live} onPick={setSelected} />
+      <div className="topleft">
+        <Waybill s={snap.state} />
+        <Approvals s={snap.state} live={live} onPick={setSelected} onOpen={setPanel} />
+      </div>
       <Feed s={snap.state} onPick={setSelected} />
-      <Controls snap={snap} auto={auto} onRecenter={() => world.current?.recenter()} />
+      <Controls snap={snap} auto={auto} panel={panel} onPanel={setPanel} onRecenter={() => world.current?.recenter()} />
       <Quiet snap={snap} />
-      {selected && <Inspector key={selected} id={selected} state={snap.state} live={live} onClose={close} />}
+      {panel?.kind === "agent" && <Inspector key={panel.id} id={panel.id} state={snap.state} live={live} onClose={close} onOpen={setPanel} />}
+      {panel?.kind === "mail" && <MailPanel state={snap.state} live={live} view={panel} onOpen={setPanel} onClose={close} />}
+      {panel?.kind === "cases" && <CasesPanel state={snap.state} view={panel} onOpen={setPanel} onClose={close} />}
     </div>
   );
 }
@@ -109,11 +116,12 @@ function Waybill({ s }: { s: WorldState }) {
   );
 }
 
-function Approvals({ s, live, onPick }: { s: WorldState; live: boolean; onPick: (id: string) => void }) {
+function Approvals({ s, live, onPick, onOpen }: { s: WorldState; live: boolean; onPick: (id: string) => void; onOpen: (p: PanelState) => void }) {
   const list = Object.values(s.approvals);
+  const drafts = Object.values(s.drafts).filter((d) => d.reviewer === "human");
   const [busy, setBusy] = useState<number | null>(null);
   const [failed, setFailed] = useState<number | null>(null);
-  if (!list.length) return null;
+  if (!list.length && !drafts.length) return null;
   const decide = async (id: number, status: "approved" | "rejected") => {
     setBusy(id);
     setFailed(null);
@@ -156,6 +164,26 @@ function Approvals({ s, live, onPick }: { s: WorldState; live: boolean; onPick: 
           )}
         </article>
       ))}
+      {drafts.map((d) => (
+        <article key={`d${d.id}`}>
+          <p className="q">Mail to {d.toName || "someone"}: {d.subject}</p>
+          <p className="who">
+            {d.authorId && s.agents[d.authorId] ? (
+              <button className="linkish" onClick={() => onPick(d.authorId!)}>
+                {nameOf(s, d.authorId)}
+              </button>
+            ) : (
+              nameOf(s, d.authorId)
+            )}{" "}
+            wrote it; you review it before it goes out
+          </p>
+          <div className="row">
+            <button className="btn solid" onClick={() => onOpen({ kind: "mail", draftId: d.id })}>
+              Read the draft
+            </button>
+          </div>
+        </article>
+      ))}
     </section>
   );
 }
@@ -190,9 +218,13 @@ function Feed({ s, onPick }: { s: WorldState; onPick: (id: string) => void }) {
   );
 }
 
-function Controls({ snap, auto, onRecenter }: { snap: Snapshot; auto: boolean; onRecenter: () => void }) {
+function Controls({ snap, auto, panel, onPanel, onRecenter }: { snap: Snapshot; auto: boolean; panel: PanelState | null; onPanel: (p: PanelState | null) => void; onRecenter: () => void }) {
   const r = snap.replay;
   const running = snap.state.running;
+  const [confirmRun, setConfirmRun] = useState(false);
+  const openCases = Object.values(snap.state.cases).filter(isOpen).length;
+  const drafts = Object.keys(snap.state.drafts).length;
+  const toggle = (kind: "cases" | "mail") => onPanel(panel?.kind === kind ? null : kind === "cases" ? { kind } : { kind });
   return (
     <div className="controls">
       {!auto && (
@@ -207,16 +239,45 @@ function Controls({ snap, auto, onRecenter }: { snap: Snapshot; auto: boolean; o
             <i aria-hidden="true" />
             {snap.link === "open" ? "Live" : snap.link === "connecting" ? "Connecting" : "Reconnecting"}
           </div>
-          {running !== null && snap.ready && (
+          {running !== null && snap.ready && !confirmRun && (
             <button
-              className={`label chipbtn${!running && Object.keys(snap.state.agents).length === 0 ? " attention" : ""}`}
-              onClick={() => director.setRunning(!running)}
-              title={running ? "Pause the company: agents stop taking turns" : "Start the clock: agents begin to work and spend money"}
+              className="label chipbtn"
+              onClick={() => (running ? void director.setRunning(false) : setConfirmRun(true))}
+              title={running ? "Pause the company: agents stop taking turns and stop spending" : "Resume the company: agents take turns again and spend real money on model calls"}
             >
               <Icon name={running ? "pause" : "play"} />
-              {running ? "Pause the company" : "Start the clock"}
+              {running ? "Running · pause" : "Paused · resume"}
             </button>
           )}
+          {confirmRun && (
+            <div className="label confirm-run" role="alertdialog" aria-label="Resume the company">
+              <p>Resuming spends real money: every turn is a paid model call.</p>
+              <div className="row">
+                <button
+                  className="btn solid signal"
+                  onClick={() => {
+                    setConfirmRun(false);
+                    void director.setRunning(true);
+                  }}
+                >
+                  Resume
+                </button>
+                <button className="btn" onClick={() => setConfirmRun(false)}>
+                  Stay paused
+                </button>
+              </div>
+            </div>
+          )}
+          <button className={`label chipbtn${panel?.kind === "cases" ? " on" : ""}`} onClick={() => toggle("cases")} disabled={!snap.ready} aria-pressed={panel?.kind === "cases"}>
+            <Icon name="case" />
+            Cases
+            {openCases > 0 && <b className="count">{openCases}</b>}
+          </button>
+          <button className={`label chipbtn${panel?.kind === "mail" ? " on" : ""}`} onClick={() => toggle("mail")} disabled={!snap.ready} aria-pressed={panel?.kind === "mail"}>
+            <Icon name="mail" />
+            Mail
+            {drafts > 0 && <b className="count hot">{drafts}</b>}
+          </button>
           <button className="label chipbtn" onClick={() => void director.startReplay()} disabled={!snap.ready} title="Play the company's history from the first event">
             <Icon name="replay" />
             Replay

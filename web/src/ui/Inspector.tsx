@@ -1,19 +1,20 @@
 /* The side panel for one agent: who it is, what it is doing, how it got here,
    what it knows, what it costs, and a line to talk to it. */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, type AgentDetail, type MessageRow } from "../api";
+import { api, type AgentDetail, type ChangeAttempt, type MessageRow, type Performance, type ScoreStat, type TurnRow } from "../api";
 import { director } from "../director";
 import { resolveLook } from "../scene/character";
 import { isOpen, money, nameOf, tierRank, tierWord, type WorldState } from "../state";
 import { Icon } from "./Icon";
 import { clock, describeEvent, placeName, usd } from "./describe";
+import type { Open } from "./Panels";
 
 function concerns(id: string, e: { agent_id: string | null; payload: Record<string, any> }): boolean {
   const p = e.payload || {};
   return e.agent_id === id || p.to === id || p.from === id || p.subject_agent === id || p.agent?.id === id;
 }
 
-export function Inspector({ id, state, live, onClose }: { id: string; state: WorldState; live: boolean; onClose: () => void }) {
+export function Inspector({ id, state, live, onClose, onOpen }: { id: string; state: WorldState; live: boolean; onClose: () => void; onOpen: Open }) {
   const a = state.agents[id];
   const [detail, setDetail] = useState<AgentDetail | null>(null);
   const [messages, setMessages] = useState<MessageRow[]>([]);
@@ -22,6 +23,11 @@ export function Inspector({ id, state, live, onClose }: { id: string; state: Wor
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState(false);
   const [waiting, setWaiting] = useState(false);
+  const [perf, setPerf] = useState<Performance | null>(null);
+  const [perfState, setPerfState] = useState<"loading" | "ok" | "none">("loading");
+  const [changes, setChanges] = useState<ChangeAttempt[]>([]);
+  const [turns, setTurns] = useState<TurnRow[]>([]);
+  const perfAt = useRef(0);
   const chatEnd = useRef<HTMLDivElement>(null);
   const closeBtn = useRef<HTMLButtonElement>(null);
 
@@ -36,6 +42,18 @@ export function Inspector({ id, state, live, onClose }: { id: string; state: Wor
           if (err?.name !== "AbortError") setMissing(true);
         },
       );
+      api.turns(id, signal).then((t) => setTurns(t), () => {});
+      if (Date.now() - perfAt.current > 15000) {
+        perfAt.current = Date.now();
+        api.performance(id, signal).then(
+          (p) => {
+            setPerf(p);
+            setPerfState("ok");
+          },
+          (err) => err?.name !== "AbortError" && setPerfState((was) => (was === "ok" ? was : "none")),
+        );
+        api.changes(id, signal).then((c) => setChanges(c.attempts ?? []), () => {});
+      }
       api.messages(id, signal).then(
         (m) => {
           setMessages(m);
@@ -161,6 +179,10 @@ export function Inspector({ id, state, live, onClose }: { id: string; state: Wor
           </section>
         )}
 
+        <PerformanceBlock perf={perf} state={perfState} />
+
+        {perf?.mail && <MailBlock mail={perf.mail} state={state} onOpen={onOpen} />}
+
         <section>
           <h3>How it got here</h3>
           {versions.length === 0 && <p className="empty">{missing ? "The backend has no record of this agent." : "Loading the config history."}</p>}
@@ -187,6 +209,45 @@ export function Inspector({ id, state, live, onClose }: { id: string; state: Wor
           </ol>
         </section>
 
+        {changes.length > 0 && (
+          <section>
+            <h3>Changes tried, predicted against observed</h3>
+            <ol className="changes">
+              {changes.map((c) => (
+                <ChangeRow key={c.attempt_id} c={c} state={state} />
+              ))}
+            </ol>
+          </section>
+        )}
+
+        <section>
+          <h3>Turns</h3>
+          {turns.length === 0 && <p className="empty">No turns yet.</p>}
+          <ol className="turns">
+            {turns.map((t) => (
+              <li key={t.id}>
+                <span className="row-top">
+                  <time>{clock(t.started_at)}</time>
+                  <span className={`st st-${t.status === "ok" ? "approved" : "rejected"}`}>{t.status.replace(/_/g, " ")}</span>
+                  <span className="turn-meta">
+                    {t.trigger} · v{t.agent_version} · {t.tier} · {usd(t.cost_usd)}
+                    {t.tool_errors > 0 && <> · {t.tool_errors} tool error{t.tool_errors === 1 ? "" : "s"}</>}
+                  </span>
+                  {t.trace_url ? (
+                    <a className="trace small" href={t.trace_url} target="_blank" rel="noreferrer" aria-label={`Langfuse trace of turn ${t.id}`}>
+                      <Icon name="link" size={12} />
+                      Trace
+                    </a>
+                  ) : (
+                    <span className="sub">no trace</span>
+                  )}
+                </span>
+                {(t.summary || t.error) && <span className="turn-sum">{t.error ? `Error: ${t.error}` : t.summary}</span>}
+              </li>
+            ))}
+          </ol>
+        </section>
+
         <section>
           <h3>What it knows</h3>
           {detail && detail.memories.length === 0 && <p className="empty">Nothing written down yet.</p>}
@@ -207,7 +268,9 @@ export function Inspector({ id, state, live, onClose }: { id: string; state: Wor
             {cases.map((c) => (
               <li key={c.id} className={isOpen(c) ? "" : "closed"}>
                 <span className="status">{c.status.replace(/_/g, " ")}</span>
-                <span className="t">{c.title}</span>
+                <button className="t linkish plain" onClick={() => onOpen({ kind: "cases", caseId: c.id })}>
+                  {c.title}
+                </button>
                 {c.amount != null && <span className="amt">{money(c.amount, c.currency)}</span>}
               </li>
             ))}
@@ -263,5 +326,175 @@ export function Inspector({ id, state, live, onClose }: { id: string; state: Wor
         </form>
       </footer>
     </aside>
+  );
+}
+
+const pct = (v: number | null | undefined) => (v == null ? "n/a" : `${Math.round(v * 100)}%`);
+const num = (v: number | null | undefined, d = 2) => (v == null ? "n/a" : Math.abs(v) <= 1 ? v.toFixed(d) : String(Math.round(v * 100) / 100));
+const word = (k: string) => k.replace(/_/g, " ");
+
+function Score({ name, stat, delta }: { name: string; stat: ScoreStat; delta?: number | null }) {
+  const m = stat.mean;
+  const bounded = m != null && m >= 0 && m <= 1;
+  return (
+    <li className="score">
+      <span className="score-name">{word(name)}</span>
+      <span className="score-bar" aria-hidden="true">
+        {bounded && <i style={{ width: `${m! * 100}%` }} className={m! < 0.6 ? "low" : ""} />}
+      </span>
+      <span className="score-val">
+        {num(m)}
+        {delta != null && delta !== 0 && <em className={delta > 0 ? "up" : "down"}>{delta > 0 ? "+" : ""}{num(delta)}</em>}
+        <small> n={stat.n}</small>
+      </span>
+    </li>
+  );
+}
+
+function PerformanceBlock({ perf, state }: { perf: Performance | null; state: "loading" | "ok" | "none" }) {
+  if (!perf)
+    return (
+      <section>
+        <h3>Performance</h3>
+        <p className="empty">{state === "loading" ? "Reading the numbers from Langfuse." : "No performance data on this backend."}</p>
+      </section>
+    );
+  const since = perf.since_last_review?.scores ?? {};
+  const scores = Object.entries(perf.scores ?? {}).sort((a, b) => a[0].localeCompare(b[0]));
+  return (
+    <section>
+      <h3>Performance, last 24 hours</h3>
+      <dl className="mini">
+        <div>
+          <dt>Cost</dt>
+          <dd>{usd(perf.cost_usd)}</dd>
+        </div>
+        <div>
+          <dt>Turns</dt>
+          <dd>{perf.turns}</dd>
+        </div>
+        <div>
+          <dt>Per turn</dt>
+          <dd>{usd(perf.cost_per_turn_usd)}</dd>
+        </div>
+        <div>
+          <dt>Tool errors</dt>
+          <dd>{pct(perf.tool_error_rate)}</dd>
+        </div>
+      </dl>
+      {scores.length > 0 && (
+        <ul className="scores">
+          {scores.map(([k, v]) => (
+            <Score key={k} name={k} stat={v} delta={since[k]?.delta} />
+          ))}
+        </ul>
+      )}
+      {perf.since_last_review && (
+        <p className="sub">
+          Change since the last review ({clock(perf.since_last_review.reviewed_at)}) shown beside each score. {perf.since_last_review.decision}
+        </p>
+      )}
+      {perf.langfuse && !perf.langfuse.enabled && <p className="sub">Langfuse is off on this backend, so scores may be missing.</p>}
+    </section>
+  );
+}
+
+function MailBlock({ mail, state, onOpen }: { mail: NonNullable<Performance["mail"]>; state: WorldState; onOpen: Open }) {
+  const a = mail.as_author;
+  return (
+    <section>
+      <h3>Mail</h3>
+      <p className="autonomy">
+        <span className={`st st-${mail.autonomy === "review" ? "pending" : "approved"}`}>{word(mail.autonomy)}</span>
+        {mail.reviewer ? <> reviewed by {mail.reviewer === "human" ? "you" : nameOf(state, mail.reviewer)}</> : null}
+        {mail.source && <span className="sub"> · {mail.source}</span>}
+      </p>
+      {a && a.drafts > 0 && (
+        <dl className="mini">
+          <div>
+            <dt>Drafts</dt>
+            <dd>{a.drafts}</dd>
+          </div>
+          <div>
+            <dt>Approved</dt>
+            <dd>{pct(a.approval_rate)}</dd>
+          </div>
+          <div>
+            <dt>Rejected</dt>
+            <dd>{a.rejected}</dd>
+          </div>
+          <div>
+            <dt>Sent</dt>
+            <dd>{a.emails_sent}</dd>
+          </div>
+        </dl>
+      )}
+      {a?.recent_rejections && a.recent_rejections.length > 0 && (
+        <ul className="rejections">
+          {a.recent_rejections.map((r) => (
+            <li key={r.draft_id}>
+              <button className="linkish plain" onClick={() => onOpen({ kind: "mail", draftId: r.draft_id })}>
+                {r.subject}
+              </button>
+              <span>{r.note}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function ChangeRow({ c, state }: { c: ChangeAttempt; state: WorldState }) {
+  const o = c.observed ?? {};
+  const scoreRows = Object.entries(o.scores ?? {});
+  const fields = Object.keys(c.changes ?? {}).map(word).join(", ");
+  const tier = Array.isArray(c.changes?.tier) ? `${c.changes.tier[0]} to ${c.changes.tier[1]}` : "";
+  return (
+    <li>
+      <p className="row-top">
+        <span className="v">v{c.versions?.join(" to v")}</span>
+        <time>{clock(c.at)}</time>
+        <span className="sub">by {nameOf(state, c.by)}</span>
+      </p>
+      <p>
+        <b>{tier ? `Tier ${tier}` : `Changed ${fields || c.kind}`}.</b> {c.reason}
+      </p>
+      <div className="pvo">
+        <div>
+          <h4>Predicted</h4>
+          <p>{c.predicted?.effect || "Nothing stated."}</p>
+          {c.predicted?.metric && (
+            <p className="sub">
+              {word(c.predicted.metric)} {c.predicted.direction ?? ""}
+            </p>
+          )}
+        </div>
+        <div>
+          <h4>Observed{o.turns != null ? ` over ${o.turns} turns` : ""}</h4>
+          {o.turns === 0 || o.turns == null ? (
+            <p className="sub">No turns since the change yet.</p>
+          ) : (
+            <ul className="obs">
+              {o.cost_per_turn_usd && (
+                <li>
+                  cost per turn {o.cost_per_turn_usd.before != null ? usd(o.cost_per_turn_usd.before) : "n/a"} to {o.cost_per_turn_usd.after != null ? usd(o.cost_per_turn_usd.after) : "n/a"}
+                </li>
+              )}
+              {o.tool_error_rate && (
+                <li>
+                  tool errors {pct(o.tool_error_rate.before)} to {pct(o.tool_error_rate.after)}
+                </li>
+              )}
+              {scoreRows.map(([k, v]) => (
+                <li key={k}>
+                  {word(k)} {num(v.before?.mean)} to {num(v.after?.mean)}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </div>
+    </li>
   );
 }

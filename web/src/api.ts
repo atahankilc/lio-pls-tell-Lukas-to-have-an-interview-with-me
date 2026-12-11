@@ -35,6 +35,8 @@ export interface WorldEvent {
 
 export interface CaseRow {
   id: number;
+  subject?: Record<string, unknown>;
+  evidence?: { source?: string; quote?: string; [k: string]: unknown }[];
   customer_id: string;
   type: string;
   title: string;
@@ -84,6 +86,135 @@ export interface MessageRow {
   created_at: string;
 }
 
+export interface MailThread {
+  id: number;
+  customer_id: string;
+  counterpart_name: string;
+  counterpart_address: string;
+  kind: string;
+  party_key: string;
+  party: string;
+  owner_agent_id: string | null;
+  case_id: number | null;
+  subject: string;
+  status: string;
+  created_at: string;
+  updated_at: string;
+  messages: number;
+  unread: number;
+  last_direction: string;
+  last_at: string;
+  last_preview: string;
+}
+
+export interface MailMessage {
+  id: number;
+  thread_id: number;
+  direction: string; // in | out
+  from: string;
+  to: string;
+  subject: string;
+  text: string;
+  at: string;
+  agent_id: string | null;
+  dry_run?: boolean;
+}
+
+export interface MailDraft {
+  id: number;
+  op: string;
+  status: string; // pending | approved | rejected
+  agent_id: string;
+  customer_id: string;
+  thread_id: number | null;
+  to: string;
+  to_name: string;
+  to_kind: string;
+  party_key: string;
+  case_id: number | null;
+  subject: string;
+  body: string;
+  text: string;
+  message_id: number | null;
+  decided_by: string | null;
+  note: string;
+  reviewer: string | null;
+  created_at: string;
+  decided_at: string | null;
+}
+
+export interface ScoreStat {
+  mean: number | null;
+  n: number;
+}
+
+export interface Performance {
+  agent_id: string;
+  current_version: number;
+  turns: number;
+  cost_usd: number;
+  cost_per_turn_usd: number;
+  input_tokens: number;
+  output_tokens: number;
+  tool_calls: number;
+  tool_errors: number;
+  tool_error_rate: number;
+  latency_median_s?: number;
+  scores: Record<string, ScoreStat>;
+  mail?: {
+    autonomy: string;
+    source?: string;
+    reviewer?: string | null;
+    as_author?: { drafts: number; pending: number; approved: number; rejected: number; approval_rate: number | null; emails_sent: number; recent_rejections?: { draft_id: number; subject: string; note: string }[] };
+    as_reviewer?: Record<string, number | null>;
+  };
+  since_last_review?: {
+    reviewed_at: string;
+    verdict: string;
+    decision: string;
+    scores?: Record<string, { then?: ScoreStat; now?: ScoreStat; delta: number | null }>;
+  } | null;
+  langfuse?: { enabled: boolean; last_error: string };
+}
+
+export interface ChangeAttempt {
+  attempt_id: number;
+  agent_id: string;
+  kind: string;
+  at: string;
+  by: string;
+  versions: number[];
+  changes: Record<string, [unknown, unknown]>;
+  problem: string;
+  reason: string;
+  predicted: { effect?: string; metric?: string | null; direction?: string | null };
+  observed: {
+    turns?: number;
+    cost_per_turn_usd?: { before: number | null; after: number | null };
+    tool_error_rate?: { before: number | null; after: number | null };
+    scores?: Record<string, { before: ScoreStat | null; after: ScoreStat | null }>;
+  };
+}
+
+export interface TurnRow {
+  id: number;
+  agent_id: string;
+  agent_version: number;
+  trigger: string;
+  status: string;
+  model: string;
+  tier: string;
+  case_id: number | null;
+  summary: string;
+  error: string;
+  tool_calls: number;
+  tool_errors: number;
+  cost_usd: number;
+  trace_url: string | null;
+  started_at: string;
+  finished_at: string | null;
+}
+
 export interface RuntimeStatus {
   running: boolean;
   llm_ready?: boolean;
@@ -102,7 +233,15 @@ async function post<T>(path: string, body?: unknown): Promise<T> {
     headers: body === undefined ? undefined : { "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-  if (!r.ok) throw new Error(`${path}: ${r.status}`);
+  if (!r.ok) {
+    let detail = "";
+    try {
+      detail = (await r.json())?.detail ?? "";
+    } catch {
+      /* not json */
+    }
+    throw new Error(typeof detail === "string" && detail ? detail : `${path}: ${r.status}`);
+  }
   return r.json();
 }
 
@@ -120,6 +259,18 @@ export const api = {
   runtimeStatus: () => get<RuntimeStatus>("/api/runtime/status"),
   resume: () => post<RuntimeStatus>("/api/runtime/resume"),
   pause: () => post<RuntimeStatus>("/api/runtime/pause"),
+  mailThreads: () => get<MailThread[]>("/api/mail/threads"),
+  mailThread: (id: number) => get<MailThread & { messages: MailMessage[] }>(`/api/mail/threads/${id}`),
+  mailDrafts: (status = "") => get<MailDraft[]>(`/api/mail/drafts?status=${encodeURIComponent(status)}`),
+  mailDraft: (id: number) => get<MailDraft>(`/api/mail/drafts/${id}`),
+  decideDraft: (id: number, status: "approved" | "rejected", note: string) =>
+    post<MailDraft>(`/api/mail/drafts/${id}/decide`, { status, note, by: "human" }),
+  performance: (agentId: string, signal?: AbortSignal) =>
+    get<Performance>(`/api/management/performance?agent_id=${encodeURIComponent(agentId)}`, signal),
+  changes: (agentId: string, signal?: AbortSignal) =>
+    get<{ attempts: ChangeAttempt[] }>(`/api/management/changes?agent_id=${encodeURIComponent(agentId)}&limit=10`, signal),
+  turns: (agentId: string, signal?: AbortSignal) =>
+    get<TurnRow[]>(`/api/runtime/turns?agent_id=${encodeURIComponent(agentId)}&limit=12`, signal),
   decide: (approvalId: number, status: "approved" | "rejected", answer: string) =>
     post<unknown>(`/api/runtime/approvals/${approvalId}/decide`, { status, answer }),
 };

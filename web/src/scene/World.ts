@@ -8,7 +8,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type { WorldEvent } from "../api";
 import { iconSvg } from "../icons";
-import { money, tierRank, toolFamily, type AgentState, type WorldState } from "../state";
+import { mailAgent, money, tierRank, toolFamily, type AgentState, type WorldState } from "../state";
 import { BODY_R, Character, type Waypoint } from "./character";
 import { C, Spring, carton, clamp, easeInOut, easeOut, lerp, matte, overshoot, rng } from "./kit";
 import { HQ_BACK, HUB, JUNCTION, SKY_Y, buildJunction, buildSite, roadSlot, routeBetween, skySlot, type Site } from "./places";
@@ -497,11 +497,41 @@ export class World {
         this.message(String(p.from ?? ""), String(p.to ?? ""), String(p.preview ?? ""), p.kind);
         break;
       case "email.sent":
-        if (id) this.letter(id, String(p.party ?? ""), true, String(p.subject ?? ""));
+      case "email.received": {
+        const who = mailAgent(after, id, p.thread_id);
+        if (who) this.letter(who, String(p.party ?? ""), e.type === "email.sent", String(p.subject ?? ""));
         break;
-      case "email.received":
-        if (id) this.letter(id, String(p.party ?? ""), false, String(p.subject ?? ""));
+      }
+      case "email.draft_created": {
+        if (!id || !this.chars.has(id)) break;
+        const reviewer = String(p.reviewer || "human");
+        const rv = this.chars.get(reviewer);
+        if (rv && reviewer !== id) {
+          // the draft goes up to whoever must sign it off
+          const author = this.chars.get(id)!;
+          this.flyDraft(author, rv);
+          author.face(rv.root.position, 3);
+          rv.face(author.root.position, 4);
+          this.stamp(id, `Draft for ${after.agents[reviewer]?.name ?? reviewer}`, "plain", 3.6);
+          this.after(1.0, () => this.stamp(reviewer, "Reviewing a draft", "ceo", 3.6));
+        } else this.stamp(id, "Draft · needs you", "signal", 5);
         break;
+      }
+      case "email.draft_decided": {
+        const author = id && this.chars.has(id) ? id : null;
+        if (!author) break;
+        const ok = p.status === "approved";
+        if (typeof p.by === "string" && this.chars.has(p.by) && p.by !== author) this.beam(p.by, author, 1.8, !ok);
+        this.stamp(author, ok ? "Draft approved" : "Draft rejected", ok ? "good" : "signal", 4);
+        if (!ok) this.chars.get(author)?.talk(0.6);
+        break;
+      }
+      case "experiment.completed": {
+        const subject = String(p.subject_agent ?? "");
+        this.beam(id, subject, 2.4, false);
+        if (this.chars.has(subject)) this.stamp(subject, "Experiment run", "ceo", 3.8);
+        break;
+      }
       case "case.opened": {
         const worth = typeof p.value_amount === "number" ? money(p.value_amount, p.value_currency) : "";
         if (id) this.stamp(id, worth ? `Case · ${worth}` : "Case opened", "money", 4.2);
@@ -754,6 +784,20 @@ export class World {
     const note = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.05, 0.62), matte(a.look.color || 0xf7d94c, 0.8));
     note.castShadow = true;
     this.flight(note, () => a.centre(tmp), () => b.centre(tmp2), 0.95, 3.2, () => b.hop());
+  }
+
+  /** A sheet of paper with a red pen line: the draft going to its reviewer. */
+  private flyDraft(a: Character, b: Character) {
+    const g = new THREE.Group();
+    const sheet = new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.04, 1.05), matte(C.paper, 0.8));
+    sheet.castShadow = true;
+    g.add(sheet);
+    for (let i = 0; i < 4; i++) {
+      const line = new THREE.Mesh(new THREE.BoxGeometry(i === 3 ? 0.3 : 0.55, 0.045, 0.05), matte(C.ink));
+      line.position.set(i === 3 ? -0.12 : 0, 0.004, -0.33 + i * 0.2);
+      g.add(line);
+    }
+    this.flight(g, () => a.centre(tmp), () => b.centre(tmp2), 1.3, 3.4, () => b.hop());
   }
 
   private letter(agentId: string, party: string, out: boolean, subject: string) {

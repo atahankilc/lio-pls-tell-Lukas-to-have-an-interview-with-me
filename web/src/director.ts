@@ -5,7 +5,7 @@
    first event at 1x to 60x through the same reducer and the same scene. */
 import { API_URL, allEvents, api, type WorldEvent } from "./api";
 import type { World } from "./scene/World";
-import { emptyState, fold, reduce, seedAgents, seedApprovals, seedCases, seedPlaces, type WorldState } from "./state";
+import { emptyState, fold, reduce, seedAgents, seedApprovals, seedCases, seedDrafts, seedPlaces, seedThreads, type WorldState } from "./state";
 
 export type Link = "connecting" | "open" | "lost";
 
@@ -105,18 +105,22 @@ class Director {
     this.link = "connecting";
     this.publish();
     try {
-      const [world, agents, cases, approvals, history] = await Promise.all([
+      const [world, agents, cases, approvals, history, drafts, threads] = await Promise.all([
         api.world(),
         api.agents(),
         api.cases(),
         api.approvals().catch(() => []),
         allEvents(0),
+        api.mailDrafts("pending").catch(() => []),
+        api.mailThreads().catch(() => []),
       ]);
       let s = seedPlaces(emptyState(), world.places);
       s = fold(s, history);
       s = seedAgents(s, agents);
       s = seedCases(s, cases);
       s = seedApprovals(s, approvals);
+      s = seedThreads(s, threads);
+      s = seedDrafts(s, drafts);
       this.live = s;
       this.ready = true;
       if (!this.rp) {
@@ -167,6 +171,11 @@ class Director {
       clearTimeout(this.retry);
       this.retry = window.setTimeout(() => this.listen(), 1500);
     };
+  }
+
+  /** A local, made-up event: a fractional id so it can never shadow a real one. */
+  play(e: WorldEvent) {
+    this.take({ ...e, id: this.live.lastId + 0.001 });
   }
 
   private take(e: WorldEvent) {
@@ -287,3 +296,7 @@ class Director {
 }
 
 export const director = new Director();
+
+// Development only: play a made-up event through the live view, to see how the world shows it.
+// It never reaches the backend, and the next reload forgets it.
+if (import.meta.env.DEV) (window as unknown as { __play: (e: WorldEvent) => void }).__play = (e) => director.play(e);
