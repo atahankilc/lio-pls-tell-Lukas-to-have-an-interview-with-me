@@ -178,7 +178,11 @@ work without Langfuse.
 /api/runtime/resume` starts it, `POST /api/runtime/pause` stops it, `GET
 /api/runtime/status` shows state and spend. `GET /api/runtime/turns?agent_id=` lists
 turns. `POST /api/runtime/approvals/{id}/decide {status, answer}` lets a human decide
-an approval from the UI.
+an approval from the UI. `GET /api/runtime/objectives?include_closed=` lists the company's
+objectives (what we try to achieve per customer, owner, progress, next step, waiting for);
+agents keep them with the base tools `list_objectives` and `set_objective`, and every
+agent sees the open ones at the start of each turn. Agents wake themselves for unfinished
+work with the base tool `continue_later`.
 
 
 While the clock runs, the workspace syncs each portal customer every
@@ -262,6 +266,7 @@ status. Every event: `{id, ts, type, agent_id, customer_id, payload}`.
 | `budget.updated` | `spent_usd` `{provider: n}`, `limit_usd` `{provider: n}` | runtime |
 | `company.resumed` / `company.paused` | none | runtime |
 | `experiment.completed` | `subject_agent`, `candidate`, `comparison` (`agent_id` is who ran it) | management |
+| `objective.updated` | `id`, `title`, `owner`, `status` (proposed/active/waiting/done/dropped), `progress`, `next_step`, `waiting_for` | runtime |
 | `email.draft_created` | `draft_id`, `thread_id` (null for a new thread), `reviewer` (agent id or `human`), `party`, `to_name`, `to_kind`, `subject`, `preview` | mail |
 | `email.draft_decided` | `draft_id`, `status` (`approved`/`rejected`), `by`, `thread_id`, `email_id` | mail |
 | `workspace.synced` | `customer_id`, `added`, `changed`, `removed` (counts) | workspace |

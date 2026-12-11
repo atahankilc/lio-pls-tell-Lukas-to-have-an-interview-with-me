@@ -9,6 +9,9 @@ import os
 os.environ.setdefault("DATABASE_URL", "postgresql+psycopg://company:company@localhost:5433/company_test")
 os.environ["MOCK_WORLD"] = "0"
 os.environ.setdefault("MAIL_DRY_RUN", "1")
+# Tests never send traces to the real Langfuse project (the live evaluators would score them).
+os.environ["LANGFUSE_PUBLIC_KEY"] = ""
+os.environ["LANGFUSE_SECRET_KEY"] = ""
 
 import pytest  # noqa: E402
 from sqlalchemy import text  # noqa: E402

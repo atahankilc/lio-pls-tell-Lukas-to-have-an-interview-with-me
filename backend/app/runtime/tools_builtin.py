@@ -12,7 +12,8 @@ from app.core.tools import ToolContext, ToolError, tool
 from app.runtime import memory, messaging
 
 BASE_TOOLS = ["remember", "recall", "forget", "kb_write", "send_message", "list_colleagues",
-              "open_case", "update_case", "list_cases", "get_case", "request_approval", "continue_later"]
+              "open_case", "update_case", "list_cases", "get_case", "request_approval", "continue_later",
+              "list_objectives", "set_objective"]
 
 
 # ---------- memory ----------
@@ -288,3 +289,79 @@ class ContinueLaterArgs(BaseModel):
 async def continue_later(ctx: ToolContext, args: ContinueLaterArgs) -> str:
     messaging.schedule_followup(ctx.agent_id, args.minutes, args.note)
     return f"You will be woken in {args.minutes} minutes."
+
+
+# ---------- objectives: what the company is trying to achieve ----------
+
+OBJECTIVE_STATUSES = ("proposed", "active", "waiting", "done", "dropped")
+
+
+def objective_dict(o) -> dict:
+    return {"id": o.id, "customer_id": o.customer_id, "title": o.title, "why": o.why, "owner": o.owner_agent_id,
+            "status": o.status, "progress": o.progress, "next_step": o.next_step, "waiting_for": o.waiting_for,
+            "case_ids": o.case_ids, "created_by": o.created_by, "updated_at": o.updated_at.isoformat()}
+
+
+class ListObjectivesArgs(BaseModel):
+    include_closed: bool = False
+
+
+@tool("list_objectives", "The company's current objectives: what we are trying to achieve for each customer, who "
+      "owns it, where it stands, what is next and what it is waiting for.", ListObjectivesArgs)
+async def list_objectives(ctx: ToolContext, args: ListObjectivesArgs) -> str:
+    from app.runtime.models import Objective
+    with session() as s:
+        q = select(Objective).order_by(Objective.id)
+        if not args.include_closed:
+            q = q.where(Objective.status.in_(("proposed", "active", "waiting")))
+        rows = [objective_dict(o) for o in s.scalars(q)]
+    if not rows:
+        return "No objectives yet. The CEO sets them with set_objective."
+    return "\n".join(f"#{o['id']} [{o['status']}] {o['title']} (owner {o['owner'] or '-'}, customer {o['customer_id'] or '-'})"
+                     f"\n   progress: {o['progress'] or '-'}\n   next: {o['next_step'] or '-'}"
+                     + (f"\n   waiting for: {o['waiting_for']}" if o['waiting_for'] else "") for o in rows)
+
+
+class SetObjectiveArgs(BaseModel):
+    objective_id: int | None = Field(default=None, description="Omit to create a new objective")
+    title: str | None = Field(default=None, description="The outcome, e.g. 'Find where the customer pays above contract'")
+    why: str | None = Field(default=None, description="Why it matters to the customer (money, supply, compliance)")
+    owner: str | None = Field(default=None, description="Agent id of the owner")
+    status: str | None = Field(default=None, description="proposed | active | waiting | done | dropped")
+    progress: str | None = Field(default=None, description="Where it stands now, one or two sentences")
+    next_step: str | None = None
+    waiting_for: str | None = Field(default=None, description="Who or what it waits for, and until when; empty if not waiting")
+    case_ids: list[int] | None = None
+    customer_id: str | None = None
+
+
+@tool("set_objective", "Create or update an objective. The CEO decides which objectives the company pursues; an "
+      "objective's owner keeps its progress, next step and waiting_for true whenever they change.", SetObjectiveArgs,
+      mutating=True)
+async def set_objective(ctx: ToolContext, args: SetObjectiveArgs) -> str:
+    from app.core import events
+    from app.runtime.models import Objective
+    if args.status and args.status not in OBJECTIVE_STATUSES:
+        raise ToolError(f"status must be one of {OBJECTIVE_STATUSES}")
+    with session() as s:
+        if args.objective_id is None:
+            if not args.title:
+                raise ToolError("a new objective needs a title")
+            o = Objective(title=args.title, customer_id=args.customer_id or ctx.customer_id, created_by=ctx.agent_id,
+                          owner_agent_id=args.owner or ctx.agent_id)
+            s.add(o)
+        else:
+            o = s.get(Objective, args.objective_id)
+            if o is None:
+                raise ToolError(f"no objective #{args.objective_id}")
+        for f in ("title", "why", "status", "progress", "next_step", "waiting_for", "case_ids", "customer_id"):
+            v = getattr(args, f)
+            if v is not None:
+                setattr(o, f, v)
+        if args.owner is not None:
+            o.owner_agent_id = args.owner
+        s.flush()
+        d = objective_dict(o)
+    events.emit("objective.updated", agent_id=ctx.agent_id, customer_id=d["customer_id"], **{k: d[k] for k in (
+        "id", "title", "owner", "status", "progress", "next_step", "waiting_for")})
+    return f"objective #{d['id']} saved ({d['status']})"

@@ -47,3 +47,25 @@ class DutyRun(Base):
     agent_id: Mapped[str] = mapped_column(String(64), primary_key=True)
     duty_key: Mapped[str] = mapped_column(String(64), primary_key=True)  # hash of the instruction
     last_run: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class Objective(Base):
+    """What the company is trying to achieve right now. The CEO owns the list; owners keep their rows true.
+
+    This is the answer to "what is the company doing, and what is it waiting for".
+    """
+
+    __tablename__ = "objectives"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    customer_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    title: Mapped[str] = mapped_column(String(300))
+    why: Mapped[str] = mapped_column(Text, default="")  # the value for the customer
+    owner_agent_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    status: Mapped[str] = mapped_column(String(16), default="active")  # proposed | active | waiting | done | dropped
+    progress: Mapped[str] = mapped_column(Text, default="")  # where it stands, in one or two sentences
+    next_step: Mapped[str] = mapped_column(Text, default="")
+    waiting_for: Mapped[str] = mapped_column(Text, default="")  # who or what, and until when
+    case_ids: Mapped[list] = mapped_column(Json, default=list)
+    created_by: Mapped[str] = mapped_column(String(64), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)

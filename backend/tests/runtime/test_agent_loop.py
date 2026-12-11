@@ -198,3 +198,25 @@ def test_followup_wakes_only_when_due(clean_db):
         m.meta = {"due": (now() - timedelta(minutes=1)).isoformat()}
     assert messaging.has_wake(a.id) is True
     assert "later instead" in messaging.unread(a.id)[0].body
+
+
+def test_old_tool_results_are_shortened_over_budget():
+    big = "x" * 30_000
+    convo = [{"role": "user", "content": "start"}] + [
+        {"role": "user", "content": [{"type": "tool_result", "tool_use_id": f"t{i}", "content": big}]} for i in range(10)]
+    assert agent_loop._shorten_old_results(convo) == 10 - agent_loop.KEEP_RECENT_RESULTS
+    lens = [len(m["content"][0]["content"]) for m in convo[1:]]
+    assert all(n < 1000 for n in lens[:4]) and all(n == 30_000 for n in lens[4:])
+    assert agent_loop._shorten_old_results(convo) == 0  # under budget now
+
+
+async def test_objectives_tools_and_brief(clean_db):
+    from app.core.tools import ToolContext, get_tool
+    a = hire()
+    ctx = ToolContext(agent_id=a.id, customer_id="testco", case_id=None, scope={}, dry_run=False, thread_id=None)
+    spec = get_tool("set_objective")
+    out = await spec.fn(ctx, spec.args_model(title="Find overpayments", status="waiting",
+                                             waiting_for="AP records from finance, Mon 12:00"))
+    assert "objective #1" in out
+    brief = agent_loop._objectives_brief()
+    assert "Find overpayments" in brief and "AP records" in brief

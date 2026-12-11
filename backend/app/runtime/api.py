@@ -67,3 +67,15 @@ def decide(approval_id: int, body: Decision):
                            f"Decision on approval #{approval_id} (case #{case_id}): {body.status.upper()}. "
                            f"{body.answer}\nQuestion was: {question}", kind="task", meta={"case_id": case_id})
     return {"ok": True}
+
+
+@router.get("/objectives")
+def objectives(include_closed: bool = False):
+    """What the company is trying to achieve, who owns it, and what it waits for."""
+    from app.runtime.models import Objective
+    from app.runtime.tools_builtin import objective_dict
+    with session() as s:
+        q = select(Objective).order_by(Objective.id)
+        if not include_closed:
+            q = q.where(Objective.status.in_(("proposed", "active", "waiting")))
+        return [objective_dict(o) for o in s.scalars(q)]
