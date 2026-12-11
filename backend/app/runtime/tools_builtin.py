@@ -136,7 +136,7 @@ class OpenCaseArgs(BaseModel):
     title: str = Field(description="One line a busy buyer understands")
     summary: str = Field(description="What is wrong, what it costs, what should happen next")
     evidence: list[EvidenceItem] = Field(default_factory=list, description="Every claim needs a source. No evidence, no case.")
-    value_amount: float | None = Field(default=None, description="Money at stake, if you can compute it from the data")
+    value_amount: float | None = Field(default=None, description="Money at stake as one number (exposure, overpayment, claim). Give it whenever it can be computed from the data; if not, say why in the summary")
     value_currency: str | None = Field(default=None, description="ISO currency code of value_amount")
     subject: dict = Field(default_factory=dict, description="Entities involved, with the identifiers used in the data")
     owner: str | None = Field(default=None, description="Colleague id who should own it; default is you")

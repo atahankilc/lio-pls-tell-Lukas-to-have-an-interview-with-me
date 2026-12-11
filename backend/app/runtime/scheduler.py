@@ -47,6 +47,10 @@ def _due_duty(a: Agent) -> str | None:
             every = max(1, int(d.get("every_minutes") or 60))
             key = _duty_key(instr)
             if key not in last or now() - last[key] >= timedelta(minutes=every):
+                # A duty that finds nothing new to look at costs a model call for nothing: skip it until
+                # something has happened in the company since its last run (unless the duty says always).
+                if key in last and not d.get("always") and not _anything_new(s, a.id, last[key]):
+                    continue
                 row = s.get(DutyRun, (a.id, key))
                 if row:
                     row.last_run = now()
@@ -54,6 +58,17 @@ def _due_duty(a: Agent) -> str | None:
                     s.add(DutyRun(agent_id=a.id, duty_key=key, last_run=now()))
                 return instr
     return None
+
+
+IGNORED_FOR_DUTIES = ("budget.updated", "agent.activity", "agent.moved", "company.resumed", "company.paused")
+
+
+def _anything_new(s, agent_id: str, since) -> bool:
+    """True if anyone but this agent did something since `since` (agent turns, mail, cases, data)."""
+    from app.core.models import Event
+    q = (select(Event.id).where(Event.ts > since, Event.type.notin_(IGNORED_FOR_DUTIES),
+                                (Event.agent_id.is_(None)) | (Event.agent_id != agent_id)).limit(1))
+    return s.scalar(q) is not None
 
 
 def budget_limits() -> dict[str, float]:

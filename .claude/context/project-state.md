@@ -1,50 +1,56 @@
 # Project state
 
-_Last updated: Fri 11 Dec 2026, around kickoff. Update this file whenever the state changes._
+_Last updated: Fri 11 Dec 2026, 21:40. Update this file whenever the state changes._
 
 ## Phase
 
-**3. Build, in parallel sessions.** Concept, stack, first job and email provider are
-decided (D-006 to D-015). Foundation is in place and tested: Postgres, core tables,
-event stream with SSE, tool contract, agent registry, messaging, a dev-only mock world.
+**4. The company runs on real data; making it better and showing it.** All five modules
+(runtime, workspace, mail, management, world) are built, tested (162 tests) and pushed to
+GitHub (`main`, last pushed commit `8a95d1b`). The real company runs locally (API on
+:8000, real `company` DB, clock on, OpenAI tiers).
 
-| Workstream | Owner | Status |
-|---|---|---|
-| A runtime (LLM layer with Langfuse, agent loop, memory, scheduler, case tools) | main session | agent loop, memory, base tools, scheduler (starts paused), runtime API done and tested with a scripted model; `llm.call` (Anthropic + OpenAI, Langfuse tracing) implemented and unit-tested; verified live on OpenAI (tiers map to gpt-6.2-astra / gpt-6.1-sol / gpt-6-luna) and in Langfuse (a real agent turn traced with cost, user and session); Anthropic path not run live (no key); OpenAI price table unverified |
-| B workspace (files, DuckDB tables, documents) | separate session | running since Fri about 20:30 |
-| C management (CEO, performance, evals, experiments) | separate session | running since Fri about 20:30 |
-| D world (three.js) | separate session | running since Fri about 20:30 |
-| E mail (AgentMail) | separate session | running since Fri about 20:30 |
+## What is live
 
-## Done
+- Team, hired by the CEO from a one-paragraph founder brief: Ada (ceo, senior), Mira
+  (contract-analyst, mid), Lea (procurement-liaison, junior).
+- Cases opened by Mira from Acme data: a contract renewal deadline with large open orders
+  after expiry, a goods receipt booked at ten times the corrected delivery note quantity,
+  and a conditional late-delivery claim screen.
+- **Not found yet:** prices paid above contract (the largest money in the data).
+- Mail: 3 threads with Acme people (MV, RP, FB), replies in character within minutes.
+  Drafts by mid/junior agents are approved by their manager (Ada did this live);
+  senior agents send directly (D-018).
+- Langfuse: every turn traced; 6 evaluators score in the background. Judge
+  `finding_supported` scored real findings 0.0: likely miscalibrated.
+- Spend about USD 2.60 (OpenAI), about 75% of it the CEO.
 
-- Repo structure, `CLAUDE.md`, context files, subagents.
-- Challenge material extracted into `docs/challenge/` (Lio brief, kickoff deck, Langfuse).
-- Customer knowledge base started in `docs/acme/` from the brief and the public API spec.
-- Langfuse skill installed in `.claude/skills/langfuse/`; Langfuse docs MCP in `.mcp.json`.
-- Portal walked through in the browser; pages, folder layout and contacts recorded
-  (`docs/acme/portal-api.md`, `docs/acme/private/contacts.md`).
-- Helper scripts: `scripts/sync-portal.sh`, `scripts/setup-langfuse-mcp.sh`.
+## Running now (parallel sessions, Fri 21:35)
+
+| Session | Task |
+|---|---|
+| C management | Private ground-truth set of expected findings, `finding_recall` evaluator, benchmark runner, calibrate `finding_supported`. Ground truth never reaches agents. |
+| D world | UI on the real backend by default; mail, drafts, cases and agent performance panels; Langfuse trace links. |
+| B workspace | Background portal sync while the clock runs; wake agents with the changed files. |
+| E mail | Idle, done. |
+| main | Jury review of the build (subagent), context files. |
 
 ## Blocked on the user
 
-- [x] Langfuse keys in `.env` (EU), project MCP connected.
-- [x] AgentMail key in `.env`.
-- [ ] Inbox address (the `atem-lab` AgentMail inbox, adopted by session E) registered as sender in the portal.
-- [ ] Explicit OK for the first real email (then `MAIL_DRY_RUN=0`). Session E reported Fri evening: mail module built (tools `send_email`, `reply_email`, `list_email_threads`, `read_email_thread`; poller wired into startup; 16 tests pass); live-verified only inbox setup and message listing; real send/reply/poll path untested.
 - [ ] Anthropic key (not urgent; company runs on OpenAI).
-- [x] Team registered in the Acme portal (team "Atem", 11 Dec 18:53).
-- [x] Team token in `.env`; first sync done Fri 11 Dec about 19:06 (400 files).
-- [ ] OpenAI credits redeemed; `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` put in `.env`.
+- [ ] Ask a Lio mentor Q-044 (do the personas remember mail across threads; do the
+  organisers weigh our mail).
 
 ## Next
 
-1. Pick the first pain with the user. Then interview Acme's team with questions from the findings files. Re-run `scripts/sync-portal.sh` every few hours.
-1b. Agree the stack, then scaffold the foundation and write the workstream briefs for parallel sessions.
-2. Run `scripts/setup-langfuse-mcp.sh` and verify the project MCP connects.
-3. Prepare interview questions per Acme person (`docs/interviews/README.md` has the plan).
-4. Start ideation only after 1 and 3 have produced evidence.
+1. Act on the jury review.
+2. Langfuse "real improvement" story: benchmark shows the miss (prices above contract),
+   a config change found by an experiment closes it, measured before/after.
+3. Business model and pricing (vision: the sales agent owns it; at least a clear story).
+4. Demo script and pitch video (Saturday).
+5. Re-sync the portal; check the organisers' feed for data drops.
 
-## Not committed yet
+## How to run
 
-Nothing in this repo has been committed. First commit is waiting for the user's go.
+- `make db`, then the API: `cd backend && MAIL_DRY_RUN=0 MAIL_REQUIRE_APPROVAL=1 uv run uvicorn app.main:app --port 8000`.
+  The clock starts paused: `POST /api/runtime/resume` (spends money), `/pause`.
+- UI: `make web`, open http://localhost:5173/?api=http://localhost:8000 (until D changes the default).

@@ -150,3 +150,24 @@ async def test_managers_get_review_tools_when_installed(clean_db, monkeypatch):
     monkeypatch.setattr(agent_loop, "get_tool", lambda n: installed.get(n) or real_get(n))
     assert agent_loop._manager_tools(boss.id) == agent_loop.MANAGER_TOOLS
     assert agent_loop._manager_tools(worker.id) == []
+
+
+def test_duty_waits_until_something_happened(clean_db):
+    from datetime import timedelta
+
+    from app.core import events
+    from app.core.models import now
+    from app.runtime import scheduler
+    from app.runtime.models import DutyRun
+    a = hire()
+    registry.update_agent(a.id, {"duties": [{"instruction": "Review.", "every_minutes": 1}]}, by="test", reason="test")
+    agent = registry.get_agent(a.id)
+    assert scheduler._due_duty(agent) == "Review."          # first run always happens
+    with session() as s:
+        for r in s.scalars(select(DutyRun)):
+            r.last_run = now() - timedelta(minutes=5)
+    events.emit("budget.updated", spent_usd={})              # noise does not count
+    events.emit("case.opened", agent_id=a.id, case_id=1)     # nor does the agent's own work
+    assert scheduler._due_duty(agent) is None
+    events.emit("email.received", agent_id="someone-else", thread_id=1)
+    assert scheduler._due_duty(agent) == "Review."
