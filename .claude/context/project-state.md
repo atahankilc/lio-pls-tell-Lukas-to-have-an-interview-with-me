@@ -6,7 +6,8 @@ _Last updated: Sat 12 Dec 2026, 00:45. Update this file whenever the state chang
 
 **4. The company runs on real data; making it better and showing it.** All modules are
 built, tested (202 tests) and pushed to GitHub (`main`). The user decided to keep going overnight. API runs on :8000 with the clock on.
-Spend so far about USD 15 (OpenAI, incl. benchmark runs).
+Spend so far (OpenAI): about USD 11 by the company (turns table) plus about USD 7 in
+benchmark runs (separate databases, not in the turns table; C's reports).
 
 ## What is live (when the API runs)
 
