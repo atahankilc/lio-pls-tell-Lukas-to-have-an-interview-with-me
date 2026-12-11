@@ -1,56 +1,52 @@
 # Project state
 
-_Last updated: Fri 11 Dec 2026, 21:40. Update this file whenever the state changes._
+_Last updated: Fri 11 Dec 2026, 23:10. Update this file whenever the state changes._
 
 ## Phase
 
-**4. The company runs on real data; making it better and showing it.** All five modules
-(runtime, workspace, mail, management, world) are built, tested (162 tests) and pushed to
-GitHub (`main`, last pushed commit `8a95d1b`). The real company runs locally (API on
-:8000, real `company` DB, clock on, OpenAI tiers).
+**4. The company runs on real data; making it better and showing it.** All modules are
+built, tested (202 tests) and pushed to GitHub (`main`). Paused for the night: clock
+paused, API stopped, computer off. Spend so far about USD 10.4 (OpenAI).
 
-## What is live
+## What is live (when the API runs)
 
-- Team, hired by the CEO from a one-paragraph founder brief: Ada (ceo, senior), Mira
-  (contract-analyst, mid), Lea (procurement-liaison, junior).
-- Cases opened by Mira from Acme data: a contract renewal deadline with large open orders
-  after expiry, a goods receipt booked at ten times the corrected delivery note quantity,
-  and a conditional late-delivery claim screen.
-- **Not found yet:** prices paid above contract (the largest money in the data).
-- Mail: 3 threads with Acme people (MV, RP, FB), replies in character within minutes.
-  Drafts by mid/junior agents are approved by their manager (Ada did this live);
-  senior agents send directly (D-018).
-- Langfuse: every turn traced; 6 evaluators score in the background. Judge
-  `finding_supported` scored real findings 0.0: likely miscalibrated.
-- Spend about USD 2.60 (OpenAI), about 75% of it the CEO.
+- Team hired by the CEO: Ada (ceo, senior), Mira (contract-analyst, mid), Lea
+  (procurement-liaison, junior), Tess (supply and sourcing analyst, mid; hired after the
+  founder widened the mandate to the whole account).
+- 5 objectives for Acme (supply continuity, contract renewal decision, overpayments,
+  sourcing proposal on a supplier's price demand, repeat delivery failures), 10 open cases
+  with money at stake, mail threads with four Acme people; drafts by mid/junior agents are
+  reviewed by their manager (D-018).
+- A real portal data drop (Fri 22:06) was synced automatically and led to new objectives
+  and cases: proof on data not seen at kickoff.
+- World UI (http://localhost:5173): grows with the company, suppliers appear when
+  discovered, case pins, speech bubbles, narrator line, Now panel (objectives), data room
+  and supplier buildings show how much has been read, "follow this case" story view with
+  step cards linked to Langfuse traces, director camera.
+- Langfuse: every turn traced, tool spans tagged with case ids, evaluator scores, draft
+  review and CEO review scores on the judged traces; calibration queue
+  `judge-calibration-v1` (21 items) waiting for human labels.
+- Benchmark (developer-side, private answer set, 20 items): live analyst 6/20 then more
+  after the price hint; isolated runs per config at about 5–9/20, precision 1.0. Run-to-run
+  spread about ±3, so configs are not yet separated. Results in `docs/acme/private/eval/`.
 
-## Running now (parallel sessions, Fri 21:35)
+## Lessons recorded today
 
-| Session | Task |
-|---|---|
-| C management | Private ground-truth set of expected findings, `finding_recall` evaluator, benchmark runner, calibrate `finding_supported`. Ground truth never reaches agents. |
-| D world | UI on the real backend by default; mail, drafts, cases and agent performance panels; Langfuse trace links. |
-| B workspace | Background portal sync while the clock runs; wake agents with the changed files. |
-| E mail | Idle, done. |
-| main | Jury review of the build (subagent), context files. |
+- Prompt-level hints from the founder (the price hint) blur the "agents found it
+  themselves" story; fix behaviour in code and charter, message the CEO only as a real
+  founder would.
+- Stale memories keep wrong rules alive; the charter now tells agents to forget superseded notes.
+- Sessions in a different permission mode may hold cross-session messages; verify a
+  session started work (file changes, busy state) before reporting it as running.
 
-## Blocked on the user
+## Next (Saturday)
 
-- [ ] Anthropic key (not urgent; company runs on OpenAI).
-- [ ] Ask a Lio mentor Q-044 (do the personas remember mail across threads; do the
-  organisers weigh our mail).
-
-## Next
-
-1. Act on the jury review.
-2. Langfuse "real improvement" story: benchmark shows the miss (prices above contract),
-   a config change found by an experiment closes it, measured before/after.
-3. Business model and pricing (vision: the sales agent owns it; at least a clear story).
-4. Demo script and pitch video (Saturday).
-5. Re-sync the portal; check the organisers' feed for data drops.
-
-## How to run
-
-- `make db`, then the API: `cd backend && MAIL_DRY_RUN=0 MAIL_REQUIRE_APPROVAL=1 uv run uvicorn app.main:app --port 8000`.
-  The clock starts paused: `POST /api/runtime/resume` (spends money), `/pause`.
-- UI: `make web`, open http://localhost:5173/?api=http://localhost:8000 (until D changes the default).
+1. Restart: `make db`, then `cd backend && MAIL_DRY_RUN=0 MAIL_REQUIRE_APPROVAL=1 uv run uvicorn app.main:app --port 8000`,
+   `make web`; resume the clock from the UI (spends money).
+2. Proposed, not yet started (user to confirm): B customer onboarding flow + generic
+   portal connector; D a customer-facing page (money found, decisions waiting, mail);
+   main session demo script and video plan.
+3. Langfuse story: finish the benchmark comparison (C), label the calibration queue,
+   one measured CEO change (e.g. tier) with predicted vs observed.
+4. Business case: `docs/pitch/business-case.md` is a draft; prices and framing are the user's call.
+5. Ask a Lio mentor Q-044. Feature freeze Sat about 18:00, then video.
