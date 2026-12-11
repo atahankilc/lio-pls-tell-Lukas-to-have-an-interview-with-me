@@ -328,9 +328,11 @@ class SetObjectiveArgs(BaseModel):
     why: str | None = Field(default=None, description="Why it matters to the customer (money, supply, compliance)")
     owner: str | None = Field(default=None, description="Agent id of the owner")
     status: str | None = Field(default=None, description="proposed | active | waiting | done | dropped")
-    progress: str | None = Field(default=None, description="Where it stands now, one or two sentences")
+    progress: str | None = Field(default=None, description="Where it stands now, one or two plain sentences the customer can read")
     next_step: str | None = None
-    waiting_for: str | None = Field(default=None, description="Who or what it waits for, and until when; empty if not waiting")
+    waiting_for: str | None = Field(default=None, description="Who or what it waits for and until when, as one plain sentence "
+                                    "the customer can read (e.g. 'Dr. Vogt to confirm whether the renewal is signed, by "
+                                    "Monday 14 December'); empty if not waiting")
     case_ids: list[int] | None = None
     customer_id: str | None = None
 

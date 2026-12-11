@@ -16,7 +16,11 @@ export function App() {
   const snap = useSyncExternalStore(director.subscribe, director.getSnapshot);
   const host = useRef<HTMLDivElement>(null);
   const world = useRef<World | null>(null);
-  const [panel, setPanel] = useState<PanelState | null>({ kind: "now" });
+  const [panel, setPanel] = useState<PanelState | null>(() => {
+    // /?story=<case id> opens straight into that case's story (the customer page links here)
+    const story = Number(new URLSearchParams(location.search).get("story"));
+    return Number.isInteger(story) && story > 0 ? { kind: "story", caseId: story } : { kind: "now" };
+  });
   const selected = panel?.kind === "agent" ? panel.id : null;
   const setSelected = useCallback((id: string | null) => setPanel(id ? { kind: "agent", id } : null), []);
   const [auto, setAuto] = useState(true);
@@ -248,6 +252,7 @@ function Controls({ snap, auto, panel, onPanel, onRecenter }: { snap: Snapshot; 
   const objectives = Object.values(snap.state.objectives);
   const underWay = objectives.filter((o) => o.status === "active" || o.status === "waiting" || o.status === "proposed").length;
   const waitingObj = objectives.filter((o) => o.status === "waiting").length;
+  const customerId = Object.keys(snap.state.places).find((p) => p.startsWith("customer:"))?.slice("customer:".length);
   return (
     <div className="controls">
       {!auto && (
@@ -290,6 +295,11 @@ function Controls({ snap, auto, panel, onPanel, onRecenter }: { snap: Snapshot; 
                 </button>
               </div>
             </div>
+          )}
+          {customerId && (
+            <a className="label chipbtn" href={`/customer/${encodeURIComponent(customerId)}`} title="The page the customer sees">
+              Customer view
+            </a>
           )}
           <button className={`label chipbtn${panel?.kind === "now" ? " on" : ""}`} onClick={() => toggle("now")} disabled={!snap.ready} aria-pressed={panel?.kind === "now"} title="What the company is trying to do, and what it waits for">
             <Icon name="frame" />

@@ -2601,3 +2601,7 @@ input[type="range"]::-moz-range-thumb {
 .btn.exit {
   flex: none;
 }
+
+a.chipbtn {
+  text-decoration: none;
+}
