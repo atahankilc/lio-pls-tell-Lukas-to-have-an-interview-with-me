@@ -49,3 +49,22 @@ class DocumentCache(Base):
     model: Mapped[str] = mapped_column(String(100), default="")  # empty when no model was needed
     cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class WorkspaceOpen(Base):
+    """An agent opened a file: read it as a document or loaded it as a table.
+
+    One row per file version (sha256) and way of opening, so the coverage view can tell
+    files agents have looked at from files that are new or changed since."""
+
+    __tablename__ = "workspace_opens"
+    __table_args__ = (UniqueConstraint("customer_id", "path", "sha256", "how", name="uq_workspace_opens"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    customer_id: Mapped[str] = mapped_column(String(64), index=True)
+    path: Mapped[str] = mapped_column(String(1000))
+    sha256: Mapped[str] = mapped_column(String(64))
+    how: Mapped[str] = mapped_column(String(16))  # read | extract | table
+    agent_id: Mapped[str | None] = mapped_column(String(64), nullable=True)  # who opened it first
+    count: Mapped[int] = mapped_column(Integer, default=1)
+    first_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    last_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)

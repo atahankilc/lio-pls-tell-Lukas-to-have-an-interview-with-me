@@ -276,6 +276,8 @@ class ReadResult:
     cached: bool
     notes: list[str] = field(default_factory=list)
     cost_usd: float = 0.0
+    pages: int = 1  # pages the reading covered
+    via: str = "text"  # text | vision: whether a vision model looked at page images
 
 
 def _tier(tier: str | None) -> str:
@@ -307,7 +309,8 @@ async def read(customer: Customer, rel: str, *, question: str | None = None, pag
     hit = cache_get(customer.id, sha, "read", request)
     if hit:
         return ReadResult(rel, sha, hit.meta.get("kind", kind), hit.result, hit.meta.get("how", "text"), True,
-                          hit.meta.get("notes", []))
+                          hit.meta.get("notes", []), pages=hit.meta.get("covered", hit.meta.get("pages", 1)),
+                          via=hit.meta.get("via", "text"))
 
     doc = await asyncio.to_thread(inspect, path)
     notes: list[str] = []
@@ -383,9 +386,11 @@ async def read(customer: Customer, rel: str, *, question: str | None = None, pag
         if not content:
             notes.append("the file has no text")
 
-    meta = {"kind": kind, "how": how, "notes": notes, "pages": doc.page_count}
+    covered = len(numbers) if kind == "pdf" else 1
+    via = "vision" if image_pages else "text"
+    meta = {"kind": kind, "how": how, "notes": notes, "pages": doc.page_count, "covered": covered, "via": via}
     await asyncio.to_thread(cache_put, customer.id, sha, "read", request, rel, content, meta, model, cost)
-    return ReadResult(rel, sha, kind, content, how, False, notes, cost)
+    return ReadResult(rel, sha, kind, content, how, False, notes, cost, covered, via)
 
 
 def _ranges(numbers: list[int]) -> str:
@@ -435,7 +440,8 @@ async def extract(customer: Customer, rel: str, schema_description: str, *, json
                "pages": (pages or "").replace(" ", "") or None, "tier": _tier(tier)}
     hit = cache_get(customer.id, sha, "extract", request)
     if hit:
-        return ReadResult(rel, sha, kind, hit.result, "extract", True, hit.meta.get("notes", []))
+        return ReadResult(rel, sha, kind, hit.result, "extract", True, hit.meta.get("notes", []),
+                          pages=hit.meta.get("covered", 1), via=hit.meta.get("via", "text"))
 
     doc = await asyncio.to_thread(inspect, path)
     notes: list[str] = []
@@ -484,9 +490,11 @@ async def extract(customer: Customer, rel: str, schema_description: str, *, json
     if json_schema is None:
         data = compact_envelope(data)
     content = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
-    meta = {"kind": kind, "how": "extract", "notes": notes}
+    covered = len(numbers) if kind == "pdf" else 1
+    via = "vision" if image_pages else "text"
+    meta = {"kind": kind, "how": "extract", "notes": notes, "covered": covered, "via": via}
     await asyncio.to_thread(cache_put, customer.id, sha, "extract", request, rel, content, meta, res.model, res.cost_usd)
-    return ReadResult(rel, sha, kind, content, "extract", False, notes, res.cost_usd)
+    return ReadResult(rel, sha, kind, content, "extract", False, notes, res.cost_usd, covered, via)
 
 
 def compact_envelope(data: dict) -> dict:

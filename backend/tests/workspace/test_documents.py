@@ -41,8 +41,8 @@ async def test_text_pdf_is_read_without_a_model_and_cached(ws, fake_llm):
 
     again = await tools.read_document(ctx, args)
     assert body(again) == body(out) and "cached" in again.split("\n")[0]
-    assert events() == [{"path": "contract.pdf", "kind": "pdf", "cached": False},
-                        {"path": "contract.pdf", "kind": "pdf", "cached": True}]
+    base = {"path": "contract.pdf", "kind": "pdf", "place": "customer:testco", "pages": 2, "via": "text"}
+    assert events() == [{**base, "cached": False, "first": True}, {**base, "cached": True, "first": False}]
 
     only2 = await tools.read_document(ctx, tools.ReadDocumentArgs(path="contract.pdf", pages="2"))
     assert "Annex A" in body(only2) and "Clause 7.2" not in body(only2)

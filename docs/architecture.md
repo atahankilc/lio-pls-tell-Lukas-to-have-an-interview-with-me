@@ -196,6 +196,9 @@ already recorded (`app/runtime/timeline.py`).
 While the clock runs, the workspace syncs each portal customer every
 `WORKSPACE_SYNC_MINUTES` (default 20) and sends every agent scoped to that customer
 (else the CEO) a system task listing the added, changed and removed files.
+`GET /api/workspace/{customer_id}/coverage` reports how much of the customer's data the
+company has opened: totals, per folder and per supplier place (files, read, loaded,
+unseen, stale, understood), tables, last sync and last data drop, and knowledge counts.
 
 Installed tool names (give these in an agent's `tools`):
 - management (the CEO's): `team_performance`, `agent_performance`, `compare_versions`,
@@ -274,6 +277,8 @@ status. Every event: `{id, ts, type, agent_id, customer_id, payload}`.
 | `budget.updated` | `spent_usd` `{provider: n}`, `limit_usd` `{provider: n}` | runtime |
 | `company.resumed` / `company.paused` | none | runtime |
 | `experiment.completed` | `subject_agent`, `candidate`, `comparison` (`agent_id` is who ran it) | management |
+| `document.read` | `path`, `kind` (pdf/image/text/sheet/docx), `place`, `pages`, `via` (text/vision), `cached`, `first` | workspace |
+| `table.loaded` | `table`, `rows`, `files`, `source`, `sheet`, `place`, `reloaded` | workspace |
 | `objective.updated` | `id`, `title`, `owner`, `status` (proposed/active/waiting/done/dropped), `progress`, `next_step`, `waiting_for` | runtime |
 | `email.draft_created` | `draft_id`, `thread_id` (null for a new thread), `reviewer` (agent id or `human`), `party`, `to_name`, `to_kind`, `subject`, `preview` | mail |
 | `email.draft_decided` | `draft_id`, `status` (`approved`/`rejected`), `by`, `thread_id`, `email_id` | mail |

@@ -11,7 +11,7 @@ from app.core.config import settings
 from app.core.db import session
 from app.core.models import Customer
 from app.core.tools import ToolError
-from app.workspace import files, models, tools, watch  # noqa: F401
+from app.workspace import coverage, files, models, tools, watch  # noqa: F401
 from app.workspace.api import router  # noqa: F401
 
 log = logging.getLogger(__name__)
@@ -26,6 +26,9 @@ async def startup() -> None:
     if settings.mock_world:
         return
     watch.start()
+    n = await asyncio.to_thread(coverage.backfill_from_cache)
+    if n:
+        log.info("coverage: %d earlier document reads recorded as opens", n)
     if not settings.data_dir.is_dir():
         return
     for folder in sorted(settings.data_dir.iterdir()):

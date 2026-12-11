@@ -448,10 +448,12 @@ class TableInfo:
     columns: list[dict]  # {name, type, original, note, nulls, distinct, examples}
     notes: list[str]
     sample: list[list[str]]
-    status: str = "loaded"  # loaded | reloaded | unchanged
+    status: str = "loaded"  # loaded | reloaded | unchanged | skipped
+    files: list[str] = field(default_factory=list)  # workspace paths the table was built from
+    skipped_files: list[str] = field(default_factory=list)  # matched but not readable as a table
 
     def to_json(self) -> str:
-        return json.dumps({"columns": self.columns, "notes": self.notes, "sample": self.sample})
+        return json.dumps({"columns": self.columns, "notes": self.notes, "sample": self.sample, "files": self.files})
 
 
 def _fingerprint(customer: Customer, rels: list[str]) -> str:
@@ -563,7 +565,8 @@ def load(customer: Customer, source: str, *, sheet: str | None = None, table_nam
                                [name]).fetchone()
             if prev and not force and prev[0] == fingerprint and json.loads(prev[1]) == options:
                 d = json.loads(prev[2])
-                out.append(TableInfo(name, source, sh, prev[3], d["columns"], d["notes"], d["sample"], "unchanged"))
+                out.append(TableInfo(name, source, sh, prev[3], d["columns"], d["notes"], d["sample"], "unchanged",
+                                     d.get("files") or rels))
                 continue
             try:
                 info = _build(con, root, name, source, sh, rels, multi, header_row)
@@ -573,6 +576,7 @@ def load(customer: Customer, source: str, *, sheet: str | None = None, table_nam
                     continue
                 raise
             info.status = "reloaded" if prev else "loaded"
+            info.files = [rel for rel in rels if rel not in info.skipped_files]
             con.execute(f"INSERT OR REPLACE INTO {META} VALUES (?, ?, ?, ?, now()::TIMESTAMP, ?, ?, ?)",
                         [name, source, sh, fingerprint, info.rows, info.to_json(), json.dumps(options)])
             out.append(info)
@@ -650,7 +654,9 @@ def _build(con, root: Path, name: str, source: str, sheet: str | None, rels: lis
             d["note"] = c.note
         described.append(d)
     sample = [[_fmt(v, 40) for v in r] for r in con.execute(f"SELECT * FROM {q(name)} LIMIT 3").fetchall()]
-    return TableInfo(name, source, sheet, n, described, notes, sample)
+    info = TableInfo(name, source, sheet, n, described, notes, sample)
+    info.skipped_files = [x.split(" (", 1)[0] for x in skipped]
+    return info
 
 
 # ---------------------------------------------------------------- staying fresh
@@ -658,11 +664,17 @@ def _build(con, root: Path, name: str, source: str, sheet: str | None, rels: lis
 
 def refresh(customer: Customer) -> list[str]:
     """Reload every table whose source files changed. Returns one line per event."""
+    return refresh_tables(customer)[0]
+
+
+def refresh_tables(customer: Customer) -> tuple[list[str], list[TableInfo]]:
+    """Like refresh(), and also returns the tables that were reloaded."""
     if not db_path(customer.id).exists():
-        return []
+        return [], []
     with _connect(customer.id) as con:
         metas = con.execute(f"SELECT table_name, source, sheet, fingerprint, options FROM {META}").fetchall()
     notes: list[str] = []
+    reloaded: list[TableInfo] = []
     for name, source, sheet, fingerprint, options in metas:
         try:
             current = _fingerprint(customer, _expand(customer, source))
@@ -672,12 +684,12 @@ def refresh(customer: Customer) -> list[str]:
         if current == fingerprint:
             continue
         try:
-            load(customer, source, sheet=sheet, table_name=name,
-                 header_row=json.loads(options).get("header_row"), force=True)
+            reloaded += load(customer, source, sheet=sheet, table_name=name,
+                             header_row=json.loads(options).get("header_row"), force=True)
             notes.append(f"{name}: reloaded, {source} changed")
         except ToolError as e:
             notes.append(f"{name}: {source} changed but could not be reloaded ({e})")
-    return notes
+    return notes, reloaded
 
 
 def list_tables(customer: Customer) -> list[TableInfo]:
@@ -688,7 +700,8 @@ def list_tables(customer: Customer) -> list[TableInfo]:
     out = []
     for name, source, sheet, n, info in rows:
         d = json.loads(info)
-        out.append(TableInfo(name, source, sheet, n, d["columns"], d["notes"], d["sample"], "loaded"))
+        out.append(TableInfo(name, source, sheet, n, d["columns"], d["notes"], d["sample"], "loaded",
+                             d.get("files") or []))
     return out
 
 

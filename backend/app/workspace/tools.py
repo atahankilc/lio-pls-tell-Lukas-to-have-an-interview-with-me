@@ -12,8 +12,9 @@ from datetime import UTC, datetime, timedelta
 
 from pydantic import BaseModel, Field
 
+from app.core import events
 from app.core.tools import ToolContext, ToolError, tool
-from app.workspace import documents, files, places, sync, tables, watch
+from app.workspace import coverage, documents, files, places, sync, tables, watch
 
 MAX_LIST = 150
 
@@ -31,24 +32,46 @@ def _ext(path: str) -> str:
     return name.rsplit(".", 1)[-1].lower() if "." in name else "(none)"
 
 
-def go_to_subject(ctx: ToolContext, customer, path: str, activity: str) -> None:
+def go_to_subject(ctx: ToolContext, customer, path: str, activity: str) -> str:
     """Stand where the file belongs: at a supplier for its own folder, at the customer for
-    its records, in the archive for patterns that span many places."""
-    path = path.strip().replace("\\", "/").lstrip("/")
-    location = "archive"
-    if path and not files.has_glob(path):
-        party = places.party_of(customer, path)
-        if party is None:
-            location = f"customer:{customer.id}"
-        else:
-            location = party.place
-            if not ctx.dry_run and not places.already_discovered(location):
-                payload = {"place": location, "kind": party.kind, "name": party.name}
-                country = places.country_of(customer, party)
-                if country:
-                    payload["country"] = country
-                ctx.emit("place.discovered", **payload)
+    its records, in the archive for patterns that span many places. Returns the place."""
+    location = coverage.subject_place(customer, path)
+    if location.startswith("supplier:") and not ctx.dry_run and not places.already_discovered(location):
+        party = places.party_of(customer, path.strip().replace("\\", "/").lstrip("/"))
+        payload = {"place": location, "kind": party.kind, "name": party.name}
+        country = places.country_of(customer, party)
+        if country:
+            payload["country"] = country
+        events.emit("place.discovered", agent_id=ctx.agent_id, customer_id=customer.id, **payload)
     ctx.set_state(location=location, activity=activity)
+    return location
+
+
+def _document_opened(ctx: ToolContext, customer, r, how: str, place: str) -> None:
+    """Record the reading and tell the world. Nothing happens in a dry run."""
+    if ctx.dry_run:
+        return
+    first = coverage.record_open(customer.id, r.path, r.sha256, how, ctx.agent_id) and not r.cached
+    events.emit("document.read", agent_id=ctx.agent_id, customer_id=customer.id, path=r.path, kind=r.kind, place=place, pages=r.pages,
+             via=r.via, cached=r.cached, first=first)
+
+
+def _tables_loaded(ctx: ToolContext, customer, infos) -> None:
+    """Record the files behind loaded tables; announce tables that were built or rebuilt."""
+    if ctx.dry_run:
+        return
+    for t in infos:
+        if t.status == "skipped":
+            continue
+        for path in t.files:
+            try:
+                coverage.record_open(customer.id, path, files.file_sha(customer, path), "table", ctx.agent_id)
+            except ToolError:
+                continue
+        if t.status in ("loaded", "reloaded"):
+            events.emit("table.loaded", agent_id=ctx.agent_id, customer_id=customer.id, table=t.name, rows=t.rows, files=len(t.files),
+                     source=t.source, sheet=t.sheet, place=coverage.subject_place(customer, t.source),
+                     reloaded=t.status == "reloaded")
 
 
 # ---------------------------------------------------------------- sync
@@ -221,6 +244,7 @@ async def load_table(ctx: ToolContext, args: LoadTableArgs) -> str:
     go_to_subject(ctx, customer, args.path, f"Loading {args.path}")
     infos = await asyncio.to_thread(tables.load, customer, args.path, sheet=args.sheet,
                                     table_name=args.table_name, header_row=args.header_row)
+    await asyncio.to_thread(_tables_loaded, ctx, customer, infos)
     out = "\n\n".join(_describe(t, with_sample=len(infos) == 1) for t in infos)
     return out if len(out) <= 11000 else out[:11000] + "\n[cut; use describe_tables with a table name for the rest]"
 
@@ -236,7 +260,8 @@ class SqlArgs(BaseModel):
 async def sql(ctx: ToolContext, args: SqlArgs) -> str:
     customer = files.customer_for(ctx)
     ctx.set_state(location="archive", activity="Querying the customer's tables")
-    notes = await asyncio.to_thread(tables.refresh, customer)
+    notes, reloaded = await asyncio.to_thread(tables.refresh_tables, customer)
+    await asyncio.to_thread(_tables_loaded, ctx, customer, reloaded)
     try:
         result = await asyncio.to_thread(tables.query, customer, args.query, args.max_rows)
     except ToolError as e:
@@ -260,7 +285,8 @@ class DescribeTablesArgs(BaseModel):
 async def describe_tables(ctx: ToolContext, args: DescribeTablesArgs) -> str:
     customer = files.customer_for(ctx)
     ctx.set_state(location="archive", activity="Checking which tables are loaded")
-    notes = await asyncio.to_thread(tables.refresh, customer)
+    notes, reloaded = await asyncio.to_thread(tables.refresh_tables, customer)
+    await asyncio.to_thread(_tables_loaded, ctx, customer, reloaded)
     infos = await asyncio.to_thread(tables.list_tables, customer)
     if not infos:
         return "no tables loaded yet; use list_files to find tabular files and load_table to load them"
@@ -300,11 +326,10 @@ class ReadDocumentArgs(BaseModel):
       "served from cache.", ReadDocumentArgs)
 async def read_document(ctx: ToolContext, args: ReadDocumentArgs) -> str:
     customer = files.customer_for(ctx)
-    go_to_subject(ctx, customer, args.path, f"Reading {args.path.rsplit('/', 1)[-1]}")
+    place = go_to_subject(ctx, customer, args.path, f"Reading {args.path.rsplit('/', 1)[-1]}")
     r = await documents.read(customer, args.path, question=args.question, pages=args.pages, vision=args.vision,
                              tier=args.tier, agent_id=ctx.agent_id)
-    if not ctx.dry_run:
-        ctx.emit("document.read", path=r.path, kind=r.kind, cached=r.cached)
+    await asyncio.to_thread(_document_opened, ctx, customer, r, "read", place)
     return documents.wrap(r)
 
 
@@ -326,9 +351,8 @@ class ExtractFieldsArgs(BaseModel):
       "and description.", ExtractFieldsArgs)
 async def extract_fields(ctx: ToolContext, args: ExtractFieldsArgs) -> str:
     customer = files.customer_for(ctx)
-    go_to_subject(ctx, customer, args.path, f"Extracting data from {args.path.rsplit('/', 1)[-1]}")
+    place = go_to_subject(ctx, customer, args.path, f"Extracting data from {args.path.rsplit('/', 1)[-1]}")
     r = await documents.extract(customer, args.path, args.schema_description, json_schema=args.json_schema,
                                 pages=args.pages, tier=args.tier, agent_id=ctx.agent_id)
-    if not ctx.dry_run:
-        ctx.emit("document.read", path=r.path, kind=r.kind, cached=r.cached)
+    await asyncio.to_thread(_document_opened, ctx, customer, r, "extract", place)
     return documents.wrap(r, max_chars=11000)

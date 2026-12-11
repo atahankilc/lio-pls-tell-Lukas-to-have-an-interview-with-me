@@ -4,7 +4,7 @@ import asyncio
 from fastapi import APIRouter, HTTPException
 
 from app.core.tools import ToolError
-from app.workspace import files, sync, tables, watch
+from app.workspace import coverage, files, sync, tables, watch
 
 router = APIRouter(prefix="/api/workspace", tags=["workspace"])
 
@@ -47,3 +47,11 @@ async def list_tables(customer_id: str):
     infos = await asyncio.to_thread(tables.list_tables, customer)
     return [{"name": t.name, "source": t.source, "sheet": t.sheet, "rows": t.rows,
              "columns": [{"name": c["name"], "type": c["type"]} for c in t.columns]} for t in infos]
+
+
+@router.get("/{customer_id}/coverage")
+async def get_coverage(customer_id: str):
+    """How much of the customer's data agents have read or loaded, what is new since, and
+    how much knowledge they wrote down about this customer."""
+    customer = _customer(customer_id)
+    return await asyncio.to_thread(coverage.coverage, customer)
