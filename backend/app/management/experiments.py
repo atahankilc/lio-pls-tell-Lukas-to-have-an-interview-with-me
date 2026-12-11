@@ -160,7 +160,8 @@ async def _run_arm(agent: Agent, label: str, override: dict | None, items: list[
     async def evaluate(*, input, output, expected_output=None, metadata=None, **_):
         rec = evals.TurnRecord(key="experiment", agent_id=agent.id, role=agent.role, version=agent.version,
                                status=output["status"], input_text=output.get("input_text", ""),
-                               summary=output.get("summary", ""), tool_calls=output.get("tool_calls", []))
+                               summary=output.get("summary", ""), tool_calls=output.get("tool_calls", []),
+                               live_cases=False)
         out = []
         for e in evaluators:
             try:

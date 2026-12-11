@@ -171,3 +171,15 @@ def test_duty_waits_until_something_happened(clean_db):
     assert scheduler._due_duty(agent) is None
     events.emit("email.received", agent_id="someone-else", thread_id=1)
     assert scheduler._due_duty(agent) == "Review."
+
+
+def test_upward_messages_do_not_wake_the_manager(clean_db):
+    boss = hire()
+    worker = registry.hire_agent(AgentSpec(name="W", title="Worker", role="worker", system_prompt="w",
+                                           manager_id=boss.id, scope={"customer": "testco"}), by="test")
+    messaging.send_message(worker.id, boss.id, "Blocker: need a decision.", kind="task")
+    assert messaging.has_wake(boss.id) is False
+    messaging.send_message(boss.id, worker.id, "Please do X.", kind="task")
+    assert messaging.has_wake(worker.id) is True
+    messaging.send_message("system", boss.id, "Review draft #1.", kind="task")
+    assert messaging.has_wake(boss.id) is True

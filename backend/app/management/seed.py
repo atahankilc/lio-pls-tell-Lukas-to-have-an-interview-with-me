@@ -115,4 +115,7 @@ def startup_seed() -> None:
     n = evaluators.seed_defaults()
     if n:
         log.info("seeded %d default evaluators", n)
+    refreshed = evaluators.refresh_defaults()
+    if refreshed:
+        log.info("default evaluators moved to the current prompt: %s", refreshed)
     ensure_ceo()

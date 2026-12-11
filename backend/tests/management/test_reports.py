@@ -123,3 +123,11 @@ def test_turn_that_started_before_the_window_is_still_a_turn(use_langfuse):
     (turn,) = data["turns"]
     assert (turn["agent_id"], turn["version"], turn["latency_s"]) == ("a1", 4, None) and abs(turn["cost_usd"] - 0.2) < 1e-9
     assert data["other_cost"] == {}
+
+
+def test_traces_of_agents_from_elsewhere_are_not_ours(clean_db, use_langfuse):
+    """A test run or a benchmark copy writing to the same Langfuse project must not show up as our turns."""
+    a = hire()
+    use_langfuse(FakeLangfuse(turn_trace("t-ours", a.id) + turn_trace("t-foreign", "someone-else")))
+    turns, _ = performance.collect_turns(None, datetime.now(UTC) - timedelta(hours=1))
+    assert [t.key for t in turns] == ["t-ours"]

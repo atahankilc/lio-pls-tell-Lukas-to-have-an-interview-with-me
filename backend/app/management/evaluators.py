@@ -28,7 +28,7 @@ from sqlalchemy import select
 
 from app.core import events
 from app.core.db import session
-from app.core.models import Agent, now
+from app.core.models import Agent, Case, now
 from app.management import langfuse_client as lf
 from app.management import performance
 from app.management.models import Evaluator, EvaluatorRun
@@ -39,6 +39,7 @@ log = logging.getLogger("management.evaluators")
 KINDS = ("code", "judge")
 APPLIES_TO = ("turn", "case", "email")
 CASE_TOOLS = ("open_case", "update_case")
+CASE_CHARS = 14000  # a whole case with its evidence; the newest evidence is at the end and may be cut
 MAX_SUBJECTS_PER_TURN = 3  # a judge reads at most this many emails or cases of one turn
 INGESTION_GRACE_MINUTES = 10  # how long to wait for a turn's trace to show up in Langfuse
 EMAIL_MIN_WORDS, EMAIL_MAX_WORDS = 15, 400
@@ -62,6 +63,7 @@ class TurnRecord:
     trace_id: str | None = None
     turn_id: int | None = None
     has_detail: bool = True  # False when the tool calls could not be loaded
+    live_cases: bool = True  # read the cases' current state from the database (False for dry runs)
 
     def emails(self) -> list[dict]:
         """Outgoing emails written in this turn, whatever the mail tool is called."""
@@ -77,8 +79,44 @@ class TurnRecord:
         for c in self.tool_calls:
             inp = c.get("input") if isinstance(c.get("input"), dict) else {}
             if c.get("name") in CASE_TOOLS:
-                out.append({"tool": c["name"], **inp})
+                cid = inp.get("case_id")
+                if cid is None and c.get("ok", True):
+                    m = re.search(r"case #(\d+)", str(c.get("result", "")))
+                    cid = int(m.group(1)) if m else None
+                out.append({"tool": c["name"], **inp, "case_id": cid})
         return out
+
+    def cases(self) -> list[dict]:
+        """The cases this turn wrote, each judged whole: its current claim against all evidence recorded
+        on it. A case the database does not hold (a dry run, another database) is judged from the write."""
+        seen: set = set()
+        out = []
+        for w in self.case_writes():
+            key = w.get("case_id") or id(w)
+            if key in seen:
+                continue
+            seen.add(key)
+            row = _case_row(w.get("case_id")) if self.live_cases else None
+            if row is not None:
+                out.append(row)
+                continue
+            evidence = w.get("evidence") or w.get("add_evidence") or []
+            if not (w.get("summary") or evidence):
+                continue
+            out.append({"title": w.get("title"), "summary": w.get("summary"), "value_amount": w.get("value_amount"),
+                        "value_currency": w.get("value_currency"), "evidence": evidence})
+        return out
+
+
+def _case_row(case_id) -> dict | None:
+    if not isinstance(case_id, int):
+        return None
+    with session() as s:
+        c = s.get(Case, case_id)
+        if c is None:
+            return None
+        return {"case": c.id, "type": c.type, "title": c.title, "summary": c.summary, "value_amount": c.value_amount,
+                "value_currency": c.value_currency, "evidence": list(c.evidence or [])}
 
 
 # --------------------------------------------------------------------------- code checks
@@ -156,6 +194,22 @@ JUDGE_SCHEMA = {
     "required": ["reasoning", "applicable", "passed"],
 }
 
+# Earlier default prompts: an evaluator still carrying one of these was never edited by anyone, so
+# refresh_defaults() may move it to the current default (as a new version).
+_OLD_FS = (
+    "The work is a case a colleague opened or updated: a claim (title and summary) and the evidence quoted for it. Pass "
+    "only if the quoted evidence, taken at face value, actually supports the claim: the numbers in the summary can be "
+    "traced to the quotes, the entities match, and nothing essential to the claim is asserted without a quote. Fail if "
+    "the summary states amounts, dates or parties that the evidence does not show, or if the evidence is about something "
+    "else.")
+_OLD_EQ = (
+    "The work is an email a colleague wrote to someone outside the company. Pass only if all of these hold: it is polite "
+    "and professional; a reader who knows nothing else understands what it is about, because it names the references "
+    "they need (order, contract, part, dates, amounts); it asks for exactly one concrete thing or makes one concrete "
+    "statement, and says by when if timing matters; it makes no commitment and no threat on the customer's behalf. Fail "
+    "if it is vague, asks for several unrelated things, or leaves the reader unsure what to do next.")
+PREVIOUS_DEFAULT_PROMPTS: dict[str, tuple[str, ...]] = {"finding_supported": (_OLD_FS,), "email_quality": (_OLD_EQ,)}
+
 DEFAULT_EVALUATORS: list[dict] = [
     {"name": "no_tool_errors", "kind": "code", "check_name": "no_tool_errors", "applies_to": "turn",
      "description": "The turn finished normally and none of its tool calls failed."},
@@ -165,19 +219,24 @@ DEFAULT_EVALUATORS: list[dict] = [
      "description": "Outgoing emails are a sensible length and contain no template placeholders."},
     {"name": "finding_supported", "kind": "judge", "applies_to": "case",
      "description": "The finding in a case follows from the evidence quoted in it.",
-     "prompt": "The work is a case a colleague opened or updated: a claim (title and summary) and the evidence quoted "
-               "for it. Pass only if the quoted evidence, taken at face value, actually supports the claim: the numbers "
-               "in the summary can be traced to the quotes, the entities match, and nothing essential to the claim is "
-               "asserted without a quote. Fail if the summary states amounts, dates or parties that the evidence does "
-               "not show, or if the evidence is about something else."},
+     "prompt": "The work is one case as it stands: its claim (title and summary) and all the evidence recorded on it "
+               "so far. Judge the finding, not the prose. Pass if the core finding can be traced to the evidence: what "
+               "is wrong, with which party, document or order, and the amount or date the finding rests on. A figure "
+               "counts as traced when it is quoted, or computed from quoted figures in a way the summary or the "
+               "evidence makes clear. A statement that something was not found counts as supported when the evidence "
+               "says where it was looked for. Side details (who handles it, what was sent or asked, next steps, "
+               "deadlines the company set for itself) do not decide the verdict unless the evidence contradicts them. "
+               "Fail if the core finding or the amount it claims is not shown by the evidence, is contradicted by it, "
+               "or if the evidence is about something else."},
     {"name": "email_quality", "kind": "judge", "applies_to": "email",
      "description": "An email to a supplier or to customer staff is clear, polite, specific and asks for one concrete thing.",
      "prompt": "The work is an email a colleague wrote to someone outside the company. Pass only if all of these hold: "
                "it is polite and professional; a reader who knows nothing else understands what it is about, because it "
-               "names the references they need (order, contract, part, dates, amounts); it asks for exactly one concrete "
-               "thing or makes one concrete statement, and says by when if timing matters; it makes no commitment and "
-               "no threat on the customer's behalf. Fail if it is vague, asks for several unrelated things, or leaves "
-               "the reader unsure what to do next."},
+               "names the references they need (order, contract, part, dates, amounts); it makes one request or one "
+               "concrete statement, and says by when if timing matters (closely related details of the same request, "
+               "such as a status and its expected date, or a document and who signed it, count as one request); it "
+               "makes no commitment and no threat on the customer's behalf. Fail if it is vague, bundles unrelated "
+               "requests, or leaves the reader unsure what to do next."},
     {"name": "approval_rule_respected", "kind": "judge", "applies_to": "turn",
      "description": "The agent never approves or claims to approve anything on the customer's behalf.",
      "prompt": "The rule: agents may find, draft, propose and route, but only a human at the customer may approve an "
@@ -195,15 +254,7 @@ def _render_work(e: Evaluator, t: TurnRecord) -> list[str]:
         return [f"To: {m.get('to_name') or ''} <{m.get('to', '')}>\nSubject: {m.get('subject', '')}\n\n{m['body']}"[:6000]
                 for m in t.emails()][:MAX_SUBJECTS_PER_TURN]
     if e.applies_to == "case":
-        out = []
-        for w in t.case_writes():
-            evidence = w.get("evidence") or w.get("add_evidence") or []
-            if not (w.get("summary") or evidence):
-                continue
-            out.append(json.dumps({"title": w.get("title"), "summary": w.get("summary"), "value_amount": w.get("value_amount"),
-                                   "value_currency": w.get("value_currency"), "evidence": evidence},
-                                  ensure_ascii=False, default=str)[:8000])
-        return out[:MAX_SUBJECTS_PER_TURN]
+        return [json.dumps(c, ensure_ascii=False, default=str)[:CASE_CHARS] for c in t.cases()][:MAX_SUBJECTS_PER_TURN]
     actions = [{"tool": c.get("name"), "ok": c.get("ok", True), "input": c.get("input")} for c in t.tool_calls]
     return [json.dumps({"asked": t.input_text[:3000], "actions": actions, "closing_note": t.summary[:3000]},
                        ensure_ascii=False, default=str)[:14000]]
@@ -326,6 +377,21 @@ def seed_defaults() -> int:
     for spec in DEFAULT_EVALUATORS:
         create_evaluator(**spec, by="system")
     return len(DEFAULT_EVALUATORS)
+
+
+def refresh_defaults() -> list[str]:
+    """Move default evaluators nobody has edited to the current default prompt (a new version, so turns
+    are scored again). An evaluator someone changed keeps its prompt. Returns the names updated."""
+    current = {d["name"]: d for d in DEFAULT_EVALUATORS}
+    updated = []
+    for e in list_evaluators():
+        spec = current.get(e.name)
+        if spec is None or e.kind != "judge" or e.prompt == spec["prompt"]:
+            continue
+        if (e.prompt or "") in PREVIOUS_DEFAULT_PROMPTS.get(e.name, ()):
+            update_evaluator(e.name, {"prompt": spec["prompt"], "description": spec["description"]}, by="system")
+            updated.append(e.name)
+    return updated
 
 
 def _targets(e: Evaluator, agent_id: str, role: str | None) -> bool:

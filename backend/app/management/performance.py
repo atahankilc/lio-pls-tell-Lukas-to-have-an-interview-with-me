@@ -93,10 +93,16 @@ def collect_turns(agent_id: str | None = None, since: datetime | None = None, un
                 tool_log=list(t.tool_call_log or []) if (t.tool_call_log or not t.tool_calls) else None)
     data = _lf_window(agent_id, since, until)
     want_synthetic = bool(agent_id and agent_id.startswith(lf.SYNTHETIC_PREFIX))
+    # One Langfuse project can hold traces of other processes (test runs, a benchmark copy, another
+    # database). A trace only becomes a turn of this company if its agent exists in this database.
+    with session() as s:
+        ours = set(s.scalars(select(Agent.id)))
     for lt in data["turns"]:
         if lt["experiment"] or (lt["synthetic"] and not want_synthetic) or not lt["agent_id"]:
             continue
         st = stats.get(lt["trace_id"])
+        if st is None and lt["agent_id"] not in ours and not (want_synthetic and lt["synthetic"]):
+            continue
         if st is None:
             st = stats[lt["trace_id"]] = TurnStat(key=lt["trace_id"], agent_id=lt["agent_id"], trace_id=lt["trace_id"],
                                                   status=lt["status"], source="langfuse", trigger=lt["trigger"],

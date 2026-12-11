@@ -31,10 +31,18 @@ QUIET_KINDS = ("report",)
 
 
 def has_wake(agent_id: str) -> bool:
-    """True if the agent has an unread message that should wake it now."""
+    """True if the agent has an unread message that should wake it now.
+
+    Reports never wake anyone. Neither does anything a direct report sends upward: a manager
+    reads it at their next turn (a review task, a due duty, the human). Work that needs the
+    manager now arrives as a system task (a draft to review) or as an approval request.
+    """
+    from app.core.models import Agent
     with session() as s:
+        reports = select(Agent.id).where(Agent.manager_id == agent_id)
         return s.scalar(select(Message.id).where(Message.to_id == agent_id, Message.read_at.is_(None),
-                                                 Message.kind.notin_(QUIET_KINDS)).limit(1)) is not None
+                                                 Message.kind.notin_(QUIET_KINDS),
+                                                 Message.from_id.notin_(reports)).limit(1)) is not None
 
 
 def unread(agent_id: str) -> list[Message]:

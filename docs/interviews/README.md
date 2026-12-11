@@ -44,6 +44,10 @@ you have shortage problems?".
 
 ## Index
 
-| File | Who | Exchanges |
-|---|---|---|
-| `acme-mv.md` | Dr. Maren Vogt, Head of Procurement | 1 (11 Dec: Hwaseong contract renewal) |
+<!-- mail-index:start (generated) -->
+| File | Who | Exchanges | Dates |
+|---|---|---|---|
+| `acme-fb.md` | Felix Brunner, Senior Buyer (Electronics) | 1 thread(s), 4 message(s) | 2026-12-11 to 2026-12-11 |
+| `acme-mv.md` | Dr. Maren Vogt, Head of Procurement | 1 thread(s), 4 message(s) | 2026-12-11 to 2026-12-11 |
+| `acme-rp.md` | Raj Patel, Logistics Planner | 1 thread(s), 6 message(s) | 2026-12-11 to 2026-12-11 |
+<!-- mail-index:end -->

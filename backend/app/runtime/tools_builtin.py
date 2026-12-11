@@ -84,7 +84,8 @@ class SendMessageArgs(BaseModel):
         "task: you hand over work or need an answer; wakes the recipient now. "
         "chat: a question or conversation; wakes the recipient now. "
         "report: a result or status update; does NOT wake anyone, the recipient reads it at their next turn. "
-        "Use report for anything that needs no action now."))
+        "Use report for anything that needs no action now. Messages to your own manager never wake them: they read "
+        "them at their next turn, so do not message your manager to chase or to repeat a status."))
 
 
 @tool("send_message", "Send a message to a colleague or to the human. This is how work moves between people here: hand "

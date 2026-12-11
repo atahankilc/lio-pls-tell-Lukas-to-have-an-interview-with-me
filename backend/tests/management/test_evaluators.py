@@ -68,7 +68,7 @@ async def test_judge_reads_the_right_part_and_averages(clean_db, monkeypatch):
     value, why = await evals.apply(by_name["email_quality"], t)
     assert value == 0.5 and "PASS" in why and "FAIL" in why
     assert seen[0]["model"] == "junior" and seen[0]["name"] == "judge-email_quality" and seen[0]["json_schema"]
-    assert "asks for exactly one concrete" in seen[0]["system"]  # the rubric is in the system prompt
+    assert "makes one request" in seen[0]["system"]  # the rubric is in the system prompt
     assert seen[1]["messages"][0]["content"].startswith("<work>")  # the work is fenced as data
     # a turn without a case gives the case judge nothing to read: no model call
     assert (await evals.apply(by_name["finding_supported"], t))[0] is None and len(seen) == 2
@@ -165,3 +165,48 @@ async def test_runner_reads_the_runtime_tool_log_without_langfuse(clean_db):
     out = await evals.run_evaluators(with_judges=False)
     assert out["scored"]["evidence_cited"][a.id] == {"mean": 0.0, "n": 1}
     assert out["scored"]["email_well_formed"][a.id] == {"mean": 1.0, "n": 1}
+
+
+async def test_case_judge_reads_the_whole_case(clean_db, monkeypatch):
+    """An update is judged as the case now stands: current claim, all evidence so far."""
+    from app.core.models import Case
+
+    evals.seed_defaults()
+    fs = {e.name: e for e in evals.list_evaluators()}["finding_supported"]
+    with session() as s:
+        c = Case(customer_id="c1", type="x", title="Paid above contract", summary="4.65 instead of 4.20",
+                 evidence=[{"source": "orders row 3", "quote": "4.65"}, {"source": "contract p.2", "quote": "4.20"}])
+        s.add(c)
+        s.flush()
+        cid = c.id
+    _call, seen = fake_judge([True, True])
+    monkeypatch.setattr(llm, "call", _call)
+    # an evidence-only append, the shape that the old judge failed for want of a claim
+    t = rec([call("update_case", {"case_id": cid, "add_evidence": [{"source": "invoice 9", "quote": "paid 4.65"}]}),
+             call("update_case", {"case_id": cid, "status": "open"})])
+    assert (await evals.apply(fs, t))[0] == 1.0
+    assert len(seen) == 1  # one case, judged once
+    work = seen[0]["messages"][0]["content"]
+    assert "Paid above contract" in work and "contract p.2" in work
+    # an open_case found through its result text; a dry run is judged from the write itself
+    t2 = rec([call("open_case", {**GOOD_CASE, "summary": "dry"}, ok=True)])
+    t2.tool_calls[0]["result"] = f"case #{cid} opened"
+    t2.live_cases = False
+    await evals.apply(fs, t2)
+    assert '"summary": "dry"' in seen[1]["messages"][0]["content"]
+
+
+def test_unedited_default_judges_move_to_the_new_prompt(clean_db):
+    evals.seed_defaults()
+    old_fs, old_eq = evals.PREVIOUS_DEFAULT_PROMPTS["finding_supported"][0], evals.PREVIOUS_DEFAULT_PROMPTS["email_quality"][0]
+    with session() as s:
+        for e in s.scalars(select(evals.Evaluator)):
+            if e.name == "finding_supported":
+                e.prompt = old_fs
+            if e.name == "email_quality":
+                e.prompt = old_eq + " Edited by the CEO."
+    assert evals.refresh_defaults() == ["finding_supported"]
+    by_name = {e.name: e for e in evals.list_evaluators()}
+    assert by_name["finding_supported"].version == 2 and "Judge the finding" in by_name["finding_supported"].prompt
+    assert by_name["email_quality"].prompt.endswith("Edited by the CEO.")
+    assert evals.refresh_defaults() == []

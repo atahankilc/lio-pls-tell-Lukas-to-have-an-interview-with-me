@@ -6,6 +6,8 @@
     uv run python -m app.mail.cli poll      fetch new inbound mail once
     uv run python -m app.mail.cli status
     uv run python -m app.mail.cli drafts    re-render pending drafts
+    uv run python -m app.mail.cli export-interviews [--customer <id>]   write docs/interviews/ from the mail log,
+        scrubbed for the public repo (rerun before each commit)
     uv run python -m app.mail.cli drafts --brief-reviewers   also send review tasks not sent yet
     uv run python -m app.mail.cli send --to <address> --to-name <name> --kind supplier|customer --key <party key>
         --subject <subject> --body-file <path> [--signature-file <path>] [--customer <id>] [--as <agent id>]
@@ -44,6 +46,13 @@ async def main(argv: list[str]) -> int:
             print(f"{'DRY RUN, not delivered' if m.dry_run else 'SENT'}: thread #{t.id}, subject {t.subject!r}")
             print("--- text as stored ---")
             print(m.text)
+        elif cmd == "export-interviews":
+            from app.mail import export
+
+            cust = argv[argv.index("--customer") + 1] if "--customer" in argv[:-1] else None
+            for p in export.export(customer_id=cust):
+                print(f"wrote {p.relative_to(export.REPO_ROOT)}")
+            print("updated the index in docs/interviews/README.md")
         elif cmd == "drafts":
             print(f"re-rendered {service.rerender_pending_drafts()} pending draft(s)")
             if "--brief-reviewers" in argv:
