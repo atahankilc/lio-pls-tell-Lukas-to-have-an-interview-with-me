@@ -103,3 +103,60 @@ pitch: add a replay mode that plays `GET /api/events` from 0 at 1x to 60x).
 Short report at the end: what exists, how to run it, what you would want added to the
 event payloads or API to make the scene better. Do not commit. Do not edit anything
 outside `web/`.
+
+## State and handoff (Sat 12 Dec)
+
+Everything below is committed (last web change in 45ac8a5). `npm run build` (tsc + vite) passes.
+
+### What exists (web/src)
+
+| File | Role |
+|---|---|
+| `api.ts` | Typed client for every endpoint the UI uses. `API_URL` = `?api=` query param, else `VITE_API_URL`, else `http://localhost:8000`. |
+| `state.ts` | `WorldState` and the pure reducer `reduce(state, event)` / `fold(events)`, plus seeders (`seedPlaces`, `seedObjectives`, `seedFiles`, `seedCoverage`, …) and helpers (`placeOfCase`, `caseFamily`, `addDesk`). All world logic that is not drawing lives here. |
+| `director.ts` | Singleton. Boot: `/api/world` places → `fold(/api/events)` → seeds agents, cases, approvals, mail threads/drafts, objectives, file counts, coverage → opens SSE `/api/events/stream?after=<lastId>`. Owns Replay (re-folds history from an empty company at a chosen speed). Listeners: `onEvent` (live only), `onShown(e, after, speed)` (live and replay). DEV only: `window.__play(event)` injects a fake event locally (nothing reaches the backend). |
+| `scene/World.ts` | three.js scene. `snap(state)` rebuilds, `apply(e, before, after)` animates one event (walks, flights of paper/crates, bubbles, stamps, pins per open case, customer alarm). HTML tags projected from 3D (agents, sites with sub-line and "n open cases" badge). Follow mode for a case story (`follow`, `focusBeat`). Director camera: important events get a short look (`lookAt`, weights 3–5), then back to overview; only when the user has not moved the camera and no case is followed. |
+| `scene/places.ts` | Buildings: HQ grows with desks (`setDesks`), data room shows knowledge (`setKnowledge`: loose paper/raw cartons = unread, folders = read, bookcase = learned), supplier pads show their own paper stack (`setStack` from coverage), customer plant alarm (`setAlarm`). |
+| `scene/character.ts`, `scene/kit.ts` | Characters (look from agent appearance) and the cardboard material kit. |
+| `ui/Panels.tsx` | Side panels: Now (objectives), Cases, Mail (threads, drafts), shell. Cases panel has "Follow this case". |
+| `ui/Inspector.tsx` | Agent inspector: config versions, performance, changes, turns, memories, chat. |
+| `ui/Narrator.tsx`, `ui/narrate.ts` | Bottom line: one sentence per event with weight 1–5 (`narrate`), `standing()` for quiet periods; Log toggle shows the raw feed. |
+| `ui/StoryView.tsx`, `ui/caseStory.ts` | "Follow this case": `/api/runtime/cases/{id}/timeline` grouped into beats (`beatsOf`), card + strip (prev/play/next, keys ← → space), world dims and draws the case graph. Deep link `/?story=<case id>`. |
+| `customer/CustomerPage.tsx`, `customer.css` | `/customer/<id>`: plain page for the customer's procurement head (stake per currency, decisions waiting, findings with evidence and mail, objectives, coverage). Read-only. Not a priority; do not extend unless asked. |
+| `App.tsx`, `main.tsx` | Layout, controls (Live/Pause with confirm, Now, Cases, Mail, Replay, Customer view), routing between world and customer page. |
+
+Endpoints used: `/api/world`, `/api/events`, `/api/events/stream`, `/api/agents[/id[/messages|/chat]]`, `/api/cases`, `/api/approvals?status=pending`, `/api/runtime/{status,pause,resume,objectives,turns,cases/{id}/timeline,approvals/{id}/decide}`, `/api/mail/{threads,threads/{id},drafts,drafts/{id}/decide}`, `/api/management/{performance,changes}`, `/api/workspace/{cid}/{files,coverage}`.
+Events handled in the reducer/scene: agent.* (hired, fired, moved, status), case.* , approval.*, email.* (sent, received, draft_created), objective.updated, place.discovered (latest name wins), workspace.synced, document.read (`first`), table.loaded (`reloaded`), memory.added, message.sent, eval.scored (ignored in feed).
+
+### Run and test
+
+- Real: `make api` (8000), then `cd web && npm run dev` (5173). Read-only by default; Pause/Resume and draft/approval decisions are real actions.
+- Mock: `make mock` (8001, separate DB), open `http://localhost:5173/?api=http://localhost:8001`.
+- Single events without a backend change: in the browser console (dev only) `window.__play({id:0, ts:new Date().toISOString(), type:"email.received", agent_id:"…", customer_id:"acme", payload:{…}})`. Use this to test animations; never send real mail for testing.
+
+### Verified in a browser vs not
+
+- Verified on live data: world renders without console errors; follow mode (case with 182 steps → 61 beats, play, exit restores); director camera (a played reply → camera to the supplier, back after ~6 s); data room and supplier stacks from coverage; customer page incl. "See how we found this" link.
+- Not verified visually: Replay growth from an empty company end to end (code path builds on events only; the Chrome extension dropped during that test); camera behaviour in fast replay; mock backend after the latest changes; small screens (< 1280 px) for the world.
+
+### Known bugs and rough edges
+
+- Agent-written text (objective `next_step`/`waiting_for`, case summaries) can be long shorthand; the UI shows it verbatim. Fix belongs in prompts/backend.
+- Many simultaneous bubbles at one place can still overlap; `declutter()` only compacts agent tags.
+- Coverage drives the live view only; during Replay the data room falls back to event counts (by design, coverage describes now).
+- Places with no country in `place.discovered` show no country line.
+- Bundle is one chunk (~700 kB, vite warns); fine for a demo.
+
+### Decisions and why
+
+- Plain three.js + HTML overlay tags (not react-three-fiber): fewer moving parts, tags stay crisp in recordings.
+- Pure reducer + director: the same code builds the live world and Replay, and survives reloads (state = fold of history).
+- Places are learned from events, never configured (hard rule 2); supplier ↔ case matching is by subject values, case-insensitive.
+- The camera only moves on its own while the user has not taken it; a case story always wins.
+
+### Next sensible steps
+
+1. Verify Replay from zero end to end on live data, tune speeds and camera holds for the video.
+2. A recording mode (hide controls, fixed 1080p framing) for the pitch video.
+3. Tidy overlapping bubbles at busy places (queue per site, like agents).
+4. Split the bundle (dynamic import of the customer page and story view) if load time matters.
