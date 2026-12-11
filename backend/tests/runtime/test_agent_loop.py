@@ -1,0 +1,118 @@
+"""The agent loop with a scripted model: no network, no keys."""
+from sqlalchemy import select
+
+from app.core.db import session
+from app.core.models import Case, Customer, Event, Memory, Message
+from app.runtime import agent as agent_loop
+from app.runtime import llm, messaging, registry
+from app.runtime.llm import LLMResult
+from app.runtime.models import Turn
+from app.runtime.registry import AgentSpec
+
+
+def scripted(steps):
+    """A fake llm.call that returns the given steps in order and records what it was sent."""
+    seen = []
+    it = iter(steps)
+
+    async def call(**kw):
+        seen.append({**kw, "messages": list(kw["messages"])})
+        step = next(it)
+        blocks = ([{"type": "text", "text": step.get("text", "")}] if step.get("text") else []) + [
+            {"type": "tool_use", "id": tc["id"], "name": tc["name"], "input": tc["input"]} for tc in step.get("tools", [])]
+        return LLMResult(text=step.get("text", ""), tool_calls=step.get("tools", []),
+                         stop_reason="tool_use" if step.get("tools") else "end", model="fake:model",
+                         input_tokens=100, output_tokens=20, cost_usd=0.01,
+                         raw_assistant_message={"role": "assistant", "content": blocks})
+
+    return call, seen
+
+
+def hire(**kw):
+    with session() as s:
+        if not s.get(Customer, "testco"):
+            s.add(Customer(id="testco", name="Test Co", workspace_path="/nowhere"))
+    spec = AgentSpec(name="Tess", title="Analyst", role="analyst", system_prompt="You analyse.",
+                     scope={"customer": "testco"}, **kw)
+    return registry.hire_agent(spec, by="test", reason="test")
+
+
+async def test_turn_uses_tools_remembers_and_answers_human(clean_db, monkeypatch):
+    a = hire()
+    call, seen = scripted([
+        {"tools": [{"id": "t1", "name": "remember", "input": {"subject": "customer:testco data", "content": "Orders are in two files."}}]},
+        {"tools": [{"id": "t2", "name": "open_case", "input": {
+            "type": "price_above_contract", "title": "Paid above contract", "summary": "s",
+            "evidence": [{"source": "file.csv row 3", "quote": "4.65 vs 4.20"}], "value_amount": 100.0, "value_currency": "EUR"}}]},
+        {"text": "I noted the file layout and opened one case."},
+    ])
+    monkeypatch.setattr(llm, "call", call)
+    messaging.send_message("human", a.id, "What did you find?", thread_id="h-1")
+    res = await agent_loop.run_turn(a.id, "message", messages=messaging.unread(a.id))
+
+    assert res.status == "ok" and res.summary.startswith("I noted")
+    assert abs(res.cost_usd - 0.03) < 1e-9
+    with session() as s:
+        assert s.scalars(select(Memory).where(Memory.agent_id == a.id)).one().content == "Orders are in two files."
+        case = s.scalars(select(Case)).one()
+        assert case.customer_id == "testco" and case.owner_agent_id == a.id
+        reply = s.scalars(select(Message).where(Message.to_id == "human")).one()
+        assert reply.thread_id == "h-1" and "opened one case" in reply.body
+        t = s.get(Turn, res.turn_id)
+        assert (t.llm_calls, t.tool_calls, t.tool_errors) == (3, 2, 0)
+        types = [e.type for e in s.scalars(select(Event).order_by(Event.id))]
+    for expected in ("agent.hired", "agent.turn_started", "tool.called", "tool.finished", "memory.added", "case.opened",
+                     "message.sent", "agent.turn_finished"):
+        assert expected in types
+    assert messaging.unread(a.id) == []
+    # The model saw its identity, the charter, the new message, and base tools.
+    first = seen[0]
+    assert "You analyse." in first["system"] and "How this company works" in first["system"]
+    assert "What did you find?" in first["messages"][0]["content"]
+    assert {"remember", "send_message", "open_case"} <= {t["name"] for t in first["tools"]}
+    # Tool results go back as tool_result blocks.
+    assert seen[1]["messages"][-1]["content"][0]["type"] == "tool_result"
+
+
+async def test_memory_is_in_next_turn_and_bad_tool_is_reported(clean_db, monkeypatch):
+    a = hire()
+    call, _ = scripted([{"tools": [{"id": "t1", "name": "remember", "input": {"subject": "x", "content": "the sky is green"}}]},
+                        {"text": "done"}])
+    monkeypatch.setattr(llm, "call", call)
+    await agent_loop.run_turn(a.id, "wake")
+
+    call, seen = scripted([{"tools": [{"id": "t1", "name": "no_such_tool", "input": {}}]}, {"text": "ok"}])
+    monkeypatch.setattr(llm, "call", call)
+    res = await agent_loop.run_turn(a.id, "wake")
+    assert "the sky is green" in seen[0]["messages"][0]["content"]
+    assert "done" in seen[0]["messages"][0]["content"]  # previous closing note
+    assert res.tool_calls[0]["ok"] is False
+    assert seen[1]["messages"][-1]["content"][0]["is_error"] is True
+
+
+async def test_dry_run_changes_nothing_outside(clean_db, monkeypatch):
+    a = hire()
+    call, seen = scripted([
+        {"tools": [{"id": "t1", "name": "open_case", "input": {"type": "x", "title": "t", "summary": "s",
+                                                               "evidence": [{"source": "a", "quote": "b"}]}},
+                   {"id": "t2", "name": "send_message", "input": {"to": "human", "body": "hi"}}]},
+        {"text": "finished"}])
+    monkeypatch.setattr(llm, "call", call)
+    res = await agent_loop.run_turn(a.id, "wake", dry_run=True, config_override={"tier": "junior"},
+                                    input_override="Replay this input.")
+    assert res.status == "ok" and seen[0]["model"] == "junior"
+    assert "Replay this input." in seen[0]["messages"][0]["content"]
+    with session() as s:
+        assert s.scalars(select(Case)).all() == []
+        assert s.scalars(select(Message)).all() == []
+        assert s.get(Turn, res.turn_id).dry_run is True
+        assert [e.type for e in s.scalars(select(Event))] == ["agent.hired"]
+
+
+async def test_registry_versions_and_fire(clean_db):
+    a = hire()
+    registry.update_agent(a.id, {"tier": "junior"}, by="ceo", reason="cheaper, same accuracy")
+    assert registry.get_agent(a.id).version == 2 and registry.get_agent(a.id).tier == "junior"
+    registry.fire_agent(a.id, by="ceo", reason="no longer needed")
+    assert registry.list_agents() == []
+    assert await agent_loop.run_turn(a.id, "wake") is None

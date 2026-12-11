@@ -1,0 +1,378 @@
+"""Tools for running the company: read performance, change the team, measure, experiment.
+
+Given to the CEO, and to anyone the CEO hires for an HR or evaluation job. The tools
+supply numbers and carry out decisions; which decision to take is the agent's. Limits
+that must hold whatever the model thinks are in `guardrails.py`.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+
+from app.core import events
+from app.core.db import session
+from app.core.models import Agent, AgentVersion
+from app.core.tools import ToolContext, ToolError, all_tools, tool
+from app.management import evaluators as evals
+from app.management import experiments, guardrails, performance
+from app.management.models import Review
+from app.runtime import registry
+from app.runtime.registry import AgentSpec
+from app.runtime.tools_builtin import BASE_TOOLS
+
+MANAGEMENT_TOOLS = [
+    "team_performance", "agent_performance", "compare_versions", "budget_status", "list_team", "hire_agent",
+    "update_agent", "fire_agent", "list_available_tools", "list_evaluators", "create_evaluator", "update_evaluator",
+    "run_evaluators", "build_dataset", "run_experiment", "record_review",
+]
+MEASURED_FIELDS = ("system_prompt", "tier", "model", "effort")  # changes whose effect needs time to show
+
+
+def _json(data) -> str:
+    return json.dumps(data, ensure_ascii=False, default=str, separators=(",", ":"))
+
+
+def _agent(agent_id: str) -> Agent:
+    a = registry.get_agent(agent_id)
+    if a is None:
+        raise ToolError(f"No agent with id {agent_id!r}. Use list_team to see who exists.")
+    return a
+
+
+async def _snapshot_line(agent_id: str) -> str:
+    try:
+        snap = await asyncio.to_thread(performance.snapshot, agent_id)
+        return performance.snapshot_line(snap)
+    except Exception as e:  # the decision still goes through; the record says the numbers were missing
+        return f"metrics unavailable ({type(e).__name__})"
+
+
+# --------------------------------------------------------------------------- reading
+
+
+class TeamPerformanceArgs(BaseModel):
+    window_hours: float = Field(default=24, gt=0, le=720, description="How far back to look")
+
+
+@tool("team_performance", "The whole company in one table, most expensive agent first: turns, cost and cost per turn, "
+      "tokens, latency, tool error rate, evaluation scores (mean and n), cases opened and resolved and the money in them. "
+      "From Langfuse traces joined with the case log. Start a review here.", TeamPerformanceArgs)
+async def team_performance(ctx: ToolContext, args: TeamPerformanceArgs) -> str:
+    ctx.set_state(activity="Reading the team's numbers")
+    return _json(await asyncio.to_thread(performance.team_report, args.window_hours))
+
+
+class AgentPerformanceArgs(BaseModel):
+    agent_id: str
+    version: int | None = Field(default=None, description="A config version; then the window is that version's lifetime")
+    window_hours: float = Field(default=24, gt=0, le=720, description="Used when no version is given")
+
+
+@tool("agent_performance", "One agent in detail, optionally one config version of it: cost, latency, tool errors, each "
+      "evaluation score with its n, cases and money at stake, recent evaluator failures with the judge's reasoning, and "
+      "how the numbers moved since your last review of this agent.", AgentPerformanceArgs)
+async def agent_performance(ctx: ToolContext, args: AgentPerformanceArgs) -> str:
+    _agent(args.agent_id)
+    ctx.set_state(activity=f"Reviewing {args.agent_id}")
+    report = await asyncio.to_thread(performance.agent_report, args.agent_id, args.version, args.window_hours)
+    report["recent_failures"] = _recent_failures(args.agent_id)
+    report["since_last_review"] = await asyncio.to_thread(performance.since_last_review, args.agent_id)
+    with session() as s:
+        report["history"] = [{"version": v.version, "by": v.changed_by, "at": v.created_at.isoformat(),
+                              "reason": v.reason[:300]} for v in s.scalars(
+            select(AgentVersion).where(AgentVersion.agent_id == args.agent_id).order_by(AgentVersion.version.desc()).limit(6))]
+    return _json(report)
+
+
+def _recent_failures(agent_id: str, n: int = 5) -> list[dict]:
+    from app.management.models import EvaluatorRun
+
+    with session() as s:
+        rows = s.scalars(select(EvaluatorRun).where(EvaluatorRun.agent_id == agent_id, EvaluatorRun.value < 0.5)
+                         .order_by(EvaluatorRun.id.desc()).limit(n))
+        return [{"evaluator": r.evaluator, "agent_version": r.agent_version, "value": r.value, "why": r.comment[:400],
+                 "turn": r.subject_key} for r in rows]
+
+
+class CompareVersionsArgs(BaseModel):
+    agent_id: str
+    v1: int = Field(description="The earlier config version")
+    v2: int = Field(description="The later config version")
+
+
+@tool("compare_versions", "Before and after a config change of one agent: what changed and why, and each version's cost "
+      "per turn, latency, error rate, scores and cases, with sample sizes and caveats. Use it to check whether a change "
+      "you made worked.", CompareVersionsArgs)
+async def compare_versions(ctx: ToolContext, args: CompareVersionsArgs) -> str:
+    _agent(args.agent_id)
+    return _json(await asyncio.to_thread(performance.compare_versions, args.agent_id, args.v1, args.v2))
+
+
+class NoArgs(BaseModel):
+    pass
+
+
+@tool("budget_status", "Money spent on models per provider against the company's limits, and which models it went to.",
+      NoArgs)
+async def budget_status(ctx: ToolContext, args: NoArgs) -> str:
+    return _json(await asyncio.to_thread(performance.budget))
+
+
+@tool("list_team", "Everyone in the company with their full config: role, tier, tools, duties, scope, manager, status "
+      "and config version. Fired agents are left out.", NoArgs)
+async def list_team(ctx: ToolContext, args: NoArgs) -> str:
+    from app.management import mconfig
+
+    team = [{"id": a.id, "name": a.name, "title": a.title, "role": a.role, "tier": a.tier, "model": a.model,
+             "effort": a.effort, "status": a.status, "version": a.version, "manager_id": a.manager_id, "scope": a.scope,
+             "tools": a.tools, "duties": a.duties, "hired_by": a.created_by, "hired_at": a.created_at.isoformat(),
+             "system_prompt_chars": len(a.system_prompt)} for a in registry.list_agents()]
+    return _json({"headcount": len(team), "headcount_cap": mconfig.max_headcount(), "team": team})
+
+
+@tool("list_available_tools", "Every tool that exists in the company and can be given to an agent, with what it does. "
+      "Base tools are given to everyone automatically; list the others in a hire's `tools`.", NoArgs)
+async def list_available_tools(ctx: ToolContext, args: NoArgs) -> str:
+    out = []
+    for name, spec in sorted(all_tools().items()):
+        out.append({"name": name, "does": spec.description[:260], "area": spec.module.split(".")[1] if "." in spec.module else spec.module,
+                    "everyone_has_it": name in BASE_TOOLS, "changes_things": spec.mutating})
+    return _json(out)
+
+
+# --------------------------------------------------------------------------- changing the team
+
+
+class HireArgs(AgentSpec):
+    reason: str = Field(description="Why the company needs this hire now, citing the evidence (a gap, a workload, a "
+                                    "colleague's request, numbers)")
+
+
+@tool("hire_agent", "Hire a new agent. You write the whole spec: who it is and how it works (system_prompt), its tier, "
+      "the tools it gets (see list_available_tools), standing duties, scope and look. It starts at headquarters and "
+      "acts when it gets a message or a duty is due, so send it its first task afterwards.", HireArgs, mutating=True)
+async def hire_agent(ctx: ToolContext, args: HireArgs) -> str:
+    reason = guardrails.require_reason(args.reason)
+    guardrails.check_headcount()
+    if len(args.system_prompt.strip()) < 80:
+        raise ToolError("The system prompt is the hire's whole understanding of its job. Write who it is, what it owns, "
+                        "how it works and what good looks like.")
+    spec = AgentSpec(**args.model_dump(exclude={"reason"}))
+    if spec.manager_id is None:
+        spec.manager_id = ctx.agent_id
+    known = all_tools()
+    unknown = [t for t in spec.tools if t not in known]
+    try:
+        a = registry.hire_agent(spec, by=ctx.agent_id, reason=reason)
+    except ValueError as e:
+        raise ToolError(str(e)) from e
+    note = f" Note: these tools do not exist (yet) and will be ignored: {unknown}." if unknown else ""
+    return f"Hired {a.name} as {a.title}: id {a.id}, tier {a.tier}, version 1.{note} Send {a.id} a task to get it started."
+
+
+class UpdateAgentArgs(BaseModel):
+    agent_id: str
+    changes: dict = Field(description='Fields to change, e.g. {"tier": "junior"} or {"system_prompt": "<full new prompt>"}. '
+                                      "Allowed: name, title, role, system_prompt, tier, model, effort, tools, duties, scope, "
+                                      'manager_id, appearance, status ("active" | "paused")')
+    reason: str = Field(description="Why, citing the numbers that led to it")
+
+
+@tool("update_agent", "Change an agent's config: demote or promote its tier, rewrite its system prompt, change its "
+      "tools, duties or scope, pause it. Creates a new config version, so its performance before and after can be "
+      "compared (compare_versions). The numbers at the moment of the decision are stored with your reason.",
+      UpdateAgentArgs, mutating=True)
+async def update_agent(ctx: ToolContext, args: UpdateAgentArgs) -> str:
+    reason = guardrails.require_reason(args.reason)
+    a = _agent(args.agent_id)
+    if a.status == "fired":
+        raise ToolError(f"{a.id} was fired; hire a new agent instead.")
+    if not args.changes:
+        raise ToolError("No changes given.")
+    guardrails.check_self_change(ctx.agent_id, a, args.changes)
+    if any(k in args.changes and args.changes[k] != getattr(a, k) for k in MEASURED_FIELDS):
+        guardrails.check_cooldown(a.id)
+    if "status" in args.changes and args.changes["status"] not in ("active", "paused"):
+        raise ToolError('status can be "active" or "paused"; use fire_agent to fire.')
+    before = a.version
+    measured = await _snapshot_line(a.id)
+    try:
+        updated = registry.update_agent(a.id, args.changes, by=ctx.agent_id,
+                                        reason=f"{reason} [measured at decision: {measured}]")
+    except ValueError as e:
+        raise ToolError(str(e)) from e
+    if updated.version == before:
+        return f"Nothing changed: {a.id} already has these values."
+    return (f"{a.id} is now version {updated.version} ({', '.join(sorted(args.changes))} changed). Before: {measured}. "
+            f"Check the effect later with compare_versions({a.id}, {before}, {updated.version}).")
+
+
+class FireAgentArgs(BaseModel):
+    agent_id: str
+    reason: str = Field(description="Why, citing the numbers or events that led to it")
+
+
+@tool("fire_agent", "Fire an agent for good. Its memory stays in the record but it stops working. Hand over its open "
+      "cases first.", FireAgentArgs, mutating=True)
+async def fire_agent(ctx: ToolContext, args: FireAgentArgs) -> str:
+    reason = guardrails.require_reason(args.reason)
+    a = _agent(args.agent_id)
+    if a.status == "fired":
+        return f"{a.id} was already fired."
+    guardrails.check_fire(ctx.agent_id, a)
+    measured = await _snapshot_line(a.id)
+    registry.fire_agent(a.id, by=ctx.agent_id, reason=f"{reason} [measured at decision: {measured}]")
+    return f"{a.id} ({a.title}) has been fired. Last numbers: {measured}."
+
+
+# --------------------------------------------------------------------------- evaluators
+
+
+class ListEvaluatorsArgs(BaseModel):
+    include_inactive: bool = True
+
+
+@tool("list_evaluators", "The evaluators that score the agents' work: what each measures, how (code check or LLM judge "
+      "with its rubric), whom it targets, and its recent mean and n. Read this before deciding the metrics are wrong.",
+      ListEvaluatorsArgs)
+async def list_evaluators(ctx: ToolContext, args: ListEvaluatorsArgs) -> str:
+    recent = evals.stats()
+    rows = [evals.evaluator_dict(e) | {"recent": recent.get(e.name)} for e in evals.list_evaluators(not args.include_inactive)]
+    return _json({"evaluators": rows, "code_checks_available": sorted(evals.CODE_CHECKS)})
+
+
+class CreateEvaluatorArgs(BaseModel):
+    name: str = Field(description="snake_case name of what is measured (it becomes the score name), e.g. deadline_stated")
+    kind: str = Field(default="judge", description='"judge" (an LLM applies your rubric) or "code" (a built-in check)')
+    description: str = Field(description="One sentence: what a good result looks like")
+    applies_to: str = Field(default="turn", description='What it reads: "turn" (the whole turn: task, actions, closing '
+                                                        'note), "case" (cases written in the turn, with evidence) or '
+                                                        '"email" (emails written in the turn)')
+    prompt: str = Field(default="", description="For a judge: the rubric. Say exactly what passes and what fails.")
+    check_name: str | None = Field(default=None, description="For a code evaluator: one of the built-in checks")
+    target_role: str | None = Field(default=None, description="Only score agents with this role")
+    target_agent: str | None = Field(default=None, description="Only score this agent")
+    tier: str = Field(default="junior", description="Model tier of the judge; junior unless the rubric needs more")
+
+
+@tool("create_evaluator", "Add a new way of measuring work, when the current scores do not capture what matters. A "
+      "judge is an LLM that reads your rubric and the relevant part of each turn and answers pass or fail with its "
+      "reasoning. It scores new turns from now on; run_evaluators applies it immediately.", CreateEvaluatorArgs,
+      mutating=True)
+async def create_evaluator(ctx: ToolContext, args: CreateEvaluatorArgs) -> str:
+    try:
+        e = evals.create_evaluator(**args.model_dump(), by=ctx.agent_id)
+    except ValueError as err:
+        raise ToolError(str(err)) from err
+    return f"Evaluator {e.name} ({e.kind}, reads {e.applies_to}) is active. Run run_evaluators to score recent turns with it."
+
+
+class UpdateEvaluatorArgs(BaseModel):
+    name: str
+    changes: dict = Field(description="Any of: description, prompt, active (bool), target_role, target_agent, tier, "
+                                      "applies_to, check_name")
+
+
+@tool("update_evaluator", "Fix or retire an evaluator: rewrite a judge's rubric when it misjudges, narrow whom it "
+      "targets, or set active false. A changed rubric scores turns again under a new evaluator version.",
+      UpdateEvaluatorArgs, mutating=True)
+async def update_evaluator(ctx: ToolContext, args: UpdateEvaluatorArgs) -> str:
+    try:
+        e = evals.update_evaluator(args.name, args.changes, by=ctx.agent_id)
+    except ValueError as err:
+        raise ToolError(str(err)) from err
+    return f"Evaluator {e.name} updated: version {e.version}, {'active' if e.active else 'inactive'}."
+
+
+class RunEvaluatorsArgs(BaseModel):
+    agent_id: str | None = Field(default=None, description="Only this agent's turns; omit for everyone")
+    limit: int = Field(default=15, ge=1, le=50, description="Most turns to score in this run (judges cost money)")
+    since_hours: float = Field(default=24, gt=0, le=240)
+    names: list[str] | None = Field(default=None, description="Only these evaluators")
+
+
+@tool("run_evaluators", "Score recent turns that have not been scored yet with the active evaluators, and write the "
+      "scores to Langfuse. Runs on a schedule anyway; call it when you need fresh numbers now or after adding an "
+      "evaluator. Returns means per evaluator and agent, and the failures with reasons.", RunEvaluatorsArgs, mutating=True)
+async def run_evaluators(ctx: ToolContext, args: RunEvaluatorsArgs) -> str:
+    ctx.set_state(activity="Scoring recent work")
+    return _json(await evals.run_evaluators(args.agent_id, limit=args.limit, since_hours=args.since_hours,
+                                            names=args.names, by=ctx.agent_id))
+
+
+# --------------------------------------------------------------------------- experiments
+
+
+class BuildDatasetArgs(BaseModel):
+    agent_id: str
+    limit: int = Field(default=20, ge=1, le=100)
+    since_hours: float = Field(default=72, gt=0, le=720)
+
+
+@tool("build_dataset", "Turn an agent's recent real turns into its test dataset in Langfuse: failures first, then "
+      "samples. Experiments replay this dataset. Failures found by evaluators are added automatically as they happen.",
+      BuildDatasetArgs, mutating=True)
+async def build_dataset(ctx: ToolContext, args: BuildDatasetArgs) -> str:
+    _agent(args.agent_id)
+    return _json(await asyncio.to_thread(experiments.build_dataset, args.agent_id, args.limit, args.since_hours))
+
+
+class RunExperimentArgs(BaseModel):
+    agent_id: str
+    candidate_changes: dict = Field(description='The config to try, e.g. {"tier": "junior"} or {"system_prompt": "<full '
+                                                'new prompt>"}. Allowed: system_prompt, tier, model, effort, tools, scope')
+    dataset: str | None = Field(default=None, description="Langfuse dataset name; default is the agent's own")
+    limit: int = Field(default=10, ge=1, le=25, description="Items to replay. Each is replayed twice (live and candidate)")
+    include_baseline: bool = Field(default=True, description="Also replay with the live config, for a fair comparison")
+
+
+@tool("run_experiment", "Try a config change before making it: replay real past inputs of an agent with its live "
+      "config and with your candidate, without touching the live agent or the outside world, score both with the "
+      "evaluators and get cost and quality side by side. This costs model calls for every item, twice; keep the limit "
+      "small.", RunExperimentArgs, mutating=True)
+async def run_experiment(ctx: ToolContext, args: RunExperimentArgs) -> str:
+    _agent(args.agent_id)
+    ctx.set_state(activity=f"Testing a config change for {args.agent_id}")
+    try:
+        result = await experiments.run_experiment(args.agent_id, args.candidate_changes, args.dataset, limit=args.limit,
+                                                  include_baseline=args.include_baseline, by=ctx.agent_id)
+    except ValueError as e:
+        raise ToolError(str(e)) from e
+    return _json(result)
+
+
+# --------------------------------------------------------------------------- reviews
+
+
+class RecordReviewArgs(BaseModel):
+    subject_agent: str
+    verdict: str = Field(description="Your assessment in a sentence or two")
+    metrics: dict = Field(description="The numbers you based it on, e.g. {\"cost_per_turn_usd\": 0.21, "
+                                      "\"evidence_cited\": {\"mean\": 0.9, \"n\": 12}}")
+    decision: str = Field(description='What you decided and did, or "no change" and why')
+
+
+@tool("record_review", "Record a performance review of an agent: verdict, the numbers behind it, and the decision. "
+      "The current measurements are stored with it, so your next review of the same agent shows whether the decision "
+      "worked. Record one whenever you assess someone, also when you change nothing.", RecordReviewArgs, mutating=True)
+async def record_review(ctx: ToolContext, args: RecordReviewArgs) -> str:
+    a = _agent(args.subject_agent)
+    if len(args.verdict.strip()) < 10 or not args.metrics:
+        raise ToolError("A review needs a verdict and the metrics it rests on.")
+    measured = await asyncio.to_thread(performance.snapshot, a.id)
+    previous = await asyncio.to_thread(performance.since_last_review, a.id, measured)
+    with session() as s:
+        r = Review(subject_agent=a.id, subject_version=a.version, reviewer=ctx.agent_id, verdict=args.verdict.strip(),
+                   metrics=args.metrics, measured=measured, decision=args.decision.strip())
+        s.add(r)
+        s.flush()
+        rid = r.id
+    events.emit("review.completed", agent_id=ctx.agent_id, subject_agent=a.id, verdict=args.verdict.strip()[:300],
+                metrics=args.metrics, decision=args.decision.strip()[:300])
+    out = {"review_id": rid, "recorded_for": f"{a.id} v{a.version}"}
+    if previous:
+        out["since_previous_review"] = previous
+    return _json(out)

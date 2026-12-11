@@ -1,0 +1,18 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(scripts/sync-portal.sh)",
+      "Bash(npx @langfuse/cli api help *)",
+      "Bash(npx @langfuse/cli api schema *)",
+      "Bash(npx @langfuse/cli api * --help *)",
+      "Bash(npx @langfuse/cli api * list *)",
+      "Bash(npx @langfuse/cli api * get *)",
+      "WebFetch(domain:langfuse.com)",
+      "mcp__langfuse-docs"
+    ],
+    "deny": [
+      "Read(./.env)"
+    ]
+  },
+  "enabledMcpjsonServers": ["langfuse-docs"]
+}

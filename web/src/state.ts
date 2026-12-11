@@ -1,0 +1,466 @@
+/* The world as a pure function of the event stream.
+
+   `reduce(state, event)` never mutates its input, so the same code runs live, folds
+   history after a reload, and replays the company's past at any speed. */
+import type { AgentPublic, ApprovalRow, CaseRow, PlaceRow, WorldEvent } from "./api";
+
+export interface AgentState {
+  id: string;
+  name: string;
+  title: string;
+  role: string;
+  tier: string;
+  model: string | null;
+  managerId: string | null;
+  accessory: string | null;
+  color: string | null;
+  version: number;
+  location: string;
+  activity: string;
+  thinking: boolean;
+  tool: string | null;
+  hiredBy: string;
+  costUsd: number;
+  turns: number;
+  traceUrl: string | null;
+}
+
+export interface PlaceState {
+  id: string;
+  kind: string; // hq | archive | customer | supplier | sky | road | other
+  name: string;
+  order: number; // discovery order, drives where it is built
+}
+
+export interface CaseState {
+  id: number;
+  title: string;
+  type: string;
+  status: string;
+  amount: number | null;
+  currency: string | null;
+  ownerId: string | null;
+}
+
+export interface ApprovalState {
+  id: number;
+  caseId: number | null;
+  approver: string;
+  question: string;
+  agentId: string | null;
+}
+
+export type FeedTone = "plain" | "ceo" | "money" | "human" | "mail" | "quiet";
+
+export interface FeedItem {
+  id: number;
+  ts: string;
+  agentId: string | null;
+  verb: string; // short stamp, e.g. HIRED
+  text: string;
+  tone: FeedTone;
+}
+
+export interface WorldState {
+  agents: Record<string, AgentState>;
+  places: Record<string, PlaceState>;
+  cases: Record<number, CaseState>;
+  approvals: Record<number, ApprovalState>;
+  spent: Record<string, number> | null; // per provider, from budget.updated
+  limit: Record<string, number> | null;
+  turnSpend: number; // sum of turn costs, used until a budget event arrives
+  feed: FeedItem[];
+  lastId: number;
+  running: boolean | null;
+  epoch: number; // bumps when the world behind the stream was wiped and restarted
+  placeCount: number;
+}
+
+const FEED_MAX = 60;
+
+export function emptyState(): WorldState {
+  return {
+    agents: {},
+    places: {
+      hq: { id: "hq", kind: "hq", name: "Headquarters", order: 0 },
+      archive: { id: "archive", kind: "archive", name: "Data room", order: 1 },
+    },
+    cases: {},
+    approvals: {},
+    spent: null,
+    limit: null,
+    turnSpend: 0,
+    feed: [],
+    lastId: 0,
+    running: null,
+    epoch: 0,
+    placeCount: 2,
+  };
+}
+
+export function placeKind(id: string): string {
+  if (id === "hq" || id === "archive" || id === "sky" || id === "road") return id;
+  const i = id.indexOf(":");
+  const prefix = i > 0 ? id.slice(0, i) : "";
+  return prefix === "customer" || prefix === "supplier" ? prefix : "other";
+}
+
+/** "supplier:blue-harbor" -> "Blue Harbor", for a place nobody has named yet. */
+export function placeFallbackName(id: string): string {
+  const key = id.includes(":") ? id.slice(id.indexOf(":") + 1) : id;
+  return key.replace(/[-_]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()) || id;
+}
+
+const BUILT = new Set(["hq", "archive", "customer", "supplier", "other"]);
+
+function withPlace(s: WorldState, id: unknown, name?: string, kind?: string): WorldState {
+  if (typeof id !== "string" || !id) return s;
+  const k = kind && BUILT.has(kind) ? kind : placeKind(id);
+  if (!BUILT.has(k)) return s; // sky and road are not buildings
+  const known = s.places[id];
+  if (known) {
+    if (!name || known.name === name) return s;
+    return { ...s, places: { ...s.places, [id]: { ...known, name } } };
+  }
+  const place: PlaceState = { id, kind: k, name: name || placeFallbackName(id), order: s.placeCount };
+  return { ...s, places: { ...s.places, [id]: place }, placeCount: s.placeCount + 1 };
+}
+
+export function agentFromPublic(a: AgentPublic, hiredBy = "system"): AgentState {
+  return {
+    id: a.id,
+    name: a.name || a.id,
+    title: a.title || "",
+    role: a.role || "",
+    tier: a.tier || "mid",
+    model: a.model ?? null,
+    managerId: a.manager_id ?? null,
+    accessory: a.appearance?.accessory || null,
+    color: a.appearance?.color || null,
+    version: a.version ?? 1,
+    location: a.location || "hq",
+    activity: a.activity || "",
+    thinking: false,
+    tool: null,
+    hiredBy: a.created_by || hiredBy,
+    costUsd: 0,
+    turns: 0,
+    traceUrl: null,
+  };
+}
+
+function patchAgent(s: WorldState, id: string | null, patch: Partial<AgentState>): WorldState {
+  if (!id) return s;
+  const a = s.agents[id];
+  if (!a) return s;
+  return { ...s, agents: { ...s.agents, [id]: { ...a, ...patch } } };
+}
+
+export function nameOf(s: WorldState, id: string | null | undefined): string {
+  if (!id) return "Someone";
+  if (id === "human") return "You";
+  if (id === "system") return "The system";
+  return s.agents[id]?.name || id;
+}
+
+function feed(s: WorldState, e: WorldEvent, verb: string, text: string, tone: FeedTone = "plain"): WorldState {
+  const item: FeedItem = { id: e.id, ts: e.ts, agentId: e.agent_id, verb, text, tone };
+  const next = s.feed.length >= FEED_MAX ? s.feed.slice(s.feed.length - FEED_MAX + 1) : s.feed.slice();
+  next.push(item);
+  return { ...s, feed: next };
+}
+
+export function money(amount: number | null | undefined, currency: string | null | undefined): string {
+  if (amount == null) return "";
+  const n = Math.round(amount).toLocaleString("en-US");
+  return currency ? `${currency} ${n}` : n;
+}
+
+export function tierWord(t: string): string {
+  return t ? t.charAt(0).toUpperCase() + t.slice(1) : "";
+}
+
+const TIER_RANK: Record<string, number> = { junior: 0, mid: 1, senior: 2 };
+export function tierRank(t: string): number {
+  return TIER_RANK[t] ?? 1;
+}
+
+const clip = (v: unknown, n: number) => {
+  const t = typeof v === "string" ? v.trim() : "";
+  return t.length > n ? t.slice(0, n - 1).trimEnd() + "…" : t;
+};
+
+/** A world restart: everything learned is gone, the fixed places stay. */
+function wiped(s: WorldState): WorldState {
+  const places: Record<string, PlaceState> = {};
+  let n = 0;
+  for (const p of Object.values(s.places).sort((a, b) => a.order - b.order))
+    if (p.kind !== "supplier" && p.kind !== "other") places[p.id] = { ...p, order: n++ };
+  return {
+    ...emptyState(),
+    places,
+    placeCount: n,
+    lastId: s.lastId,
+    running: s.running,
+    epoch: s.epoch + 1,
+  };
+}
+
+export function reduce(s: WorldState, e: WorldEvent): WorldState {
+  if (e.id <= s.lastId) return s;
+  const p = e.payload || {};
+  const id = e.agent_id;
+  s = { ...s, lastId: e.id };
+
+  switch (e.type) {
+    case "agent.hired": {
+      const pub = p.agent as AgentPublic | undefined;
+      if (!pub?.id) return s;
+      // A hire for someone we believe is at work means the world we knew was replaced.
+      if (s.agents[pub.id]) s = wiped(s);
+      const a = agentFromPublic(pub, p.by);
+      a.hiredBy = p.by || "system";
+      s = withPlace(s, a.location);
+      s = { ...s, agents: { ...s.agents, [a.id]: a } };
+      const who = p.by && p.by !== "system" ? `${nameOf(s, p.by)} hired ${a.name}` : `${a.name} joined`;
+      return feed(s, e, "Hired", `${who}, ${a.title || a.role}. ${clip(p.reason, 120)}`.trim(), "ceo");
+    }
+    case "agent.fired": {
+      if (!id || !s.agents[id]) return s;
+      const a = s.agents[id];
+      const agents = { ...s.agents };
+      delete agents[id];
+      const approvals = Object.fromEntries(Object.entries(s.approvals).filter(([, v]) => v.agentId !== id));
+      s = { ...s, agents, approvals };
+      return feed(s, e, "Let go", `${nameOf(s, p.by)} let ${a.name} go. ${clip(p.reason, 120)}`.trim(), "ceo");
+    }
+    case "agent.updated": {
+      if (!id || !s.agents[id]) return s;
+      const ch = (p.changes || {}) as Record<string, [unknown, unknown]>;
+      const a = s.agents[id];
+      const patch: Partial<AgentState> = { version: typeof p.version === "number" ? p.version : a.version + 1 };
+      const str = (k: string) => (Array.isArray(ch[k]) && typeof ch[k][1] === "string" ? (ch[k][1] as string) : undefined);
+      if (str("tier")) patch.tier = str("tier");
+      if (str("name")) patch.name = str("name");
+      if (str("title")) patch.title = str("title");
+      if (str("role")) patch.role = str("role");
+      if (Array.isArray(ch.model)) patch.model = (ch.model[1] as string | null) ?? null;
+      if (Array.isArray(ch.manager_id)) patch.managerId = (ch.manager_id[1] as string | null) ?? null;
+      if (Array.isArray(ch.appearance) && ch.appearance[1] && typeof ch.appearance[1] === "object") {
+        const ap = ch.appearance[1] as { accessory?: string; color?: string };
+        patch.accessory = ap.accessory || null;
+        patch.color = ap.color || null;
+      }
+      s = patchAgent(s, id, patch);
+      let what: string;
+      if (patch.tier && patch.tier !== a.tier) {
+        const up = tierRank(patch.tier) > tierRank(a.tier);
+        what = `${nameOf(s, p.by)} moved ${a.name} ${up ? "up" : "down"} to ${patch.tier}`;
+      } else {
+        const fields = Object.keys(ch).map((k) => k.replace(/_/g, " "));
+        what = `${nameOf(s, p.by)} changed ${a.name}'s ${fields.join(", ") || "setup"}`;
+      }
+      return feed(s, e, patch.tier && patch.tier !== a.tier ? "Tier" : "Retuned", `${what}. ${clip(p.reason, 120)}`.trim(), "ceo");
+    }
+    case "agent.moved": {
+      s = withPlace(s, p.to);
+      return patchAgent(s, id, { location: typeof p.to === "string" ? p.to : "hq" });
+    }
+    case "agent.activity": {
+      const patch: Partial<AgentState> = { activity: typeof p.activity === "string" ? p.activity : "" };
+      return patchAgent(s, id, patch);
+    }
+    case "agent.turn_started":
+      return patchAgent(s, id, { thinking: true });
+    case "agent.turn_finished": {
+      const cost = typeof p.cost_usd === "number" ? p.cost_usd : 0;
+      const a = id ? s.agents[id] : undefined;
+      s = { ...s, turnSpend: s.turnSpend + cost };
+      if (!a) return s;
+      return patchAgent(s, id, {
+        thinking: false,
+        tool: null,
+        costUsd: a.costUsd + cost,
+        turns: a.turns + 1,
+        traceUrl: typeof p.trace_url === "string" && p.trace_url ? p.trace_url : a.traceUrl,
+      });
+    }
+    case "tool.called":
+      return patchAgent(s, id, { tool: typeof p.tool === "string" ? p.tool : null });
+    case "tool.finished":
+      return patchAgent(s, id, { tool: null });
+    case "message.sent": {
+      if (p.from === "system" || p.kind === "wake") return s;
+      const human = p.from === "human" || p.to === "human";
+      return feed(s, e, "Said", `${nameOf(s, p.from)} to ${nameOf(s, p.to).replace(/^You$/, "you")}: ${clip(p.preview, 140)}`, human ? "human" : "quiet");
+    }
+    case "email.sent": {
+      s = withPlace(s, p.party);
+      const to = s.places[p.party]?.name || p.to_name || "someone";
+      return feed(s, e, "Mail out", `${nameOf(s, id)} wrote to ${to}: ${clip(p.subject, 100)}`, "mail");
+    }
+    case "email.received": {
+      s = withPlace(s, p.party);
+      const from = s.places[p.party]?.name || p.from_name || "Someone";
+      return feed(s, e, "Mail in", `${from} replied to ${nameOf(s, id)}: ${clip(p.subject, 100)}`, "mail");
+    }
+    case "place.discovered": {
+      const known = !!s.places[p.place];
+      s = withPlace(s, p.place, typeof p.name === "string" ? p.name : undefined, p.kind);
+      if (known || !s.places[p.place]) return s;
+      return feed(s, e, "Found", `${nameOf(s, id)} found ${s.places[p.place].name}`, "quiet");
+    }
+    case "case.opened": {
+      if (typeof p.case_id !== "number") return s;
+      const c: CaseState = {
+        id: p.case_id,
+        title: p.title || `Case ${p.case_id}`,
+        type: p.case_type || "",
+        status: "open",
+        amount: typeof p.value_amount === "number" ? p.value_amount : null,
+        currency: p.value_currency || null,
+        ownerId: id,
+      };
+      s = { ...s, cases: { ...s.cases, [c.id]: c } };
+      const worth = c.amount != null ? ` (${money(c.amount, c.currency)})` : "";
+      return feed(s, e, "Case", `${nameOf(s, id)} opened: ${clip(c.title, 110)}${worth}`, "money");
+    }
+    case "case.updated": {
+      const c = s.cases[p.case_id];
+      const status = typeof p.status === "string" ? p.status : c?.status || "open";
+      const next: CaseState = c
+        ? { ...c, status }
+        : { id: p.case_id, title: `Case ${p.case_id}`, type: "", status, amount: null, currency: null, ownerId: id };
+      if (typeof p.case_id !== "number") return s;
+      s = { ...s, cases: { ...s.cases, [next.id]: next } };
+      return feed(s, e, status.replace(/_/g, " "), `${clip(next.title, 80)}. ${clip(p.summary, 120)}`.trim(), "money");
+    }
+    case "approval.requested": {
+      if (typeof p.approval_id !== "number") return s;
+      const a: ApprovalState = {
+        id: p.approval_id,
+        caseId: typeof p.case_id === "number" ? p.case_id : null,
+        approver: p.approver || "a person at the customer",
+        question: p.question || "",
+        agentId: id,
+      };
+      s = { ...s, approvals: { ...s.approvals, [a.id]: a } };
+      return feed(s, e, "Asks", `${nameOf(s, id)} asks ${a.approver}: ${clip(a.question, 130)}`, "human");
+    }
+    case "approval.decided": {
+      const approvals = { ...s.approvals };
+      const a = approvals[p.approval_id];
+      delete approvals[p.approval_id];
+      s = { ...s, approvals };
+      const who = a?.approver || "A person";
+      return feed(s, e, String(p.status || "decided"), `${who}: ${clip(p.answer, 130) || p.status}`, "human");
+    }
+    case "memory.added":
+      return feed(s, e, "Learned", `${nameOf(s, id)} ${p.scope === "company" ? "added to the knowledge base" : "noted"}: ${clip(p.preview, 120)}`, "quiet");
+    case "review.completed": {
+      const subj = nameOf(s, p.subject_agent);
+      return feed(s, e, "Review", `${nameOf(s, id)} reviewed ${subj}: ${clip(p.verdict, 40)}. ${clip(p.decision, 150)}`.trim(), "ceo");
+    }
+    case "eval.created":
+      return feed(s, e, "New eval", `${nameOf(s, p.by || id)} added a check, ${p.name}: ${clip(p.description, 110)}`, "ceo");
+    case "eval.scored": {
+      const v = typeof p.value === "number" ? (Math.abs(p.value) <= 1 ? p.value.toFixed(2) : String(p.value)) : String(p.value);
+      const n = typeof p.n === "number" ? ` over ${p.n}` : "";
+      return feed(s, e, "Score", `${nameOf(s, p.subject_agent)} scored ${v} on ${p.name}${n}`, "ceo");
+    }
+    case "budget.updated":
+      return {
+        ...s,
+        spent: p.spent_usd && typeof p.spent_usd === "object" ? p.spent_usd : s.spent,
+        limit: p.limit_usd && typeof p.limit_usd === "object" ? p.limit_usd : s.limit,
+      };
+    case "company.resumed":
+      return feed({ ...s, running: true }, e, "Clock", "The company is at work", "quiet");
+    case "company.paused":
+      return feed({ ...s, running: false }, e, "Clock", "The company is paused", "quiet");
+    case "workspace.synced": {
+      const n = (p.added || 0) + (p.changed || 0) + (p.removed || 0);
+      return feed(s, e, "Synced", `New customer data arrived: ${n} file${n === 1 ? "" : "s"} changed`, "quiet");
+    }
+    default:
+      return s;
+  }
+}
+
+export function fold(s: WorldState, events: WorldEvent[]): WorldState {
+  for (const e of events) s = reduce(s, e);
+  return s;
+}
+
+/* Seeding from the GET endpoints: they are the truth for what exists right now,
+   which matters when the event history was truncated or wiped. */
+
+export function seedPlaces(s: WorldState, rows: PlaceRow[]): WorldState {
+  for (const r of rows) s = withPlace(s, r.id, r.name, r.kind);
+  return s;
+}
+
+export function seedAgents(s: WorldState, rows: AgentPublic[]): WorldState {
+  const agents: Record<string, AgentState> = {};
+  for (const r of rows) {
+    const known = s.agents[r.id];
+    const a = agentFromPublic(r);
+    if (known) Object.assign(a, { thinking: known.thinking, tool: known.tool, hiredBy: known.hiredBy, costUsd: known.costUsd, turns: known.turns, traceUrl: known.traceUrl });
+    agents[a.id] = a;
+    s = withPlace(s, a.location);
+  }
+  return { ...s, agents };
+}
+
+export function seedCases(s: WorldState, rows: CaseRow[]): WorldState {
+  const cases = { ...s.cases };
+  for (const r of rows)
+    cases[r.id] = { id: r.id, title: r.title, type: r.type, status: r.status, amount: r.value_amount, currency: r.value_currency, ownerId: r.owner_agent_id };
+  return { ...s, cases };
+}
+
+export function seedApprovals(s: WorldState, rows: ApprovalRow[]): WorldState {
+  const approvals: Record<number, ApprovalState> = {};
+  for (const r of rows)
+    if (r.status === "pending")
+      approvals[r.id] = { id: r.id, caseId: r.case_id, approver: r.approver, question: r.question, agentId: r.requested_by };
+  return { ...s, approvals };
+}
+
+/* Derived numbers for the HUD. */
+
+const CLOSED = new Set(["resolved", "dropped", "closed", "done"]);
+export const isOpen = (c: CaseState) => !CLOSED.has(c.status);
+
+/** Money at stake in open cases, one total per currency (never summed across). */
+export function atStake(s: WorldState): { currency: string; amount: number }[] {
+  const by: Record<string, number> = {};
+  for (const c of Object.values(s.cases))
+    if (isOpen(c) && c.amount != null) by[c.currency || ""] = (by[c.currency || ""] || 0) + c.amount;
+  return Object.entries(by)
+    .map(([currency, amount]) => ({ currency, amount }))
+    .sort((a, b) => b.amount - a.amount);
+}
+
+export function spend(s: WorldState): { spent: number; limit: number | null } {
+  const sum = (r: Record<string, number> | null) =>
+    r ? Object.values(r).reduce((a, b) => a + (typeof b === "number" ? b : 0), 0) : 0;
+  const budget = sum(s.spent);
+  return { spent: Math.max(budget, s.turnSpend), limit: s.limit ? sum(s.limit) : null };
+}
+
+export type ToolFamily = "data" | "doc" | "mail" | "memory" | "talk" | "case" | "manage" | "search" | "tool";
+
+/** A tool's family from its name alone, so tools nobody told us about still get an icon. */
+export function toolFamily(name: string): ToolFamily {
+  const n = name.toLowerCase();
+  if (/mail|inbox|letter/.test(n)) return "mail";
+  if (/sql|query|table|duck|csv|sheet|data/.test(n)) return "data";
+  if (/doc|file|pdf|read|contract|page|sync|workspace/.test(n)) return "doc";
+  if (/remember|recall|forget|memory|kb_|knowledge/.test(n)) return "memory";
+  if (/message|colleague|chat|ask/.test(n)) return "talk";
+  if (/case|approval/.test(n)) return "case";
+  if (/team|perform|review|hire|fire|eval|experiment|agent|tune|score|budget/.test(n)) return "manage";
+  if (/search|web|scout|find|lookup/.test(n)) return "search";
+  return "tool";
+}

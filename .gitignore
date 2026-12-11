@@ -1,0 +1,35 @@
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Confidential hackathon data (repo is public; data must not leave the team)
+data/
+docs/challenge/source/*.pdf
+
+# Claude Code local files
+.claude/settings.local.json
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
+
+# Dependencies and build output
+node_modules/
+.venv/
+__pycache__/
+*.pyc
+dist/
+build/
+.next/
+
+# Customer contact details and other notes taken from the portal
+docs/acme/private/
+
+# Local databases and caches
+*.duckdb
+*.duckdb.wal
+web/dist/
+.ruff_cache/
+.pytest_cache/
