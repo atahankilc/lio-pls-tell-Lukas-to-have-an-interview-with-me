@@ -146,3 +146,80 @@ istesin". Default autonomy follows the tier: senior sends without review, mid an
 manager. An explicit setting from above overrides it both ways (block a senior, trust a junior).
 Until this is live, the main session reviews drafts as the founder's stand-in ("sen araya giren kişi ol").
 Consequence: replaces the founder-approves-everything default of D-017.
+
+## D-019: Redesign on the foundations document (Sat 12 Dec, after the first run; user)
+
+The user read `docs/design/foundations.md` and accepted it: "okudum, önerilerin de ok. kararları
+decisions.md'ye yaz ve başla." The first run produced no outcomes (retrospective in
+`docs/acme/private/retro-2026-12-12.md`, local). D-020 to D-026 record the accepted parts. The
+foundations document is the reference for the reasoning and the sources.
+
+## D-020: Knowledge layer: layers by type, forgetting by validity, knowledge owned by the company (Sat 12 Dec; user, refined by research)
+
+The user's direction: layered context like Claude Code, most-needed knowledge rises, the rest can be
+forgotten; learned knowledge belongs to the company, not the agent. Refined: the always-loaded layer
+is chosen by type and criticality and is size-capped; knowledge is forgotten when it is superseded or
+expires, not when it is unused; writes pass an admission gate (source required). Four stores: records
+from ingestion (every file read once, typed extraction into SQL tables, full-text search),
+the company model as master data, claims about entities (validity, provenance, trust tier,
+supersession, never deleted), and portable procedures. Shared means accessible, not injected. Supplier
+content can never become a rule. No vector or graph database for now.
+Consequence: replaces the `memories` design and the recency briefing (foundations §4).
+
+## D-021: Company knowledge is master data (Sat 12 Dec; user)
+
+The user: people, roles and authority should be extracted. Persons, positions (can be vacant,
+valid-from), reporting lines and authority rules are typed, versioned records extracted from the
+customer's own org chart, policy and contacts. Routing of decisions follows the authority rules; a
+person's statement "this comes to me" is enough to ask them. Agents never ask "who is authorised".
+
+## D-022: Operating model: cases end in an outcome (Sat 12 Dec; user, on Claude's proposal)
+
+A case is a structured record with one owner who is its only writer. Lifecycle with dated waits;
+"waiting" and "informed" are never an end; a decision (including "do nothing") by the right role is a
+valid close; closes are verified in data or by the recorded decision. Exit conditions per case type
+live in a case-type registry (data, not code). Facts about a supplier are asked from the supplier
+first; the customer's people are asked for decisions in the decision-request format, one decision per
+mail, options we can execute. No office hours: follow-ups in minutes. (Foundations §3.)
+
+## D-023: Autonomy by the risk of the action, not the rank of the author (Sat 12 Dec; user, on Claude's proposal)
+
+Tier 0 automatic (reads, analysis, routine supplier status and data requests); tier 1 automatic with a
+clean-context checker (supplier information requests, decision requests to the customer's people);
+tier 2 only after a recorded decision by the customer's named decider (anything that commits money or
+changes terms). Classes move down a tier as their measured acceptance rate rises.
+Consequence: replaces the tier-based review default of D-018 (manager reads every mid/junior draft).
+
+## D-024: An agent company: workers, not colleagues (Sat 12 Dec; user, refined by research)
+
+The user: hire in minutes, kill when not needed, no waiting, not a human company. Refined: few
+persistent roles (the account lead for the customer, case owners as needed, the overseer); cheap
+ephemeral workers spawned for parallel, read-mostly tasks with a brief and a budget, returning a
+structured result and ending; workers do not message each other. Proactive work comes from detectors
+on every data sync, inbound mail and case due dates, not from agents looking for something to do.
+
+## D-025: Overseer separate from the work; a separate CEO waits for the second customer (Sat 12 Dec; user, refined by research)
+
+The user: a "god" above the world, so the CEO can do real work. Accepted: an overseer (an LLM agent
+with narrow tools, outside the customer's work) owns budgets, agent templates and autonomy tiers and
+must follow the forced loop (hypothesis, predicted metric, change prompts or configs only, frozen
+dataset with held-out split, keep only beyond noise, record predicted versus observed). It never edits
+the evaluators it is measured by. With one customer the account lead does the "CEO's real work"; a
+separate CEO role comes with the second customer.
+
+## D-026: Evals measure outcomes and are themselves evaluated (Sat 12 Dec; user, on Claude's proposal)
+
+Layers: hard checks in code (replace the approval judge), two or three judges calibrated on a gold set
+from human decisions with true-positive and true-negative rates, money-weighted benchmarks with
+answer keys and negatives, outcome metrics (cases closed, money, time to decision). Scores carry the
+evaluator version and are never pooled across versions. Per-role metrics. Evaluator logic is portable;
+answer keys and policies are per customer.
+
+## D-027: Data over time and the reset (Sat 12 Dec; user)
+
+Every sync is snapshotted from now on; replay of a data drop is an eval, the live company always runs
+on the portal's current state. Reset order: export mail threads (into `docs/interviews/`), reviewers'
+draft decisions and the sync history; build the new foundations; start a fresh company that knows the
+earlier conversations but none of the old notes. Langfuse keeps the first run as the "before". A full
+dump of the first run is in `data/db-archive/` (local). Planning has no hour estimates (the user:
+"zaman sınırı 1 haftaymış gibi düşün").

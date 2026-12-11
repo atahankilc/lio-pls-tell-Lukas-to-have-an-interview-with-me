@@ -48,6 +48,16 @@ in their `docs/workstreams/*.md` brief; a fresh session continues from that brie
 
 ## Next
 
+**Sat 12 Dec, after the first run: retrospective and redesign.** The first run produced no
+outcomes (11 cases, 0 resolved, 0 decision requests). Findings with IDs:
+`docs/acme/private/retro-2026-12-12.md` (local). Research-backed redesign, waiting for the
+founder's decisions: `docs/design/foundations.md`. **Accepted by the founder (D-019 to D-027).**
+Work follows foundations §10, step 1 first (operating model in code). A full DB dump of the first run is in
+`data/db-archive/` (local). The founder asked: no hour estimates or deadline framing; plan as
+if there were a week.
+
+Earlier notes (before the retrospective):
+
 **The user's direction (Sat 00:30): the app is far from done; improve the product before any
 pitch, demo or customer-page work** (see the user's words in the session; pitch drafts in
 `docs/pitch/` are parked). Ask the user what bothers them most in the app and work on that.
