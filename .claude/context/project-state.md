@@ -1,12 +1,12 @@
 # Project state
 
-_Last updated: Fri 11 Dec 2026, 23:10. Update this file whenever the state changes._
+_Last updated: Sat 12 Dec 2026, 00:45. Update this file whenever the state changes._
 
 ## Phase
 
 **4. The company runs on real data; making it better and showing it.** All modules are
-built, tested (202 tests) and pushed to GitHub (`main`). Paused for the night: clock
-paused, API stopped, computer off. Spend so far about USD 10.4 (OpenAI).
+built, tested (202 tests) and pushed to GitHub (`main`). The user decided to keep going overnight. API runs on :8000 with the clock on.
+Spend so far about USD 15 (OpenAI, incl. benchmark runs).
 
 ## What is live (when the API runs)
 
@@ -39,14 +39,27 @@ paused, API stopped, computer off. Spend so far about USD 10.4 (OpenAI).
 - Sessions in a different permission mode may hold cross-session messages; verify a
   session started work (file changes, busy state) before reporting it as running.
 
-## Next (Saturday)
+## Sessions
 
-1. Restart: `make db`, then `cd backend && MAIL_DRY_RUN=0 MAIL_REQUIRE_APPROVAL=1 uv run uvicorn app.main:app --port 8000`,
-   `make web`; resume the clock from the UI (spends money).
-2. Proposed, not yet started (user to confirm): B customer onboarding flow + generic
-   portal connector; D a customer-facing page (money found, decisions waiting, mail);
-   main session demo script and video plan.
-3. Langfuse story: finish the benchmark comparison (C), label the calibration queue,
-   one measured CEO change (e.g. tier) with predicted vs observed.
-4. Business case: `docs/pitch/business-case.md` is a draft; prices and framing are the user's call.
-5. Ask a Lio mentor Q-044. Feature freeze Sat about 18:00, then video.
+All parallel sessions (B, C, D, E) wrapped up and wrote "State and handoff (Sat 12 Dec)"
+in their `docs/workstreams/*.md` brief; a fresh session continues from that brief plus
+`docs/architecture.md`. The user is resetting them.
+
+## Next
+
+**The user's direction (Sat 00:30): the app is far from done; improve the product before any
+pitch, demo or customer-page work** (see the user's words in the session; pitch drafts in
+`docs/pitch/` are parked). Ask the user what bothers them most in the app and work on that.
+
+Known product gaps:
+- Agents coordinate a lot (case stories are mostly internal messages); CEO cost dominates.
+- Analyst coverage: benchmark at about 9 of 20 known issues for mid, never found some categories
+  (cancelled but received, drawing revision, missing supplier notice, cutoffs); more steps helped junior.
+  Next measurement: mid at 28 steps (n=2), then a CEO change with expected effect.
+- Judges: calibration queue `judge-calibration-v1` waits for human labels.
+- Second customer onboarding works (fictional demo data in `data/demo-customers/`, not registered).
+
+## How to run
+
+- `make db`, then `cd backend && MAIL_DRY_RUN=0 MAIL_REQUIRE_APPROVAL=1 uv run uvicorn app.main:app --port 8000`,
+  `make web` (http://localhost:5173). The clock starts paused: resume in the UI (spends money).
