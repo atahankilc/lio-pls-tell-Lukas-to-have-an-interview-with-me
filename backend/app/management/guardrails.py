@@ -131,3 +131,16 @@ def check_mail_autonomy_on_hire(actor: str, manager_id: str | None, scope: dict)
         raise ToolError(f'scope.mail_autonomy must be one of {MAIL_AUTONOMY_VALUES} (or left out to follow the tier).')
     if manager_id != actor and actor not in chain_above(manager_id or ""):
         raise ToolError("Only the new agent's manager, or someone above that manager, may set its mail autonomy.")
+
+
+MAX_STEPS_RANGE = (8, 40)
+
+
+def check_max_steps(changes: dict) -> None:
+    """Steps per turn: enough to finish a piece of work, not so many that one turn burns the budget."""
+    if "max_steps" not in changes or changes["max_steps"] is None:
+        return
+    v = changes["max_steps"]
+    lo, hi = MAX_STEPS_RANGE
+    if not isinstance(v, int) or isinstance(v, bool) or not lo <= v <= hi:
+        raise ToolError(f"max_steps must be a whole number from {lo} to {hi}, or null for the tier default.")

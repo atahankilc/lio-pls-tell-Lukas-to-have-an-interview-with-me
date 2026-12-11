@@ -11,9 +11,8 @@ class Settings(BaseSettings):
 
     database_url: str = "postgresql+psycopg://company:company@localhost:5433/company"
 
-    # Customer portal (first customer). Other customers get their own workspace row.
-    acme_portal_url: str = ""
-    acme_portal_token: str = ""
+    # Where each customer's files come from is on its row (profile["source"]); portal
+    # tokens stay in .env under the name the row gives. See app/workspace/onboarding.py.
     data_dir: Path = REPO_ROOT / "data"
 
     # Runtime LLM providers (application only).

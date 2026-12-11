@@ -125,7 +125,8 @@ class FakePortal:
 @pytest.fixture
 def portal(monkeypatch, ws):
     p = FakePortal()
-    monkeypatch.setenv("TESTCO_PORTAL_URL", "https://portal.test")
     monkeypatch.setenv("TESTCO_PORTAL_TOKEN", p.token)
+    from app.workspace import onboarding
+    onboarding.set_source("testco", {"kind": "portal", "url": "https://portal.test", "token_env": "TESTCO_PORTAL_TOKEN"})
     monkeypatch.setattr(sync, "_transport", httpx.MockTransport(p.handler))
     return p

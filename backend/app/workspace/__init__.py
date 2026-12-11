@@ -11,7 +11,7 @@ from app.core.config import settings
 from app.core.db import session
 from app.core.models import Customer
 from app.core.tools import ToolError
-from app.workspace import coverage, files, models, tools, watch  # noqa: F401
+from app.workspace import coverage, files, models, onboarding, tools, watch  # noqa: F401
 from app.workspace.api import router  # noqa: F401
 
 log = logging.getLogger(__name__)
@@ -42,6 +42,9 @@ async def startup() -> None:
         if not exists:
             files.add_customer(customer_id, customer_id.replace("-", " ").replace("_", " ").title(), folder)
             log.info("customer %s created from %s", customer_id, folder)
+    moved = await asyncio.to_thread(onboarding.migrate_sources)
+    if moved:
+        log.info("customer sources recorded on the row: %s", ", ".join(moved))
     with session() as s:
         customers = list(s.query(Customer))
     for c in customers:

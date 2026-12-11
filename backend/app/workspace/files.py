@@ -14,7 +14,7 @@ from pathlib import Path
 
 from sqlalchemy import select
 
-from app.core.config import REPO_ROOT, settings
+from app.core.config import REPO_ROOT
 from app.core.db import session
 from app.core.models import Customer, now
 from app.core.tools import ToolContext, ToolError
@@ -232,11 +232,8 @@ def filter_paths(paths: list[str], folder: str = "", pattern: str = "") -> list[
 
 def portal_config(customer_id: str) -> tuple[str, str]:
     """(url, token) of the customer's file portal, or ("", "") when it has none.
-
-    Convention: settings `<id>_portal_url` / `<id>_portal_token`, i.e. the
-    environment variables `<ID>_PORTAL_URL` / `<ID>_PORTAL_TOKEN`.
-    """
-    key = "".join(ch if ch.isalnum() else "_" for ch in customer_id.lower())
-    url = getattr(settings, f"{key}_portal_url", "") or os.environ.get(f"{key.upper()}_PORTAL_URL", "")
-    token = getattr(settings, f"{key}_portal_token", "") or os.environ.get(f"{key.upper()}_PORTAL_TOKEN", "")
-    return url.rstrip("/"), token
+    The source is on the customer row; see app/workspace/onboarding.py."""
+    from app.workspace.onboarding import portal_of
+    with session() as s:
+        c = s.get(Customer, customer_id)
+    return portal_of(c) if c else ("", "")

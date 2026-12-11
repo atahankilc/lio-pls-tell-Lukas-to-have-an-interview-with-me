@@ -424,3 +424,14 @@ async def test_reviews_and_draft_decisions_become_scores_on_the_judged_work(comp
     fake.scores_rows = []
     perf = await use("agent_performance", agent_id=a.id)
     assert "ceo_review" not in json.dumps(perf.get("scores", {})) and "draft_review" not in json.dumps(perf.get("scores", {}))
+
+
+async def test_step_budget_is_bounded(company, monkeypatch):
+    monkeypatch.setenv("AGENT_CHANGE_COOLDOWN_MINUTES", "0")
+    a = hire(name="Ste")
+    for bad in (3, 41, "28", 12.5):
+        with pytest.raises(ToolError, match="max_steps"):
+            await use("update_agent", agent_id=a.id, changes={"max_steps": bad}, reason=REASON, expected_effect=EXPECT)
+    out = await use("update_agent", agent_id=a.id, changes={"max_steps": 28}, reason=REASON, expected_effect=EXPECT,
+                    expected_metric="finding_supported", expected_direction="same", problem="analyst_coverage")
+    assert registry.get_agent(a.id).max_steps == 28 and "version" in json.dumps(out)

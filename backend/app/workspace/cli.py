@@ -1,23 +1,28 @@
 """Workspace command line.
 
-    uv run python -m app.workspace.cli add-customer <id> <name> <path>
+    uv run python -m app.workspace.cli add-customer <id> <name> <folder>
+    uv run python -m app.workspace.cli add-customer <id> <name> --portal-url URL --token-env VAR [--path DIR]
     uv run python -m app.workspace.cli sync <id> [--force]
     uv run python -m app.workspace.cli files <id>
 """
 import argparse
 import asyncio
+from pathlib import Path
 
 from app.core.db import create_all
-from app.workspace import files, sync
+from app.workspace import files, onboarding, sync
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="app.workspace.cli")
     sub = parser.add_subparsers(dest="cmd", required=True)
-    a = sub.add_parser("add-customer", help="create or update a customer and index its folder")
+    a = sub.add_parser("add-customer", help="onboard a customer from a folder or a portal")
     a.add_argument("id")
     a.add_argument("name")
-    a.add_argument("path")
+    a.add_argument("path", nargs="?", help="folder with the customer's files (folder source)")
+    a.add_argument("--portal-url", help="portal base URL (portal source)")
+    a.add_argument("--token-env", help="name of the .env variable that holds the portal token")
+    a.add_argument("--path", dest="portal_path", help="portal source: where to keep the files")
     s = sub.add_parser("sync", help="sync a customer's workspace from its portal, or rescan its folder")
     s.add_argument("id")
     s.add_argument("--force", action="store_true")
@@ -27,13 +32,20 @@ def main(argv: list[str] | None = None) -> int:
 
     create_all()
     if args.cmd == "add-customer":
+        if args.portal_url:
+            source = {"kind": "portal", "url": args.portal_url, "token_env": args.token_env or ""}
+            if args.portal_path:
+                source["path"] = args.portal_path
+        elif args.path:
+            source = {"kind": "folder", "path": str(Path(args.path).expanduser().resolve())}
+        else:
+            parser.error("give a folder, or --portal-url with --token-env")
         try:
-            c = files.add_customer(args.id, args.name, args.path)
-        except ValueError as e:
+            r = asyncio.run(onboarding.onboard(args.id, args.name, source, by="cli"))
+        except onboarding.OnboardingError as e:
             parser.error(str(e))
-        diff = files.scan(c)
-        print(f"customer {c.id!r} ({c.name}) at {c.workspace_path}: {len(files.known_files(c.id))} files indexed, "
-              f"{len(diff.added)} new")
+        print(f"customer {r['id']!r} ({r['name']}) from {r['source']['kind']} at {r['workspace_path']}: "
+              f"{r['files']} files" + ("; the CEO has been asked to staff it" if r["ceo_told"] else "; no CEO to tell"))
     elif args.cmd == "sync":
         r = asyncio.run(sync.sync_customer(args.id, force=args.force))
         print(f"{r.source}: {r.total} files, {len(r.added)} added, {len(r.changed)} changed, "

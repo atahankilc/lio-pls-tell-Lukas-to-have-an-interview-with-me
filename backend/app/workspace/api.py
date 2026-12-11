@@ -2,11 +2,13 @@
 import asyncio
 
 from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field
 
 from app.core.tools import ToolError
-from app.workspace import coverage, files, sync, tables, watch
+from app.workspace import coverage, files, onboarding, sync, tables, watch
 
-router = APIRouter(prefix="/api/workspace", tags=["workspace"])
+router = APIRouter(tags=["workspace"])
+P = "/api/workspace"
 
 
 def _customer(customer_id: str):
@@ -16,7 +18,7 @@ def _customer(customer_id: str):
         raise HTTPException(404, str(e)) from e
 
 
-@router.post("/{customer_id}/sync")
+@router.post(P + "/{customer_id}/sync")
 async def sync_now(customer_id: str, force: bool = False):
     """Fetch what changed on the customer's portal (or rescan its folder) and report it."""
     _customer(customer_id)
@@ -29,7 +31,7 @@ async def sync_now(customer_id: str, force: bool = False):
     return result.as_dict()
 
 
-@router.get("/{customer_id}/files")
+@router.get(P + "/{customer_id}/files")
 async def list_files(customer_id: str, folder: str = "", pattern: str = ""):
     customer = _customer(customer_id)
     await asyncio.to_thread(files.scan, customer)
@@ -41,7 +43,7 @@ async def list_files(customer_id: str, folder: str = "", pattern: str = ""):
         for p in paths]}
 
 
-@router.get("/{customer_id}/tables")
+@router.get(P + "/{customer_id}/tables")
 async def list_tables(customer_id: str):
     customer = _customer(customer_id)
     infos = await asyncio.to_thread(tables.list_tables, customer)
@@ -49,9 +51,31 @@ async def list_tables(customer_id: str):
              "columns": [{"name": c["name"], "type": c["type"]} for c in t.columns]} for t in infos]
 
 
-@router.get("/{customer_id}/coverage")
+@router.get(P + "/{customer_id}/coverage")
 async def get_coverage(customer_id: str):
     """How much of the customer's data agents have read or loaded, what is new since, and
     how much knowledge they wrote down about this customer."""
     customer = _customer(customer_id)
     return await asyncio.to_thread(coverage.coverage, customer)
+
+
+class SourceIn(BaseModel):
+    kind: str = Field(description="folder | portal")
+    path: str | None = Field(default=None, description="folder: where the files are; portal: where to keep them")
+    url: str | None = None
+    token_env: str | None = Field(default=None, description="Name of the .env variable holding the portal token")
+
+
+class CustomerIn(BaseModel):
+    id: str
+    name: str
+    source: SourceIn
+
+
+@router.post("/api/customers", status_code=201)
+async def add_customer(body: CustomerIn):
+    """Onboard a customer: register it, fetch or index its files, ask the CEO to staff it."""
+    try:
+        return await onboarding.onboard(body.id, body.name, body.source.model_dump(exclude_none=True))
+    except onboarding.OnboardingError as e:
+        raise HTTPException(409 if "already exists" in str(e) else 400, str(e)) from e

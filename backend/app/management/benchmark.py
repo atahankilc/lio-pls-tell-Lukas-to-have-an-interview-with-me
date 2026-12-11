@@ -283,7 +283,7 @@ def _export_seed(agent_id: str, tier: str | None, prompt_file: Path | None) -> d
                  for d in s.scalars(select(DocumentCache).where(DocumentCache.customer_id == cust.id))]
         agent = {k: getattr(a, k) for k in ("name", "title", "role", "tier", "model", "effort", "tools", "duties",
                                              "system_prompt", "scope", "location")}
-        agent |= {"live_id": a.id, "live_version": a.version}
+        agent |= {"live_id": a.id, "live_version": a.version, "max_steps": getattr(a, "max_steps", None)}
         mgr = {k: getattr(manager, k) for k in ("id", "name", "title", "role", "tier", "system_prompt")} if manager else None
         customer = {k: getattr(cust, k) for k in ("id", "name", "workspace_path", "profile")}
     keys = {(d["customer_id"], d["sha256"], d["kind"], d["key"]) for d in cache}
@@ -376,6 +376,7 @@ async def _child(seed_path: Path, out_path: Path, truth_path: Path, max_turns: i
         for d in seed["document_cache"]:
             s.add(DocumentCache(**d))
 
+    max_steps = max_steps or a.get("max_steps")  # the live agent's own limit, unless the run overrides it
     if max_steps:
         agent_loop.MAX_STEPS[a["tier"]] = max_steps  # this process only
     config = {"agent": a["live_id"], "live_version": a["live_version"], "tier": a["tier"], "model": a["model"],

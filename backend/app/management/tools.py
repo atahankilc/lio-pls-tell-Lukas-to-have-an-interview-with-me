@@ -31,7 +31,7 @@ MANAGEMENT_TOOLS = [
     "update_agent", "fire_agent", "list_available_tools", "list_evaluators", "create_evaluator", "update_evaluator",
     "run_evaluators", "build_dataset", "run_experiment", "record_review", "change_history",
 ]
-MEASURED_FIELDS = ("system_prompt", "tier", "model", "effort")  # changes whose effect needs time to show
+MEASURED_FIELDS = ("system_prompt", "tier", "model", "effort", "max_steps")  # changes whose effect needs time to show
 
 
 def _json(data) -> str:
@@ -219,7 +219,8 @@ class UpdateAgentArgs(BaseModel):
     agent_id: str
     changes: dict = Field(description='Fields to change, e.g. {"tier": "junior"} or {"system_prompt": "<full new prompt>"}. '
                                       "Allowed: name, title, role, system_prompt, tier, model, effort, tools, duties, scope, "
-                                      'manager_id, appearance, status ("active" | "paused")')
+                                      'manager_id, appearance, max_steps (steps per turn, 8 to 40; null = the tier '
+                                      'default), status ("active" | "paused")')
     reason: str = Field(description="Why, citing the numbers that led to it")
     expected_effect: str = Field(description="Your prediction, made now, before it is tried: what will change and what "
                                              'will stay the same, e.g. "cost per turn down by about half, finding_supported '
@@ -249,6 +250,7 @@ async def update_agent(ctx: ToolContext, args: UpdateAgentArgs) -> str:
         guardrails.check_cooldown(a.id)
     if "status" in args.changes and args.changes["status"] not in ("active", "paused"):
         raise ToolError('status can be "active" or "paused"; use fire_agent to fire.')
+    guardrails.check_max_steps(args.changes)
     before = a.version
     described = change_log.describe_changes(a, args.changes)
     snap = await _snapshot(a.id)
