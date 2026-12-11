@@ -2155,3 +2155,190 @@ input[type="range"]::-moz-range-thumb {
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
+
+/* ---------- the living world: speech, places, narrator ---------- */
+
+.tag .bubble.can-open {
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.tag .bubble.can-open:hover {
+  background: #fff6d8;
+}
+
+.bubble-head {
+  display: block;
+  margin-bottom: 2px;
+  font: 800 10.5px/1.1 var(--cond);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+
+.tag .bubble.mail-out {
+  border-color: var(--ink-2);
+}
+
+.tag.site .bubble {
+  max-width: 260px;
+  border-radius: 4px;
+  background: var(--paper);
+  border-color: var(--pen);
+}
+
+.tag.site .bubble::after {
+  border-color: var(--pen);
+}
+
+.tag.site .bubble .bubble-head {
+  color: var(--pen);
+}
+
+.site-sub {
+  display: none;
+  padding: 2px 6px 1px;
+  background: rgba(245, 240, 226, 0.92);
+  border-radius: 2px;
+  font: 600 11.5px/1.15 var(--cond);
+  letter-spacing: 0.03em;
+  color: var(--ink-2);
+  white-space: nowrap;
+  order: 10;
+}
+
+.site-sub.on {
+  display: block;
+}
+
+.site-badge {
+  display: none;
+  padding: 2px 7px 1px;
+  background: var(--gold);
+  color: var(--ink);
+  border: 1.5px solid var(--ink);
+  border-radius: 2px;
+  font: 800 11px/1.15 var(--cond);
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.site-badge.on {
+  display: block;
+}
+
+.site-badge.risk {
+  background: var(--signal);
+}
+
+.tag.compact .act.on,
+.tag.compact .obj.on {
+  display: none;
+}
+
+.tag .obj {
+  display: none;
+  align-items: center;
+  gap: 4px;
+}
+
+.tag .obj.on {
+  display: flex;
+}
+
+.tag .obj svg {
+  flex: none;
+}
+
+.tag .obj span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.narrator {
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(calc(-50% - var(--inset, 0px) / 2));
+  display: flex;
+  align-items: stretch;
+  max-width: min(760px, calc(100vw - 460px));
+  border: 2px solid var(--ink);
+  transition: transform 0.5s var(--ease);
+}
+
+.app.with-panel .narrator {
+  --inset: 416px;
+}
+
+.narrator .say {
+  margin: 0;
+  padding: 10px 16px 9px;
+  border: 0;
+  background: none;
+  text-align: left;
+  font: 600 15.5px/1.3 var(--text);
+  color: var(--ink);
+  text-wrap: balance;
+  animation: say-in 0.35s var(--ease);
+}
+
+.narrator button.say {
+  cursor: pointer;
+}
+
+.narrator button.say:hover {
+  background: rgba(28, 27, 24, 0.06);
+}
+
+.narrator.tone-money {
+  border-left: 8px solid var(--gold);
+}
+.narrator.tone-signal {
+  border-left: 8px solid var(--signal);
+}
+.narrator.tone-good {
+  border-left: 8px solid var(--good);
+}
+.narrator.tone-ceo {
+  border-left: 8px solid var(--pen);
+}
+.narrator.tone-quiet .say {
+  color: var(--ink-2);
+  font-weight: 500;
+}
+
+.log-toggle {
+  flex: none;
+  padding: 0 12px;
+  border: 0;
+  border-left: 1.5px solid var(--ink);
+  background: var(--paper-2);
+  font: 800 11.5px/1 var(--cond);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.log-toggle.on {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.feed {
+  bottom: 74px !important;
+}
+
+@keyframes say-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .narrator .say {
+    animation: none;
+  }
+}

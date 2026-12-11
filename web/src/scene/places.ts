@@ -4,7 +4,7 @@
    customer's plant to the right. Suppliers are built along the far edge in the order they
    are discovered, each at the end of its own strip of tape from the junction. */
 import * as THREE from "three";
-import { C, addEdges, carton, hash, kraft, labelTexture, matte, rng, strip } from "./kit";
+import { C, addEdges, carton, clamp, hash, kraft, labelTexture, matte, overshoot, rng, strip } from "./kit";
 
 const V = (x: number, z: number, y = 0) => new THREE.Vector3(x, y, z);
 
@@ -51,6 +51,12 @@ export interface Site {
   born: number; // scene time it was built; negative = already standing
   leaving: number; // scene time it started packing up, or -1
   tick?: (t: number) => void;
+  /** The office: one desk per agent who works there; an empty desk for one who left. */
+  setDesks?: (desks: { color: string; vacant: boolean }[], now: number, instant: boolean) => void;
+  /** The data room: what the company has been given, read and learned. */
+  setKnowledge?: (k: Knowledge, now: number, instant: boolean) => void;
+  /** A customer's plant: something threatens its supply. */
+  setAlarm?: (on: boolean) => void;
 }
 
 /** A row-by-row grid of standing spots, filled from the middle outwards. */
@@ -102,36 +108,71 @@ function sticker(w: number, h: number, seed: number, accent: string): THREE.Mesh
   return m;
 }
 
-function buildHQ(): Partial<Site> & { group: THREE.Group } {
-  const g = tray(11.6, 7.6, [{ side: "back", at: 0 }, { side: "left", at: 0.2 }, { side: "right", at: 0.2 }]);
-  // the lid, folded back
-  for (const s of [-1, 1]) {
-    const f = flap(4.5, 2.2);
-    f.position.set(s * 3.5, 0.9, -3.8);
-    f.rotation.x = 0.95;
-    g.add(f);
-  }
-  for (const s of [-1, 1]) {
-    const f = carton(0.07, 1.5, 2.6, kraft(), false);
-    f.geometry.translate(0, 0.75, 0);
-    addEdges(f);
-    f.position.set(s * 5.8, 0.9, -1.9);
-    f.rotation.z = -s * 1.15;
-    g.add(f);
-  }
-  // desks along the back wall
-  const r = rng(11);
-  for (const x of [-4.4, -2.6, 2.6, 4.4]) {
-    const d = carton(1.25, 0.62, 0.7, kraft(C.kraftDark));
-    d.position.set(x, 0.41, -3.2);
+/** Office width for a head count: a plot for the founder, growing to the full tray. */
+function hqWidth(desks: number): number {
+  if (desks === 0) return 5.2;
+  if (desks <= 2) return 7.4;
+  if (desks <= 4) return 9.6;
+  return 11.6;
+}
+
+/** Where desk i stands in an office of width w: along the back wall first, then along the sides. */
+function deskSpot(i: number, w: number): { x: number; z: number; rot: number } {
+  const back: number[] = [];
+  for (let x = 1.7; x + 0.62 < w / 2 - 0.15; x += 1.8) back.push(-x, x);
+  if (i < back.length) return { x: back[i], z: -3.2, rot: 0 };
+  const k = i - back.length;
+  const side = k % 2 ? 1 : -1;
+  const zs = [-1.7, 2.3, 3.3];
+  return { x: side * (w / 2 - 0.55), z: zs[Math.floor(k / 2) % zs.length], rot: (side * Math.PI) / 2 };
+}
+
+function buildDesk(color: string, vacant: boolean, seed: number): THREE.Group {
+  const g = new THREE.Group();
+  const r = rng(seed);
+  const d = carton(1.25, 0.62, 0.7, kraft(C.kraftDark));
+  d.position.y = 0.41;
+  g.add(d);
+  const chair = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.27, 0.4, 16), matte(vacant ? 0xb9ad94 : color));
+  chair.castShadow = true;
+  chair.position.set(0, 0.3, 0.68);
+  if (vacant) {
+    // pushed back and turned away: nobody sits here now
+    chair.position.set(0.35, 0.3, 0.95);
+    chair.rotation.z = 0.25;
+    const card = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 0.5, 3, 1, true), matte(C.paper));
+    const tent = new THREE.Group();
+    for (const sgn of [-1, 1]) {
+      const leaf = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.02, 0.24), matte(C.paper));
+      leaf.position.set(0, 0.84, sgn * 0.08);
+      leaf.rotation.x = sgn * 1.0;
+      leaf.castShadow = true;
+      tent.add(leaf);
+    }
+    card.visible = false;
+    g.add(tent, card);
+  } else {
     const sheet = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.02, 0.36), matte(C.paper));
-    sheet.position.set(x + (r() - 0.5) * 0.4, 0.74, -3.2);
+    sheet.position.set((r() - 0.5) * 0.4, 0.735, 0);
     sheet.rotation.y = (r() - 0.5) * 0.7;
-    g.add(d, sheet);
+    const mug = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.07, 0.16, 12), matte(color));
+    mug.position.set(0.45, 0.8, -0.15);
+    g.add(sheet, mug);
   }
-  // a flag on a stick
+  g.add(chair);
+  return g;
+}
+
+function buildHQ(): Partial<Site> & { group: THREE.Group } {
+  const g = new THREE.Group();
+  let shell = new THREE.Group();
+  g.add(shell);
+  let width = -1;
+  let desks: { g: THREE.Group; born: number; key: string }[] = [];
+  let shellBorn = -100;
+
+  // a flag on a stick: the company exists from its first moment
   const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 4.2, 8), matte(0xd9c7a0));
-  pole.position.set(-5.2, 2.1, -3.3);
   pole.castShadow = true;
   const shape = new THREE.Shape();
   shape.moveTo(0, 0);
@@ -139,59 +180,198 @@ function buildHQ(): Partial<Site> & { group: THREE.Group } {
   shape.lineTo(0, -0.84);
   shape.closePath();
   const pennant = new THREE.Mesh(new THREE.ShapeGeometry(shape), new THREE.MeshStandardMaterial({ color: C.signal, roughness: 0.8, side: THREE.DoubleSide }));
-  pennant.position.set(-5.2, 4.15, -3.3);
   pennant.castShadow = true;
   g.add(pole, pennant);
-  const label = sticker(1.9, 1.2, 3, "#1c1b18");
-  label.rotation.x = -Math.PI / 2;
-  label.position.set(3.9, 0.115, 2.6);
-  label.rotation.z = 0.08;
-  g.add(label);
-  return {
+
+  const buildShell = (w: number) => {
+    g.remove(shell);
+    shell.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
+    shell = tray(w, 7.6, [{ side: "back", at: 0 }, { side: "left", at: 0.2 }, { side: "right", at: 0.2 }]);
+    // the lid, folded back
+    for (const sg of [-1, 1]) {
+      const f = flap(w * 0.39, 2.2);
+      f.position.set(sg * w * 0.3, 0.9, -3.8);
+      f.rotation.x = 0.95;
+      shell.add(f);
+    }
+    for (const sg of [-1, 1]) {
+      const f = carton(0.07, 1.5, 2.6, kraft(), false);
+      f.geometry.translate(0, 0.75, 0);
+      addEdges(f);
+      f.position.set(sg * (w / 2 - 0.0), 0.9, -1.9);
+      f.rotation.z = -sg * 1.15;
+      shell.add(f);
+    }
+    if (w > 8) {
+      const label = sticker(1.9, 1.2, 3, "#1c1b18");
+      label.rotation.x = -Math.PI / 2;
+      label.position.set(w / 2 - 1.9, 0.115, 2.6);
+      label.rotation.z = 0.08;
+      shell.add(label);
+    }
+    g.add(shell);
+    pole.position.set(-(w / 2 - 0.6), 2.1, -3.3);
+    pennant.position.set(-(w / 2 - 0.6), 4.15, -3.3);
+  };
+
+  const site: Partial<Site> & { group: THREE.Group } = {
     group: g,
     route: [],
-    slot: grid(HUB, [-1.35, 1.35, -4.0, 4.0], [1.5, -0.9]),
+    slot: (i) => {
+      const cols = width >= 9 ? [-1.35, 1.35, -3.6, 3.6] : [-1.15, 1.15];
+      return grid(HUB, cols, [1.5, -0.9])(i);
+    },
     labelAt: V(0, -3.9, 2.7),
     mailAt: V(0, -3.6, 1.2),
     radius: 7.5,
+    setDesks: (list, now, instant) => {
+      const w = hqWidth(list.length);
+      if (w !== width) {
+        width = w;
+        buildShell(w);
+        shellBorn = instant ? -100 : now;
+        for (const d of desks) shell.add(d.g); // re-parent: keep the desks on the new floor
+      }
+      list.forEach((d, i) => {
+        const key = `${d.color}:${d.vacant}`;
+        const spot = deskSpot(i, w);
+        let cur = desks[i];
+        if (!cur || cur.key !== key) {
+          if (cur) shell.remove(cur.g);
+          cur = { g: buildDesk(d.color, d.vacant, 11 + i), born: instant ? -100 : now, key };
+          desks[i] = cur;
+          shell.add(cur.g);
+        }
+        cur.g.position.set(spot.x, 0, spot.z);
+        cur.g.rotation.y = spot.rot;
+        if (!cur.g.parent) shell.add(cur.g);
+      });
+      for (const d of desks.slice(list.length)) shell.remove(d.g);
+      desks = desks.slice(0, list.length);
+    },
     tick: (t) => {
       pennant.rotation.y = Math.sin(t * 1.7) * 0.22 + 0.15;
+      for (const d of desks) {
+        const k = clamp((t - d.born) / 0.55, 0, 1);
+        d.g.scale.setScalar(Math.max(0.001, overshoot(k)));
+      }
+      const k = clamp((t - shellBorn) / 0.5, 0, 1);
+      shell.scale.set(1, 1, 1);
+      if (k < 1) shell.scale.set(0.96 + 0.04 * overshoot(k), 1, 1);
     },
   };
+  return site;
 }
 
+export interface Knowledge {
+  files: number; // files the customer has given us
+  read: number; // distinct files an agent has read (or tables loaded)
+  drops: number; // deliveries of new data
+  notes: number; // what the company has learned: memories and knowledge-base entries
+}
+
+/** The data room shows what the company knows: raw boxes and loose paper for what nobody has read yet,
+    labelled folders on the shelves for what has been read, and a bookcase for what was learned. */
 function buildArchive(): Partial<Site> & { group: THREE.Group } {
   const g = tray(6.2, 5.6, [{ side: "right", at: 0 }]);
   const tabs = [0xf5f0e2, 0xf0532d, 0x8fb7d9, 0xe9b213, 0xf5f0e2, 0x7fc8a9];
-  const r = rng(5);
+  const shelfXs = [-1.95, 0, 1.95];
   for (let i = 0; i < 3; i++) {
-    const x = -1.95 + i * 1.95;
+    const x = shelfXs[i];
     const box = carton(1.7, 1.7, 1.15, kraft(i === 1 ? C.kraft : C.kraftDark));
     box.position.set(x, 0.95, -2.0);
     g.add(box);
-    for (let k = 0; k < 6; k++) {
-      const f = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.55 + r() * 0.3, 0.92), matte(tabs[Math.floor(r() * tabs.length)]));
-      f.position.set(x - 0.6 + k * 0.24, 1.8 + r() * 0.12, -2.0);
-      f.rotation.z = (r() - 0.5) * 0.22;
-      f.castShadow = true;
-      g.add(f);
-    }
     const lab = sticker(0.8, 0.5, 20 + i, "#1c1b18");
     lab.position.set(x, 0.9, -1.415);
     g.add(lab);
   }
-  // a loose stack of paper on the floor
-  for (let k = 0; k < 4; k++) {
-    const p = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.03, 0.95), matte(C.paper));
-    p.position.set(-2.2, 0.12 + k * 0.035, 1.7);
-    p.rotation.y = 0.3 + (r() - 0.5) * 0.5;
-    p.castShadow = true;
-    g.add(p);
+  // the bookcase along the left wall
+  const caseW = 0.5, caseH = 2.2, caseD = 3.2;
+  const bookcase = carton(caseW, caseH, caseD, kraft(C.kraftDark));
+  bookcase.position.set(-2.75, caseH / 2 + 0.1, 0.3);
+  g.add(bookcase);
+  for (const y of [0.75, 1.45]) {
+    const board = new THREE.Mesh(new THREE.BoxGeometry(caseW + 0.06, 0.05, caseD), kraft(C.kraftLight));
+    board.position.set(-2.45, y, 0.3);
+    g.add(board);
   }
+
+  const filed = new THREE.Group(); // folders on the shelves
+  const raw = new THREE.Group(); // loose paper and unopened parcels
+  const books = new THREE.Group();
+  g.add(filed, raw, books);
+  const paperGeo = new THREE.BoxGeometry(0.7, 0.03, 0.95);
+  const paperMat = matte(C.paper);
+  const folderGeos = [0.55, 0.65, 0.75, 0.85].map((h) => new THREE.BoxGeometry(0.08, h, 0.92));
+  const tabMats = tabs.map((c) => matte(c));
+  const bookMats = [0x2f6fde, 0xf0532d, 0xe9b213, 0x1f9d6b, 0x7a4b2a, 0xf5f0e2].map((c) => matte(c));
+  let parcels: { m: THREE.Object3D; born: number }[] = [];
+  let last = "";
+  let lastDrops = -1;
+
+  const setKnowledge = (k: Knowledge, now: number, instant: boolean) => {
+    const key = `${k.files}:${k.read}:${k.drops}:${k.notes}`;
+    if (key === last) return;
+    last = key;
+    const r = rng(5);
+    // filed: one folder per two files read, up to what three shelves hold
+    filed.clear();
+    const folders = Math.min(54, Math.ceil(k.read / 2));
+    for (let i = 0; i < folders; i++) {
+      const shelf = i % 3, n = Math.floor(i / 3);
+      const f = new THREE.Mesh(folderGeos[Math.floor(r() * 4)], tabMats[Math.floor(r() * tabMats.length)]);
+      f.position.set(shelfXs[shelf] - 0.75 + n * 0.085, 1.85, -2.0);
+      f.rotation.z = (r() - 0.5) * 0.12;
+      f.castShadow = true;
+      filed.add(f);
+    }
+    // raw: what nobody has read yet
+    raw.clear();
+    const unread = Math.max(0, k.files - k.read);
+    const share = k.files ? unread / k.files : 0;
+    const sheets = unread ? Math.round(3 + share * 30) : 0;
+    for (let i = 0; i < sheets; i++) {
+      const p = new THREE.Mesh(paperGeo, paperMat);
+      const col = Math.floor(i / 12);
+      p.position.set(-1.4 + col * 0.95, 0.12 + (i % 12) * 0.035, 1.75 - col * 0.12);
+      p.rotation.y = 0.3 + (r() - 0.5) * 0.9;
+      p.castShadow = true;
+      raw.add(p);
+    }
+    const boxes = unread ? Math.min(7, Math.max(1, Math.round(share * 4)) + Math.min(3, k.drops)) : 0;
+    const newBox = !instant && lastDrops >= 0 && k.drops > lastDrops;
+    parcels = [];
+    for (let i = 0; i < boxes; i++) {
+      const b = carton(0.75, 0.55, 0.6, kraft(i % 2 ? C.kraft : C.kraftDark));
+      const layer = i >= 4 ? 1 : 0;
+      const j = layer ? i - 4 : i;
+      b.position.set(1.0 + (j % 2) * 0.85 - layer * 0.2, 0.38 + layer * 0.55, 0.9 + Math.floor(j / 2) * 0.75);
+      b.rotation.y = (r() - 0.5) * 0.5;
+      raw.add(b);
+      parcels.push({ m: b, born: newBox && i === boxes - 1 ? now : -100 });
+    }
+    lastDrops = k.drops;
+    // the bookcase fills with what was learned
+    books.clear();
+    const n = Math.min(60, k.notes);
+    for (let i = 0; i < n; i++) {
+      const row = Math.floor(i / 20), at = i % 20;
+      const h = 0.42 + r() * 0.2;
+      const b = new THREE.Mesh(new THREE.BoxGeometry(0.34, h, 0.12), bookMats[Math.floor(r() * bookMats.length)]);
+      b.position.set(-2.45, [0.1, 0.78, 1.48][row] + h / 2 + 0.03, -1.15 + at * 0.145);
+      b.rotation.x = (r() - 0.5) * 0.08;
+      b.castShadow = true;
+      books.add(b);
+    }
+  };
   return {
+    setKnowledge,
+    tick: (t: number) => {
+      for (const p of parcels) p.m.scale.setScalar(Math.max(0.001, overshoot(clamp((t - p.born) / 0.5, 0, 1))));
+    },
     group: g,
     route: [HQ_LEFT, ARCHIVE_DOOR],
-    slot: grid(ARCHIVE, [0.3, -1.5, 1.9], [0.9, -0.5]),
+    slot: grid(ARCHIVE, [0.3, -1.1, 1.7], [0.9, -0.5]),
     labelAt: V(ARCHIVE.x, ARCHIVE.z - 2.0, 2.9),
     mailAt: V(ARCHIVE.x, ARCHIVE.z - 2, 2),
     radius: 4.6,
@@ -233,6 +413,12 @@ function buildCustomer(centre: THREE.Vector3, seed: number): Partial<Site> & { g
   // smoke: a few paper puffs rising from the stack
   const puffs: THREE.Mesh[] = [];
   const puffMat = matte(0xfbf8ef, 1);
+  const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.26, 16, 12), new THREE.MeshStandardMaterial({ color: C.signal, emissive: C.signal, emissiveIntensity: 0 }));
+  beacon.position.set(2.35, 4.75, -2.5);
+  beacon.visible = false;
+  g.add(beacon);
+  let alarm = false;
+  const calm = new THREE.Color(0xfbf8ef), hot = new THREE.Color(0xf0532d);
   for (let i = 0; i < 4; i++) {
     const p = new THREE.Mesh(new THREE.SphereGeometry(0.3, 14, 10), puffMat);
     g.add(p);
@@ -246,7 +432,17 @@ function buildCustomer(centre: THREE.Vector3, seed: number): Partial<Site> & { g
     labelAt: V(centre.x, centre.z - 1.6, 4.4),
     mailAt: V(centre.x, centre.z + 0.2, 1.6),
     radius: 4.4,
+    setAlarm: (on) => {
+      alarm = on;
+      beacon.visible = on;
+      puffMat.color.copy(on ? hot : calm);
+    },
     tick: (t) => {
+      if (alarm) {
+        const k = 0.5 + 0.5 * Math.sin(t * 6);
+        (beacon.material as THREE.MeshStandardMaterial).emissiveIntensity = 0.4 + k * 1.4;
+        beacon.scale.setScalar(0.9 + k * 0.35);
+      }
       puffs.forEach((p, i) => {
         const k = (t * 0.22 + i / puffs.length) % 1;
         p.position.set(2.35 + Math.sin(k * 5 + i) * 0.25 + k * 0.6, 4.7 + k * 2.4, -2.5);

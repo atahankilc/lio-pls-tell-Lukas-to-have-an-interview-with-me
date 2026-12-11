@@ -40,6 +40,8 @@ export interface CaseState {
   amount: number | null;
   currency: string | null;
   ownerId: string | null;
+  customerId: string | null;
+  subject: Record<string, unknown> | null; // what the case is about, as the agent recorded it
 }
 
 export interface ApprovalState {
@@ -101,6 +103,13 @@ export interface WorldState {
   cases: Record<number, CaseState>;
   approvals: Record<number, ApprovalState>;
   objectives: Record<number, ObjectiveState>;
+  /** One desk per agent who ever worked in the office, in hiring order; a fired agent leaves it empty. */
+  desks: { id: string; vacant: boolean }[];
+  dataDrops: number; // workspace syncs that brought changes
+  files: Record<string, number>; // customer id -> files in its workspace
+  docsRead: Record<string, true>; // distinct documents and tables an agent has read
+  notes: number; // memories and knowledge-base entries
+  places_meta: Record<string, { country?: string }>;
   drafts: Record<number, DraftState>; // outgoing mail waiting for its reviewer
   threadOwner: Record<string, string>; // mail thread id -> the agent who writes on it
   spent: Record<string, number> | null; // per provider, from budget.updated
@@ -120,11 +129,16 @@ export function emptyState(): WorldState {
     agents: {},
     places: {
       hq: { id: "hq", kind: "hq", name: "Headquarters", order: 0 },
-      archive: { id: "archive", kind: "archive", name: "Data room", order: 1 },
     },
     cases: {},
     approvals: {},
     objectives: {},
+    desks: [],
+    dataDrops: 0,
+    files: {},
+    docsRead: {},
+    notes: 0,
+    places_meta: {},
     drafts: {},
     threadOwner: {},
     spent: null,
@@ -134,7 +148,7 @@ export function emptyState(): WorldState {
     lastId: 0,
     running: null,
     epoch: 0,
-    placeCount: 2,
+    placeCount: 1,
   };
 }
 
@@ -152,6 +166,41 @@ export function placeFallbackName(id: string): string {
 }
 
 const BUILT = new Set(["hq", "archive", "customer", "supplier", "other"]);
+
+function addDesk(s: WorldState, a: AgentState): WorldState {
+  if (a.location === "sky") return s; // the boss works from above
+  const i = s.desks.findIndex((d) => d.id === a.id);
+  if (i >= 0) {
+    if (!s.desks[i].vacant) return s;
+    const desks = s.desks.slice();
+    desks[i] = { id: a.id, vacant: false };
+    return { ...s, desks };
+  }
+  return { ...s, desks: [...s.desks, { id: a.id, vacant: false }] };
+}
+
+/** Which building a case is about: a place named in its subject, else its customer, else the office. */
+export function placeOfCase(s: WorldState, c: CaseState): string {
+  if (c.subject)
+    for (const v of Object.values(c.subject))
+      if (typeof v === "string" || typeof v === "number") {
+        for (const kind of ["supplier", "customer"])
+          for (const key of [`${kind}:${v}`, `${kind}:${String(v).toLowerCase()}`]) if (s.places[key]) return key;
+      }
+  if (c.customerId && s.places[`customer:${c.customerId}`]) return `customer:${c.customerId}`;
+  const customers = Object.values(s.places).filter((p) => p.kind === "customer");
+  return customers.length === 1 ? customers[0].id : "hq";
+}
+
+/** The family a case belongs to, for its colour: money, supply, quality, contract or other. */
+export function caseFamily(type: string): "money" | "supply" | "quality" | "contract" | "other" {
+  const t = type.toLowerCase();
+  if (/quality|inspect|defect|reject|fail|lot/.test(t)) return "quality";
+  if (/deliver|late|receipt|short|stock|supply|ship|release|shortage/.test(t)) return "supply";
+  if (/contract|renewal|terms|notice|agreement/.test(t)) return "contract";
+  if (/price|invoice|pay|cost|claim|credit|variance/.test(t)) return "money";
+  return "other";
+}
 
 function withPlace(s: WorldState, id: unknown, name?: string, kind?: string): WorldState {
   if (typeof id !== "string" || !id) return s;
@@ -276,6 +325,7 @@ export function reduce(s: WorldState, e: WorldEvent): WorldState {
       a.hiredBy = p.by || "system";
       s = withPlace(s, a.location);
       s = { ...s, agents: { ...s.agents, [a.id]: a } };
+      s = addDesk(s, a);
       const who = p.by && p.by !== "system" ? `${nameOf(s, p.by)} hired ${a.name}` : `${a.name} joined`;
       return feed(s, e, "Hired", `${who}, ${a.title || a.role}. ${clip(p.reason, 120)}`.trim(), "ceo");
     }
@@ -286,7 +336,8 @@ export function reduce(s: WorldState, e: WorldEvent): WorldState {
       delete agents[id];
       const approvals = Object.fromEntries(Object.entries(s.approvals).filter(([, v]) => v.agentId !== id));
       const drafts = Object.fromEntries(Object.entries(s.drafts).filter(([, v]) => v.authorId !== id));
-      s = { ...s, agents, approvals, drafts };
+      const desks = s.desks.map((d) => (d.id === id ? { ...d, vacant: true } : d));
+      s = { ...s, agents, approvals, drafts, desks };
       return feed(s, e, "Let go", `${nameOf(s, p.by)} let ${a.name} go. ${clip(p.reason, 120)}`.trim(), "ceo");
     }
     case "agent.updated": {
@@ -398,6 +449,8 @@ export function reduce(s: WorldState, e: WorldEvent): WorldState {
     case "place.discovered": {
       const known = !!s.places[p.place];
       s = withPlace(s, p.place, typeof p.name === "string" ? p.name : undefined, p.kind);
+      if (typeof p.country === "string" && p.country && typeof p.place === "string")
+        s = { ...s, places_meta: { ...s.places_meta, [p.place]: { country: p.country } } };
       if (known || !s.places[p.place]) return s;
       return feed(s, e, "Found", `${nameOf(s, id)} found ${s.places[p.place].name}`, "quiet");
     }
@@ -410,7 +463,9 @@ export function reduce(s: WorldState, e: WorldEvent): WorldState {
         status: "open",
         amount: typeof p.value_amount === "number" ? p.value_amount : null,
         currency: p.value_currency || null,
-        ownerId: id,
+        ownerId: typeof p.owner === "string" ? p.owner : id,
+        customerId: e.customer_id ?? null,
+        subject: p.subject && typeof p.subject === "object" ? p.subject : null,
       };
       s = { ...s, cases: { ...s.cases, [c.id]: c } };
       const worth = c.amount != null ? ` (${money(c.amount, c.currency)})` : "";
@@ -421,7 +476,7 @@ export function reduce(s: WorldState, e: WorldEvent): WorldState {
       const status = typeof p.status === "string" ? p.status : c?.status || "open";
       const next: CaseState = c
         ? { ...c, status }
-        : { id: p.case_id, title: `Case ${p.case_id}`, type: "", status, amount: null, currency: null, ownerId: id };
+        : { id: p.case_id, title: `Case ${p.case_id}`, type: "", status, amount: null, currency: null, ownerId: id, customerId: e.customer_id ?? null, subject: null };
       if (typeof p.case_id !== "number") return s;
       s = { ...s, cases: { ...s.cases, [next.id]: next } };
       return feed(s, e, status.replace(/_/g, " "), `${clip(next.title, 80)}. ${clip(p.summary, 120)}`.trim(), "money");
@@ -447,6 +502,7 @@ export function reduce(s: WorldState, e: WorldEvent): WorldState {
       return feed(s, e, String(p.status || "decided"), `${who}: ${clip(p.answer, 130) || p.status}`, "human");
     }
     case "memory.added":
+      s = { ...s, notes: s.notes + 1 };
       return feed(s, e, "Learned", `${nameOf(s, id)} ${p.scope === "company" ? "added to the knowledge base" : "noted"}: ${clip(p.preview, 120)}`, "quiet");
     case "review.completed": {
       const subj = nameOf(s, p.subject_agent);
@@ -493,7 +549,16 @@ export function reduce(s: WorldState, e: WorldEvent): WorldState {
     case "workspace.synced": {
       const n = (p.added || 0) + (p.changed || 0) + (p.removed || 0);
       if (n === 0) return s;
+      s = withPlace(s, "archive");
+      s = { ...s, dataDrops: s.dataDrops + 1 };
       return feed(s, e, "Synced", `New customer data arrived: ${n} file${n === 1 ? "" : "s"} changed`, "quiet");
+    }
+    case "document.read":
+    case "table.loaded": {
+      const key = `${e.type === "table.loaded" ? "table" : "doc"}:${e.customer_id ?? ""}:${p.path ?? p.table ?? p.name ?? ""}`;
+      s = withPlace(s, "archive");
+      if (s.docsRead[key]) return s;
+      return { ...s, docsRead: { ...s.docsRead, [key]: true } };
     }
     default:
       return s;
@@ -521,6 +586,7 @@ export function seedAgents(s: WorldState, rows: AgentPublic[]): WorldState {
     if (known) Object.assign(a, { thinking: known.thinking, tool: known.tool, hiredBy: known.hiredBy, costUsd: known.costUsd, turns: known.turns, traceUrl: known.traceUrl });
     agents[a.id] = a;
     s = withPlace(s, a.location);
+    s = addDesk(s, a);
   }
   return { ...s, agents };
 }
@@ -528,7 +594,10 @@ export function seedAgents(s: WorldState, rows: AgentPublic[]): WorldState {
 export function seedCases(s: WorldState, rows: CaseRow[]): WorldState {
   const cases = { ...s.cases };
   for (const r of rows)
-    cases[r.id] = { id: r.id, title: r.title, type: r.type, status: r.status, amount: r.value_amount, currency: r.value_currency, ownerId: r.owner_agent_id };
+    cases[r.id] = {
+      id: r.id, title: r.title, type: r.type, status: r.status, amount: r.value_amount, currency: r.value_currency, ownerId: r.owner_agent_id,
+      customerId: r.customer_id ?? null, subject: r.subject && typeof r.subject === "object" ? r.subject : null,
+    };
   return { ...s, cases };
 }
 
@@ -541,6 +610,10 @@ export function seedDrafts(s: WorldState, rows: MailDraft[]): WorldState {
       drafts[r.id] = { id: r.id, authorId: r.agent_id, reviewer: r.reviewer || "human", subject: r.subject, toName: r.to_name, party: "", threadId: r.thread_id };
   }
   return { ...s, drafts, threadOwner };
+}
+
+export function seedFiles(s: WorldState, counts: Record<string, number>): WorldState {
+  return { ...s, files: { ...s.files, ...counts } };
 }
 
 export function seedObjectives(s: WorldState, rows: Objective[]): WorldState {

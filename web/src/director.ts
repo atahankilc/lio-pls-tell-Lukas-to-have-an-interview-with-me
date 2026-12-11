@@ -5,7 +5,7 @@
    first event at 1x to 60x through the same reducer and the same scene. */
 import { API_URL, allEvents, api, type WorldEvent } from "./api";
 import type { World } from "./scene/World";
-import { emptyState, fold, reduce, seedAgents, seedApprovals, seedCases, seedDrafts, seedObjectives, seedPlaces, seedThreads, type WorldState } from "./state";
+import { emptyState, fold, reduce, seedAgents, seedApprovals, seedCases, seedDrafts, seedFiles, seedObjectives, seedPlaces, seedThreads, type WorldState } from "./state";
 
 export type Link = "connecting" | "open" | "lost";
 
@@ -39,6 +39,7 @@ class Director {
   private stale = false;
   private listeners = new Set<() => void>();
   private eventListeners = new Set<(e: WorldEvent) => void>();
+  private shownListeners = new Set<(e: WorldEvent, after: WorldState, speed: number) => void>();
   private snapshot: Snapshot = { state: this.view, link: this.link, ready: false, replay: null };
   private pending = false;
   private started = false;
@@ -53,6 +54,14 @@ class Director {
     return () => this.listeners.delete(fn);
   };
   getSnapshot = () => this.snapshot;
+  /** Every event the view plays, live or in a replay, with the state right after it. */
+  onShown(fn: (e: WorldEvent, after: WorldState, speed: number) => void) {
+    this.shownListeners.add(fn);
+    return () => {
+      this.shownListeners.delete(fn);
+    };
+  }
+
   onEvent(fn: (e: WorldEvent) => void) {
     this.eventListeners.add(fn);
     return () => {
@@ -139,6 +148,7 @@ class Director {
         },
         () => {},
       );
+      this.countFiles(world.customers.map((c) => c.id));
       this.listen();
     } catch {
       this.link = "lost";
@@ -175,6 +185,24 @@ class Director {
     };
   }
 
+  /** How many files each customer has given us: the data room measures what we read against it. */
+  private countFiles(customers: string[]) {
+    for (const cid of customers)
+      api.workspaceFiles(cid).then(
+        (r) => {
+          if (typeof r?.count !== "number") return;
+          this.live = seedFiles(this.live, { [cid]: r.count });
+          if (this.rp) this.rp.base = seedFiles(this.rp.base, { [cid]: r.count });
+          else {
+            this.view = this.live;
+            this.world?.snapKnowledge(this.live);
+          }
+          this.publish();
+        },
+        () => {},
+      );
+  }
+
   /** A local, made-up event: a fractional id so it can never shadow a real one. */
   play(e: WorldEvent) {
     this.take({ ...e, id: this.live.lastId + 0.001 });
@@ -185,10 +213,12 @@ class Director {
     const before = this.live;
     this.live = reduce(before, e);
     for (const fn of this.eventListeners) fn(e);
+    if (e.type === "workspace.synced" && (e.payload?.added || e.payload?.removed) && e.customer_id) this.countFiles([e.customer_id]);
     if (this.rp) return;
     this.view = this.live;
     if (document.hidden) this.stale = true;
     else this.world?.apply(e, before, this.live);
+    for (const fn of this.shownListeners) fn(e, this.live, 1);
     this.publish();
   }
 
@@ -197,8 +227,8 @@ class Director {
   async startReplay() {
     if (this.rp) return;
     const base = (() => {
-      const keep = Object.values(this.live.places).filter((p) => p.kind === "hq" || p.kind === "archive" || p.kind === "customer");
-      return seedPlaces(emptyState(), keep);
+      const keep = Object.values(this.live.places).filter((p) => p.kind === "hq"); // a replay grows the company from its first office
+      return seedFiles(seedPlaces(emptyState(), keep), this.live.files);
     })();
     this.rp = { events: [], at: [], base, index: 0, clock: 0, speed: 16, playing: false, loading: true };
     this.view = base;
@@ -240,6 +270,7 @@ class Director {
       this.view = reduce(before, e);
       if (!document.hidden) this.world?.apply(e, before, this.view);
       else this.stale = true;
+      for (const fn of this.shownListeners) fn(e, this.view, r.speed);
       moved = true;
     }
     if (r.index >= r.events.length) r.playing = false;

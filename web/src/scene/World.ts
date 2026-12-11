@@ -8,14 +8,26 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type { WorldEvent } from "../api";
 import { iconSvg } from "../icons";
-import { mailAgent, money, objectiveOf, tierRank, toolFamily, type AgentState, type WorldState } from "../state";
+import { caseFamily, isLiveObjective, isOpen, mailAgent, money, objectiveOf, placeOfCase, tierRank, toolFamily, type AgentState, type WorldState } from "../state";
 import { BODY_R, Character, type Waypoint } from "./character";
 import { C, Spring, carton, clamp, easeInOut, easeOut, lerp, matte, overshoot, rng } from "./kit";
 import { HQ_BACK, HUB, JUNCTION, SKY_Y, buildJunction, buildSite, roadSlot, routeBetween, skySlot, type Site } from "./places";
 
+export type WorldTarget = { kind: "agent"; id: string } | { kind: "mail"; threadId?: number } | { kind: "cases"; caseId?: number };
+
 export interface WorldHooks {
   onSelect(id: string | null): void;
   onAuto(auto: boolean): void;
+  /** Someone clicked a speech bubble or a marker: show the whole story behind it. */
+  onOpen?(target: WorldTarget): void;
+}
+
+interface Say {
+  text: string;
+  head: string;
+  cls: string;
+  seconds: number;
+  target: WorldTarget | null;
 }
 
 type Fx = (dt: number) => boolean; // returns true when finished
@@ -25,7 +37,29 @@ interface Tag {
   anchor: (out: THREE.Vector3) => THREE.Vector3;
   stamps: HTMLDivElement;
   depthBias: number;
+  bubble?: HTMLDivElement;
+  bubbleUntil?: number;
+  queue?: Say[];
+  sx?: number; // last screen position
+  sy?: number;
 }
+
+interface SiteTag extends Tag {
+  sub: HTMLDivElement;
+  badge: HTMLDivElement;
+}
+
+interface Pin {
+  g: THREE.Group;
+  head: THREE.Mesh;
+  place: string;
+  slot: number;
+  born: number;
+  leaving: number;
+}
+
+const FAMILY_COLOR: Record<string, number> = { money: 0xe9b213, supply: 0xf0532d, quality: 0xb04fd1, contract: 0x2f6fde, other: 0xf5f0e2 };
+const SUPPLY_WORDS = /suppl|shortage|stock|deliver|production|line stop|receiv/i;
 
 interface AgentTag extends Tag {
   bubble: HTMLDivElement;
@@ -141,7 +175,8 @@ export class World {
   private ro: ResizeObserver;
 
   private sites = new Map<string, Site>();
-  private siteTags = new Map<string, Tag>();
+  private siteTags = new Map<string, SiteTag>();
+  private pins = new Map<number, Pin>();
   private chars = new Map<string, Character>();
   private tags = new Map<string, AgentTag>();
   private leavingChars: Character[] = [];
@@ -270,9 +305,14 @@ export class World {
       const tagEl = el("div", `tag site kind-${p.kind}`, this.layer);
       const stack = el("div", "tag-stack", tagEl);
       const stamps = el("div", "stamps", stack);
+      const bubble = el("div", "bubble", stack);
+      const badge = el("div", "site-badge", stack);
       const name = el("div", "site-name", stack);
       name.textContent = p.name;
-      this.siteTags.set(p.id, { el: tagEl, anchor: (out) => out.copy(site.labelAt), stamps, depthBias: -1000 });
+      const sub = el("div", "site-sub", stack);
+      const tag: SiteTag = { el: tagEl, anchor: (out) => out.copy(site.labelAt), stamps, depthBias: -1000, bubble, bubbleUntil: 0, queue: [], sub, badge };
+      this.wireBubble(tag);
+      this.siteTags.set(p.id, tag);
       if (!instant) tagEl.classList.add("fresh");
       changed = true;
     }
@@ -385,7 +425,8 @@ export class World {
     for (let i = 0; i < 3; i++) el("i", "", pips);
     el("em", "alert", nameRow).textContent = "!";
     const title = el("div", "title", stack);
-    const tag: AgentTag = { el: tagEl, anchor: (out) => ch.top(out), stamps, bubble, act, actIco, actText, obj, name, title, swatch, bubbleUntil: 0, depthBias: 0 };
+    const tag: AgentTag = { el: tagEl, anchor: (out) => ch.top(out), stamps, bubble, act, actIco, actText, obj, name, title, swatch, bubbleUntil: 0, depthBias: 0, queue: [] };
+    this.wireBubble(tag);
     this.tags.set(a.id, tag);
     this.syncTag(a, state);
     return ch;
@@ -412,7 +453,11 @@ export class World {
     }
     const o = objectiveOf(state, a.id);
     const objLine = !o ? "" : o.status === "waiting" && o.waitingFor ? `Waiting for ${o.waitingFor}` : `For: ${o.title}`;
-    if (tag.obj.textContent !== clip(objLine, 40)) tag.obj.textContent = clip(objLine, 40);
+    if (tag.obj.dataset.line !== objLine) {
+      tag.obj.dataset.line = objLine;
+      tag.obj.innerHTML = (o?.status === "waiting" ? iconSvg("wait", 12) : "") ;
+      el("span", "", tag.obj).textContent = clip(objLine, 40);
+    }
     tag.obj.title = o ? `${o.title}${o.nextStep ? ` · next: ${o.nextStep}` : ""}` : "";
     tag.obj.classList.toggle("on", !!o);
     tag.obj.classList.toggle("is-waiting", o?.status === "waiting");
@@ -461,6 +506,10 @@ export class World {
     for (const t of this.siteTags.values()) t.stamps.replaceChildren();
     this.dimTo = 0;
     for (const a of Object.values(state.agents)) this.addChar(a, state).appear(true);
+    for (const t of [...this.tags.values(), ...this.siteTags.values()]) this.hush(t);
+    for (const pin of this.pins.values()) this.scene.remove(pin.g);
+    this.pins.clear();
+    this.syncWorld(state, true);
     this.reframe();
   }
 
@@ -474,6 +523,7 @@ export class World {
       for (const cid of [...this.chars.keys()]) this.removeChar(cid, "fade");
     }
     this.ensureSites(after, false);
+    this.syncWorld(after, false);
 
     switch (e.type) {
       case "agent.hired": {
@@ -507,7 +557,14 @@ export class World {
       case "email.sent":
       case "email.received": {
         const who = mailAgent(after, id, p.thread_id);
-        if (who) this.letter(who, String(p.party ?? ""), e.type === "email.sent", String(p.subject ?? ""));
+        const party = String(p.party ?? "");
+        const out = e.type === "email.sent";
+        if (who) this.letter(who, party, out, String(p.subject ?? ""));
+        const target: WorldTarget = { kind: "mail", threadId: typeof p.thread_id === "number" ? p.thread_id : undefined };
+        const text = clip(p.preview || p.subject, 110);
+        if (out && who) this.say(this.tags.get(who), { text: clip(p.subject, 80), head: `mail to ${clip(p.to_name || "", 30)}`, cls: "mail-out", seconds: 4, target });
+        // the other side answers from its own building
+        if (!out) this.after(1.2, () => this.say(this.siteTags.get(party), { text, head: clip(p.from_name || "Reply", 40), cls: "from-site", seconds: clamp(3 + text.length * 0.03, 3.5, 6.5), target }));
         break;
       }
       case "email.draft_created": {
@@ -576,6 +633,17 @@ export class World {
       case "memory.added":
         if (id) this.stamp(id, p.scope === "company" ? "Shared a lesson" : "Noted", "quiet", 2.4);
         break;
+      case "workspace.synced": {
+        const n = (p.added || 0) + (p.changed || 0) + (p.removed || 0);
+        const site = this.sites.get("archive");
+        if (!n || !site) break;
+        const at = site.centre.clone().setY(0.1);
+        at.x += 1.9;
+        at.z += 1.6;
+        this.dropCrate(this.makeCrate(1.1), at.clone().setY(18), at, 1.1, () => this.bump(site));
+        this.after(1.1, () => this.siteStamp("archive", `New data · ${n} file${n === 1 ? "" : "s"}`, "plain", 4));
+        break;
+      }
       case "place.discovered":
         if (after.places[p.place] && !before.places[p.place]) this.siteStamp(p.place, "Found", "plain", 3);
         break;
@@ -759,11 +827,12 @@ export class World {
     const text = clip(preview, 120);
     const hold = clamp(2.6 + text.length * 0.035, 3.2, 6.5);
     if (a) {
-      this.bubble(from, text, hold, to === "human" ? "to-you" : "");
+      const head = to === "human" ? "to you" : this.tags.has(to) ? `to ${this.tags.get(to)!.name.textContent}` : "";
+      this.say(this.tags.get(from), { text, head, cls: to === "human" ? "to-you" : "", seconds: hold, target: { kind: "agent", id: to !== "human" && this.chars.has(to) ? to : from } });
       a.talk(Math.min(hold, 3));
       if (b) a.face(b.root.position, hold);
     } else if (from === "human" && b) {
-      this.bubble(to, text, hold, "from-you");
+      this.say(this.tags.get(to), { text, head: "from you", cls: "from-you", seconds: hold, target: { kind: "agent", id: to } });
       b.hop();
     }
     if (a && b) {
@@ -772,20 +841,182 @@ export class World {
     }
   }
 
-  private bubble(id: string, text: string, seconds: number, cls: string) {
-    const tag = this.tags.get(id);
-    if (!tag || !text) return;
-    tag.bubble.className = `bubble on ${cls}`;
-    tag.bubble.textContent = text;
-    // restart the entrance
-    tag.bubble.style.animation = "none";
-    void tag.bubble.offsetWidth;
-    tag.bubble.style.animation = "";
-    const until = this.now + seconds;
-    tag.bubbleUntil = until;
-    this.after(seconds, () => {
-      if (tag.bubbleUntil === until) tag.bubble.classList.remove("on");
+  /** Clicking a bubble opens the whole story behind it. */
+  private wireBubble(tag: Tag) {
+    const b = tag.bubble!;
+    b.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      const t = b.dataset.target ? (JSON.parse(b.dataset.target) as WorldTarget) : null;
+      if (t) this.hooks.onOpen?.(t);
     });
+  }
+
+  /** Speak through a tag's bubble; if it is already speaking, wait in line (the line stays short). */
+  private say(tag: Tag | undefined, line: Say) {
+    if (!tag?.bubble || !line.text) return;
+    const q = tag.queue!;
+    if ((tag.bubbleUntil ?? 0) > this.now) {
+      q.push(line);
+      while (q.length > 2) q.shift(); // old news gives way
+      return;
+    }
+    this.showBubble(tag, line);
+  }
+
+  private showBubble(tag: Tag, line: Say) {
+    const b = tag.bubble!;
+    b.className = `bubble on ${line.cls}${line.target ? " can-open" : ""}`;
+    b.replaceChildren();
+    if (line.head) el("span", "bubble-head", b).textContent = line.head;
+    el("span", "bubble-text", b).textContent = line.text;
+    b.dataset.target = line.target ? JSON.stringify(line.target) : "";
+    b.title = line.target ? "Open the whole conversation" : "";
+    b.style.animation = "none";
+    void b.offsetWidth;
+    b.style.animation = "";
+    // a queue in waiting speeds the current line up a little
+    const secs = tag.queue!.length ? Math.max(2.2, line.seconds * 0.7) : line.seconds;
+    const until = this.now + secs;
+    tag.bubbleUntil = until;
+    this.after(secs, () => {
+      if (tag.bubbleUntil !== until) return;
+      const next = tag.queue!.shift();
+      if (next) this.showBubble(tag, next);
+      else {
+        b.classList.remove("on");
+        tag.bubbleUntil = 0;
+      }
+    });
+  }
+
+  private hush(tag: Tag) {
+    if (!tag.bubble) return;
+    tag.bubble.classList.remove("on");
+    tag.bubbleUntil = 0;
+    tag.queue = [];
+  }
+
+  /* ---------- the world follows the state: office size, data pile, alarms, case pins ---------- */
+
+  private syncWorld(state: WorldState, instant: boolean) {
+    const hq = this.sites.get("hq");
+    hq?.setDesks?.(
+      state.desks.map((d) => ({ color: this.chars.get(d.id)?.look.color ?? "#cbbf9f", vacant: d.vacant })),
+      this.now,
+      instant,
+    );
+    this.syncKnowledge(state, instant);
+
+    // open cases: pins over the place each one is about, and a count on its label
+    const want = new Map<number, string>();
+    for (const c of Object.values(state.cases)) if (isOpen(c)) want.set(c.id, placeOfCase(state, c));
+    for (const [id, pin] of this.pins)
+      if (pin.leaving < 0 && (want.get(id) !== pin.place || !this.sites.has(pin.place))) {
+        pin.leaving = instant ? this.now - 10 : this.now;
+        if (!instant && want.has(id) === false) this.siteStamp(pin.place, "Case closed", "good", 3);
+      }
+    const perPlace = new Map<string, number[]>();
+    for (const [id, place] of want) if (this.sites.has(place)) perPlace.set(place, [...(perPlace.get(place) || []), id]);
+    for (const [place, ids] of perPlace) {
+      ids.sort((a, b) => a - b);
+      ids.forEach((id, slot) => {
+        const live = this.pins.get(id);
+        if (live && live.leaving < 0) {
+          live.slot = slot;
+          return;
+        }
+        const c = state.cases[id];
+        this.pins.set(id, this.makePin(place, slot, caseFamily(c.type), c.amount != null, instant));
+      });
+    }
+    for (const [id, tag] of this.siteTags) {
+      const n = perPlace.get(id)?.length ?? 0;
+      if (id !== "archive") {
+        const country = state.places_meta[id]?.country ?? "";
+        if (tag.sub.textContent !== country) tag.sub.textContent = country;
+        tag.sub.classList.toggle("on", !!country);
+      }
+      const text = n ? `${n} open case${n === 1 ? "" : "s"}` : "";
+      if (tag.badge.textContent !== text) tag.badge.textContent = text;
+      tag.badge.classList.toggle("on", n > 0);
+      tag.badge.onclick = n ? () => this.hooks.onOpen?.({ kind: "cases", caseId: perPlace.get(id)![0] }) : null;
+    }
+
+    // a customer's plant raises its alarm when its supply is at risk
+    for (const site of this.sites.values()) {
+      if (site.kind !== "customer" || !site.setAlarm) continue;
+      const cid = site.id.slice("customer:".length);
+      const caseRisk = Object.values(state.cases).some((c) => isOpen(c) && caseFamily(c.type) === "supply" && placeOfCase(state, c) === site.id);
+      const goalRisk = Object.values(state.objectives).some((o) => o.customerId === cid && o.status === "waiting" && isLiveObjective(o.status) && SUPPLY_WORDS.test(o.title));
+      site.setAlarm(caseRisk || goalRisk);
+      this.siteTags.get(site.id)?.badge.classList.toggle("risk", caseRisk || goalRisk);
+    }
+  }
+
+  /** The data room's contents and its label: files given, share read, what was learned. */
+  private syncKnowledge(state: WorldState, instant: boolean) {
+    const files = Object.values(state.files).reduce((a, b) => a + b, 0);
+    const read = Object.keys(state.docsRead).length;
+    this.sites.get("archive")?.setKnowledge?.({ files, read, drops: state.dataDrops, notes: state.notes }, this.now, instant);
+    const tag = this.siteTags.get("archive");
+    if (!tag) return;
+    const parts: string[] = [];
+    if (files) parts.push(`${files} files`, `${Math.min(100, Math.round((read / files) * 100))}% read`);
+    else if (read) parts.push(`${read} read`);
+    if (state.notes) parts.push(`${state.notes} learned`);
+    const line = parts.join(" · ");
+    if (tag.sub.textContent !== line) tag.sub.textContent = line;
+    tag.sub.classList.toggle("on", !!line);
+  }
+
+  /** Counts arrived from outside the event stream (files in a workspace). */
+  snapKnowledge(state: WorldState) {
+    this.syncKnowledge(state, true);
+  }
+
+  private makePin(place: string, slot: number, family: string, valued: boolean, instant: boolean): Pin {
+    const g = new THREE.Group();
+    const r = valued ? 0.34 : 0.24;
+    const head = new THREE.Mesh(new THREE.SphereGeometry(r, 18, 14), new THREE.MeshStandardMaterial({ color: FAMILY_COLOR[family] ?? FAMILY_COLOR.other, roughness: 0.45 }));
+    head.position.y = 1.1;
+    head.castShadow = true;
+    const needle = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.005, 1.1, 6), matte(0xc9c9c9, 0.3));
+    needle.position.y = 0.55;
+    g.add(head, needle);
+    this.scene.add(g);
+    return { g, head, place, slot, born: instant ? -100 : this.now, leaving: -1 };
+  }
+
+  private tickPins(t: number) {
+    for (const [id, pin] of this.pins) {
+      const site = this.sites.get(pin.place);
+      if (!site) {
+        this.scene.remove(pin.g);
+        this.pins.delete(id);
+        continue;
+      }
+      // a ring of pins stuck into the roof line, front first
+      const ring = Math.floor(pin.slot / 6);
+      const a = -Math.PI / 2 + ((pin.slot % 6) - 2.5) * 0.48 + ring * 0.24;
+      const rad = Math.min(2.3, site.radius * 0.55) + ring * 0.7;
+      const base = site.labelAt;
+      pin.g.position.set(base.x + Math.cos(a) * rad, base.y - 1.9 + Math.sin(t * 1.6 + pin.slot) * 0.06, base.z - Math.sin(a) * rad * 0.55 + 0.6);
+      if (pin.leaving >= 0) {
+        const k = clamp((this.now - pin.leaving) / 0.5, 0, 1);
+        pin.g.position.y += k * 3;
+        pin.g.scale.setScalar(Math.max(0.001, 1 - k));
+        if (k >= 1) {
+          this.scene.remove(pin.g);
+          pin.g.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
+          this.pins.delete(id);
+        }
+      } else if (pin.born > -50) {
+        const k = clamp((this.now - pin.born) / 0.7, 0, 1);
+        pin.g.position.y += (1 - easeOut(k)) * 6;
+        pin.g.scale.setScalar(Math.max(0.001, overshoot(k)));
+        if (k >= 1) pin.born = -100;
+      }
+    }
   }
 
   private flyNote(a: Character, b: Character) {
@@ -1067,8 +1298,9 @@ export class World {
       });
     }
 
+    this.tickPins(t);
     for (const s of this.sites.values()) {
-      s.tick?.(t);
+      s.tick?.(this.now);
       if (s.leaving >= 0) {
         const k = clamp((this.now - s.leaving) / 0.6, 0, 1);
         s.group.scale.setScalar(Math.max(0.001, 1 - easeOut(k)));
@@ -1123,12 +1355,29 @@ export class World {
       }
       const x = (tmp.x * 0.5 + 0.5) * w, y = (-tmp.y * 0.5 + 0.5) * h;
       tag.el.style.visibility = "";
+      tag.sx = x;
+      tag.sy = y;
       tag.el.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0)`;
       tag.el.style.zIndex = String(Math.round(1000 + y + tag.depthBias));
     };
     for (const tag of this.tags.values()) put(tag);
     for (const tag of this.siteTags.values()) put(tag);
     for (const tag of this.flyers) put(tag);
+    this.declutter();
+  }
+
+  /** Agents standing together: only the one in front (or the one you look at) shows its full lines. */
+  private declutter() {
+    const list = [...this.tags.entries()];
+    const rank = ([id, t]: [string, AgentTag]) =>
+      (id === this.selected ? 1e6 : 0) + (id === this.hovered ? 5e5 : 0) + ((t.bubbleUntil ?? 0) > this.now ? 1e4 : 0) + (t.sy ?? 0);
+    list.sort((a, b) => rank(b) - rank(a));
+    const kept: AgentTag[] = [];
+    for (const [, t] of list) {
+      const crowded = kept.some((k) => Math.abs((k.sx ?? 0) - (t.sx ?? 0)) < 170 && Math.abs((k.sy ?? 0) - (t.sy ?? 0)) < 70);
+      t.el.classList.toggle("compact", crowded);
+      kept.push(t);
+    }
   }
 
   dispose() {

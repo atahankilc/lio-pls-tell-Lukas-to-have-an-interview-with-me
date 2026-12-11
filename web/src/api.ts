@@ -274,6 +274,7 @@ export const api = {
   runtimeStatus: () => get<RuntimeStatus>("/api/runtime/status"),
   resume: () => post<RuntimeStatus>("/api/runtime/resume"),
   pause: () => post<RuntimeStatus>("/api/runtime/pause"),
+  workspaceFiles: (customerId: string) => get<{ count: number }>(`/api/workspace/${encodeURIComponent(customerId)}/files`),
   objectives: (includeClosed = true) => get<Objective[]>(`/api/runtime/objectives?include_closed=${includeClosed}`),
   mailThreads: () => get<MailThread[]>("/api/mail/threads"),
   mailThread: (id: number) => get<MailThread & { messages: MailMessage[] }>(`/api/mail/threads/${id}`),

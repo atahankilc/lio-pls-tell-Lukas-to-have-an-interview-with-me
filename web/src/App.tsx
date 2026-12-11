@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { API_URL, api } from "./api";
 import { SPEEDS, director, type Snapshot } from "./director";
-import { World } from "./scene/World";
+import { World, type WorldTarget } from "./scene/World";
 import { atStake, isOpen, money, nameOf, spend, type WorldState } from "./state";
 import { Icon } from "./ui/Icon";
 import { Inspector } from "./ui/Inspector";
 import { CasesPanel, MailPanel, NowPanel, type PanelState } from "./ui/Panels";
+import { Narrator } from "./ui/Narrator";
 import { clock, usd } from "./ui/describe";
 
 const PANEL_W = 400;
@@ -18,6 +19,14 @@ export function App() {
   const selected = panel?.kind === "agent" ? panel.id : null;
   const setSelected = useCallback((id: string | null) => setPanel(id ? { kind: "agent", id } : null), []);
   const [auto, setAuto] = useState(true);
+  const [log, setLog] = useState(false);
+  const openTarget = useCallback((t: WorldTarget) => {
+    if (t.kind === "agent") setPanel({ kind: "agent", id: t.id });
+    else if (t.kind === "mail") setPanel(t.threadId != null ? { kind: "mail", tab: "threads", threadId: t.threadId } : { kind: "mail" });
+    else setPanel({ kind: "cases", caseId: t.caseId });
+  }, []);
+  const openRef = useRef(openTarget);
+  openRef.current = openTarget;
   const panelOpen = useRef(panel !== null);
   panelOpen.current = panel !== null;
 
@@ -28,7 +37,7 @@ export function App() {
     const fonts = Promise.race([document.fonts.load('600 20px "Sofia Sans Condensed Variable"'), new Promise((r) => setTimeout(r, 1200))]);
     void fonts.then(() => {
       if (dead || !host.current) return;
-      w = new World(host.current, { onSelect: setSelected, onAuto: setAuto });
+      w = new World(host.current, { onSelect: setSelected, onAuto: setAuto, onOpen: (t) => openRef.current(t) });
       world.current = w;
       w.setInset(panelOpen.current ? PANEL_W : 0); // the Now panel is open from the start
       director.attach(w);
@@ -68,7 +77,8 @@ export function App() {
         <Waybill s={snap.state} />
         <Approvals s={snap.state} live={live} onPick={setSelected} onOpen={setPanel} />
       </div>
-      <Feed s={snap.state} onPick={setSelected} />
+      {log && <Feed s={snap.state} onPick={setSelected} />}
+      {snap.ready && <Narrator state={snap.state} onOpen={openTarget} log={log} onLog={() => setLog((v) => !v)} />}
       <Controls snap={snap} auto={auto} panel={panel} onPanel={setPanel} onRecenter={() => world.current?.recenter()} />
       <Quiet snap={snap} />
       {panel?.kind === "agent" && <Inspector key={panel.id} id={panel.id} state={snap.state} live={live} onClose={close} onOpen={setPanel} />}
