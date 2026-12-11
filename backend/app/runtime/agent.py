@@ -7,6 +7,7 @@ That is deliberate: what an agent knows next time is what it chose to write down
 """
 import contextlib
 import json
+import re
 import logging
 from dataclasses import dataclass, field
 
@@ -179,6 +180,21 @@ def _shorten_old_results(convo: list[dict]) -> int:
     return n
 
 
+_CASE_IN_RESULT = re.compile(r"\bcase\s*#(\d+)", re.I)
+
+
+def _cases_in(name: str, args: dict, out: str) -> list[int]:
+    """Case ids a tool call concerns: an explicit case_id, a newly opened case, or cases named in a message."""
+    ids = set()
+    if isinstance(args.get("case_id"), int):
+        ids.add(args["case_id"])
+    if name == "open_case":
+        ids.update(int(x) for x in _CASE_IN_RESULT.findall(out[:120]))
+    if name in ("send_message", "send_email", "reply_email"):
+        ids.update(int(x) for x in _CASE_IN_RESULT.findall(str(args.get("body", ""))))
+    return sorted(ids)
+
+
 def _tool_defs(names: list[str]) -> tuple[list[dict], list[str]]:
     defs, missing = [], []
     for n in dict.fromkeys(BASE_TOOLS + names):
@@ -334,6 +350,10 @@ async def run_turn(agent_id: str, trigger: str = "wake", *, messages: list[Messa
                         if sp is not None and hasattr(sp, "set_output"):
                             with contextlib.suppress(Exception):
                                 sp.set_output(out, ok)
+                                cases = _cases_in(name, args, out)
+                                if cases:
+                                    # Lets Langfuse filter every observation that touched a case.
+                                    sp.update(metadata={"case_ids": cases, "case": ",".join(map(str, cases))})
                     stats["tool_calls"] += 1
                     stats["tool_errors"] += 0 if ok else 1
                     stats["tools_used"].append(name)
