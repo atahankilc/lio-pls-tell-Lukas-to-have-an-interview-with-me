@@ -55,6 +55,8 @@ export interface Site {
   setDesks?: (desks: { color: string; vacant: boolean }[], now: number, instant: boolean) => void;
   /** The data room: what the company has been given, read and learned. */
   setKnowledge?: (k: Knowledge, now: number, instant: boolean) => void;
+  /** A supplier: how much of its paperwork we have read. */
+  setStack?: (files: number, opened: number, unseen: number) => void;
   /** A customer's plant: something threatens its supply. */
   setAlarm?: (on: boolean) => void;
 }
@@ -265,7 +267,8 @@ function buildHQ(): Partial<Site> & { group: THREE.Group } {
 
 export interface Knowledge {
   files: number; // files the customer has given us
-  read: number; // distinct files an agent has read (or tables loaded)
+  read: number; // distinct files an agent has opened (read or loaded as a table)
+  unseen?: number; // new or changed files nobody has opened yet
   drops: number; // deliveries of new data
   notes: number; // what the company has learned: memories and knowledge-base entries
 }
@@ -310,7 +313,7 @@ function buildArchive(): Partial<Site> & { group: THREE.Group } {
   let lastDrops = -1;
 
   const setKnowledge = (k: Knowledge, now: number, instant: boolean) => {
-    const key = `${k.files}:${k.read}:${k.drops}:${k.notes}`;
+    const key = `${k.files}:${k.read}:${k.drops}:${k.notes}:${k.unseen ?? 0}`;
     if (key === last) return;
     last = key;
     const r = rng(5);
@@ -338,7 +341,8 @@ function buildArchive(): Partial<Site> & { group: THREE.Group } {
       p.castShadow = true;
       raw.add(p);
     }
-    const boxes = unread ? Math.min(7, Math.max(1, Math.round(share * 4)) + Math.min(3, k.drops)) : 0;
+    const fresh = k.unseen != null ? Math.min(3, Math.ceil(k.unseen / 5)) : Math.min(3, k.drops);
+    const boxes = unread ? Math.min(7, Math.max(1, Math.round(share * 4)) + fresh) : 0;
     const newBox = !instant && lastDrops >= 0 && k.drops > lastDrops;
     parcels = [];
     for (let i = 0; i < boxes; i++) {
@@ -502,7 +506,50 @@ function buildSupplier(id: string, centre: THREE.Vector3): Partial<Site> & { gro
     top = ht + 0.6;
   }
   const gate = V(centre.x, centre.z + 2.6);
+  // its paperwork, on the pad: loose sheets nobody has read, a box of folders we have
+  const stackG = new THREE.Group();
+  g.add(stackG);
+  const sheetGeo = new THREE.BoxGeometry(0.55, 0.03, 0.75);
+  const sheetMat = matte(C.paper);
+  const folderGeo = new THREE.BoxGeometry(0.07, 0.5, 0.62);
+  let stackKey = "";
+  const setStack = (files: number, opened: number, unseen: number) => {
+    const key = `${files}:${opened}:${unseen}`;
+    if (key === stackKey) return;
+    stackKey = key;
+    stackG.clear();
+    const sr = rng(h + 7);
+    const loose = Math.min(16, Math.ceil(Math.max(0, files - opened) / 5));
+    for (let i = 0; i < loose; i++) {
+      const p = new THREE.Mesh(sheetGeo, sheetMat);
+      p.position.set(-1.55, 0.13 + i * 0.032, 2.55);
+      p.rotation.y = (sr() - 0.5) * 0.9;
+      p.castShadow = true;
+      stackG.add(p);
+    }
+    if (opened > 0) {
+      const tray = carton(1.15, 0.4, 0.85, kraft(C.kraftDark));
+      tray.position.set(1.4, 0.3, 2.6);
+      stackG.add(tray);
+      const n = Math.min(13, Math.ceil(opened / 2));
+      for (let i = 0; i < n; i++) {
+        const f = new THREE.Mesh(folderGeo, matte(i % 3 === 0 ? accent : 0xf5f0e2));
+        f.position.set(0.92 + i * 0.075, 0.55, 2.6);
+        f.rotation.z = (sr() - 0.5) * 0.1;
+        f.castShadow = true;
+        stackG.add(f);
+      }
+    }
+    if (unseen > 0) {
+      const box = carton(0.6, 0.45, 0.5, kraft(C.kraft));
+      box.position.set(-0.4, 0.33, 2.9);
+      const tape = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.08, 0.52), matte(C.signal));
+      tape.position.set(-0.4, 0.5, 2.9);
+      stackG.add(box, tape);
+    }
+  };
   return {
+    setStack,
     group: g,
     route: [HQ_BACK, JUNCTION, gate],
     slot: grid(V(centre.x, centre.z), [-1.15, 1.15, 0], [2.4, 3.8]),

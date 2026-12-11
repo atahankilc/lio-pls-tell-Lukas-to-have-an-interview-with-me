@@ -653,6 +653,20 @@ export class World {
       case "memory.added":
         if (id) this.stamp(id, p.scope === "company" ? "Shared a lesson" : "Noted", "quiet", 2.4);
         break;
+      case "document.read":
+      case "table.loaded": {
+        // a file read for the first time travels from where it belongs to the data room's shelves
+        const fresh = e.type === "document.read" ? p.first === true : !p.reloaded;
+        const from = typeof p.place === "string" ? this.sites.get(p.place) : undefined;
+        const shelf = this.sites.get("archive");
+        if (!fresh || !from || !shelf || from === shelf || this.now - this.lastFiling < 0.7) break;
+        this.lastFiling = this.now;
+        const sheet = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.03, 0.7), matte(e.type === "table.loaded" ? 0x8fb7d9 : C.paper, 0.8));
+        sheet.castShadow = true;
+        const a = from.centre.clone().setY(1.6), b = shelf.centre.clone().setY(2.0);
+        this.flight(sheet, () => tmp.copy(a), () => tmp2.copy(b), 1.4, 3, () => this.bump(shelf));
+        break;
+      }
       case "workspace.synced": {
         const n = (p.added || 0) + (p.changed || 0) + (p.removed || 0);
         const site = this.sites.get("archive");
@@ -984,7 +998,8 @@ export class World {
     }
     for (const [id, tag] of this.siteTags) {
       const n = perPlace.get(id)?.length ?? 0;
-      if (id !== "archive") {
+      const covered = Object.values(state.coverage).some((c) => c.places.some((p) => p.id === id));
+      if (id !== "archive" && !covered) {
         const country = state.places_meta[id]?.country ?? "";
         if (tag.sub.textContent !== country) tag.sub.textContent = country;
         tag.sub.classList.toggle("on", !!country);
@@ -1008,15 +1023,38 @@ export class World {
 
   /** The data room's contents and its label: files given, share read, what was learned. */
   private syncKnowledge(state: WorldState, instant: boolean) {
-    const files = Object.values(state.files).reduce((a, b) => a + b, 0);
-    const read = Object.keys(state.docsRead).length;
-    this.sites.get("archive")?.setKnowledge?.({ files, read, drops: state.dataDrops, notes: state.notes }, this.now, instant);
+    // the workspace's own count when we have it (live); otherwise what the events tell (replay)
+    const cov = Object.values(state.coverage);
+    let files: number, read: number, unseen: number | undefined, notes: number;
+    if (cov.length) {
+      files = cov.reduce((a, c) => a + c.totals.files, 0);
+      read = cov.reduce((a, c) => a + c.totals.opened, 0);
+      unseen = cov.reduce((a, c) => a + c.totals.unseen + c.totals.stale, 0);
+      notes = cov.reduce((a, c) => a + c.knowledge.kb_entries + c.knowledge.agent_memories, 0);
+      for (const c of cov)
+        for (const p of c.places) {
+          this.sites.get(p.id)?.setStack?.(p.files, p.opened, p.unseen + p.stale);
+          const tag = this.siteTags.get(p.id);
+          if (tag) {
+            const country = state.places_meta[p.id]?.country;
+            const line = [country, `${p.opened} of ${p.files} files read`].filter(Boolean).join(" · ");
+            if (tag.sub.textContent !== line) tag.sub.textContent = line;
+            tag.sub.classList.add("on");
+          }
+        }
+    } else {
+      files = Object.values(state.files).reduce((a, b) => a + b, 0);
+      read = Object.keys(state.docsRead).length;
+      notes = state.notes;
+    }
+    this.sites.get("archive")?.setKnowledge?.({ files, read, unseen, drops: state.dataDrops, notes }, this.now, instant);
     const tag = this.siteTags.get("archive");
     if (!tag) return;
     const parts: string[] = [];
-    if (files) parts.push(`${files} files`, `${Math.min(100, Math.round((read / files) * 100))}% read`);
+    if (files) parts.push(`${files} files`, `${Math.min(100, Math.round((read / files) * 100))}% understood`);
     else if (read) parts.push(`${read} read`);
-    if (state.notes) parts.push(`${state.notes} learned`);
+    if (unseen) parts.push(`${unseen} new`);
+    if (notes) parts.push(`${notes} learned`);
     const line = parts.join(" · ");
     if (tag.sub.textContent !== line) tag.sub.textContent = line;
     tag.sub.classList.toggle("on", !!line);
@@ -1198,6 +1236,7 @@ export class World {
 
   /* The director's camera: when something that matters happens, look at it for a moment,
      then go back to the overview. Only while the camera is ours (auto) and no case is followed. */
+  private lastFiling = -10;
   private focus: { target: THREE.Vector3; dist: number; until: number; weight: number } | null = null;
 
   private lookAt(pos: THREE.Vector3 | null | undefined, weight: number, seconds: number) {
