@@ -11,7 +11,7 @@ from app.core.config import settings
 from app.core.db import session
 from app.core.models import Customer
 from app.core.tools import ToolError
-from app.workspace import files, models, tools  # noqa: F401
+from app.workspace import files, models, tools, watch  # noqa: F401
 from app.workspace.api import router  # noqa: F401
 
 log = logging.getLogger(__name__)
@@ -21,8 +21,12 @@ DATA_SUFFIX = "-data"
 
 async def startup() -> None:
     """Configuration, not logic: every `<id>-data` folder in the data directory is a
-    customer's workspace. Make sure each has its row, and index its files."""
-    if settings.mock_world or not settings.data_dir.is_dir():
+    customer's workspace. Make sure each has its row, index its files, and start the
+    background sync (it only works while the company clock runs)."""
+    if settings.mock_world:
+        return
+    watch.start()
+    if not settings.data_dir.is_dir():
         return
     for folder in sorted(settings.data_dir.iterdir()):
         if not folder.is_dir() or not folder.name.endswith(DATA_SUFFIX) or folder.name.startswith("."):
@@ -43,3 +47,7 @@ async def startup() -> None:
             log.info("workspace %s indexed: %s", c.id, diff.counts)
         except (ToolError, OSError) as e:  # a missing folder must not stop the app
             log.warning("workspace %s not indexed: %s", c.id, e)
+
+
+def shutdown() -> None:
+    watch.stop()

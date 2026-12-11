@@ -13,7 +13,7 @@ from datetime import UTC, datetime, timedelta
 from pydantic import BaseModel, Field
 
 from app.core.tools import ToolContext, ToolError, tool
-from app.workspace import documents, files, sync, tables
+from app.workspace import documents, files, sync, tables, watch
 
 MAX_LIST = 150
 
@@ -45,6 +45,8 @@ async def sync_workspace(ctx: ToolContext, args: SyncArgs) -> str:
     customer = files.customer_for(ctx)
     ctx.set_state(location="archive", activity="Syncing the customer's files")
     r = await sync.sync_customer(customer.id, force=args.force, agent_id=ctx.agent_id)
+    if r.fresh:
+        watch.notify(r, exclude=ctx.agent_id)
     head = f"{r.total} files in the workspace ({r.source})."
     if not r.fresh:
         head = f"Already synced {round(datetime.now(UTC).timestamp() - r.at)}s ago. " + head

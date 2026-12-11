@@ -4,7 +4,7 @@ import asyncio
 from fastapi import APIRouter, HTTPException
 
 from app.core.tools import ToolError
-from app.workspace import files, sync, tables
+from app.workspace import files, sync, tables, watch
 
 router = APIRouter(prefix="/api/workspace", tags=["workspace"])
 
@@ -24,6 +24,8 @@ async def sync_now(customer_id: str, force: bool = False):
         result = await sync.sync_customer(customer_id, force=force)
     except ToolError as e:
         raise HTTPException(502, str(e)) from e
+    if result.fresh:
+        watch.notify(result)
     return result.as_dict()
 
 

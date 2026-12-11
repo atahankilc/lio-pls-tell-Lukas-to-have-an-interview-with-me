@@ -181,6 +181,10 @@ turns. `POST /api/runtime/approvals/{id}/decide {status, answer}` lets a human d
 an approval from the UI.
 
 
+While the clock runs, the workspace syncs each portal customer every
+`WORKSPACE_SYNC_MINUTES` (default 20) and sends every agent scoped to that customer
+(else the CEO) a system task listing the added, changed and removed files.
+
 Installed tool names (give these in an agent's `tools`):
 - management (the CEO's): `team_performance`, `agent_performance`, `compare_versions`,
   `budget_status`, `list_team`, `list_available_tools`, `list_evaluators`, `hire_agent`,
