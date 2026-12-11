@@ -326,3 +326,68 @@ async def test_experiment_says_which_items_it_used(company, monkeypatch):
         ev = s.scalars(select(Event).where(Event.type == "experiment.completed").order_by(Event.id)).all()
     assert len(ev) == 3 and ev[0].agent_id == "ceo" and ev[0].payload["subject_agent"] == a.id
     assert ev[0].payload["candidate"] == {"effort": "low"} and "comparison" in ev[0].payload
+
+
+async def test_mail_autonomy_is_set_from_above_only(company, monkeypatch):
+    monkeypatch.setenv("AGENT_CHANGE_COOLDOWN_MINUTES", "0")
+    lead = hire(role="lead", name="Lea", manager_id="ceo")
+    worker = hire(name="Wim", manager_id=lead.id)
+    peer = hire(role="peer", name="Pia", manager_id="ceo")
+    trust = {"customer": "testco", "mail_autonomy": "send"}
+    with pytest.raises(ToolError, match="your own mail autonomy"):
+        await use("update_agent", ctx=ToolContext(agent_id=worker.id), agent_id=worker.id, changes={"scope": trust},
+                  reason=REASON, expected_effect=EXPECT)
+    with pytest.raises(ToolError, match="above"):
+        await use("update_agent", ctx=ToolContext(agent_id=peer.id), agent_id=worker.id, changes={"scope": trust},
+                  reason=REASON, expected_effect=EXPECT)
+    with pytest.raises(ToolError, match="must be one of"):
+        await use("update_agent", agent_id=worker.id, changes={"scope": {"mail_autonomy": "always"}},
+                  reason=REASON, expected_effect=EXPECT)
+    # the direct manager and anyone above may
+    await use("update_agent", ctx=ToolContext(agent_id=lead.id), agent_id=worker.id, changes={"scope": trust},
+              reason=REASON, expected_effect=EXPECT, expected_metric="draft_approval_rate", expected_direction="same")
+    assert registry.get_agent(worker.id).scope["mail_autonomy"] == "send"
+    # dropping the key is a change too: a peer may not do it
+    with pytest.raises(ToolError, match="above"):
+        await use("update_agent", ctx=ToolContext(agent_id=peer.id), agent_id=worker.id,
+                  changes={"scope": {"customer": "testco"}}, reason=REASON, expected_effect=EXPECT)
+    await use("update_agent", agent_id=worker.id, changes={"scope": {"customer": "testco", "mail_autonomy": "review"}},
+              reason=REASON, expected_effect=EXPECT)
+    # other scope edits do not need the chain
+    await use("update_agent", ctx=ToolContext(agent_id=worker.id), agent_id=worker.id,
+              changes={"scope": {"customer": "other", "mail_autonomy": "review"}}, reason=REASON, expected_effect=EXPECT)
+    # at hire: only the new agent's manager or someone above it
+    with pytest.raises(ToolError, match="manager"):
+        await use("hire_agent", ctx=ToolContext(agent_id=peer.id), name="Ned", title="T", role="r", system_prompt=PROMPT,
+                  manager_id=lead.id, scope={"mail_autonomy": "send"}, reason=REASON, expected_effect=EXPECT)
+    await use("hire_agent", name="Ned", title="T", role="r", system_prompt=PROMPT, manager_id=lead.id,
+              scope={"mail_autonomy": "send"}, reason=REASON, expected_effect=EXPECT)
+
+
+async def test_performance_shows_mail_autonomy_and_draft_outcomes(company):
+    from datetime import UTC, datetime, timedelta
+
+    from app.mail.models import MailDraft
+
+    senior = hire(name="Sen", tier="senior", manager_id="ceo")
+    junior = hire(name="Jun", tier="junior", manager_id="ceo")
+    blocked = hire(name="Blo", tier="senior", manager_id="ceo", scope={"customer": "testco", "mail_autonomy": "review"})
+    t0 = datetime.now(UTC) - timedelta(hours=1)
+    with session() as s:
+        for status, minutes in (("approved", 10), ("approved", 30), ("rejected", 20), ("pending", None)):
+            s.add(MailDraft(op="send", status=status, agent_id=junior.id, to_address="x@example.com", subject="s", body="b",
+                            text="b", created_at=t0, decided_by="ceo" if minutes else "",
+                            note="Name the order." if status == "rejected" else "",
+                            decided_at=t0 + timedelta(minutes=minutes) if minutes else None))
+    sen = (await use("agent_performance", agent_id=senior.id))["mail"]
+    assert (sen["autonomy"], sen["source"]) == ("send", "tier default (senior)")
+    blo = (await use("agent_performance", agent_id=blocked.id))["mail"]
+    assert blo["autonomy"] == "review" and blo["source"].startswith("explicit override")
+    jun = (await use("agent_performance", agent_id=junior.id))["mail"]
+    assert (jun["autonomy"], jun["reviewer"]) == ("review", "ceo")
+    author = jun["as_author"]
+    assert (author["approved"], author["rejected"], author["pending"], author["approval_rate"]) == (2, 1, 1, 0.667)
+    assert author["recent_rejections"][0]["note"] == "Name the order."
+    boss = (await use("agent_performance", agent_id="ceo"))["mail"]["as_reviewer"]
+    assert (boss["decided"], boss["approved"], boss["rejected"], boss["waiting_on_it_now"]) == (3, 2, 1, 1)
+    assert boss["wait_avg_minutes"] == 20.0 and boss["wait_median_minutes"] == 20.0

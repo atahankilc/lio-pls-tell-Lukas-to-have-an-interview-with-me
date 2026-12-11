@@ -179,7 +179,7 @@ class HireArgs(AgentSpec):
                                              'will stay the same, e.g. "cost per turn down by about half, finding_supported '
                                              'unchanged". It is checked against the measurements later.')
     expected_metric: str | None = Field(default=None, description="The one metric that decides whether this worked: "
-                                        "cost_per_turn_usd, latency_avg_s, tool_error_rate, or a score name")
+                                        "cost_per_turn_usd, latency_avg_s, tool_error_rate, draft_approval_rate, or a score name")
     expected_direction: str | None = Field(default=None, description="Where you expect that metric to go: up | down | same")
     problem: str | None = Field(default=None, description="Short snake_case label of the recurring problem this addresses, "
                                 "e.g. unsupported_findings. Reuse a label from change_history when it is the same problem.")
@@ -198,6 +198,7 @@ async def hire_agent(ctx: ToolContext, args: HireArgs) -> str:
     spec = AgentSpec(**args.model_dump(exclude={"reason", *PREDICTION_FIELDS}))
     if spec.manager_id is None:
         spec.manager_id = ctx.agent_id
+    guardrails.check_mail_autonomy_on_hire(ctx.agent_id, spec.manager_id, spec.scope)
     known = all_tools()
     unknown = [t for t in spec.tools if t not in known]
     try:
@@ -222,7 +223,7 @@ class UpdateAgentArgs(BaseModel):
                                              'will stay the same, e.g. "cost per turn down by about half, finding_supported '
                                              'unchanged". It is checked against the measurements later.')
     expected_metric: str | None = Field(default=None, description="The one metric that decides whether this worked: "
-                                        "cost_per_turn_usd, latency_avg_s, tool_error_rate, or a score name")
+                                        "cost_per_turn_usd, latency_avg_s, tool_error_rate, draft_approval_rate, or a score name")
     expected_direction: str | None = Field(default=None, description="Where you expect that metric to go: up | down | same")
     problem: str | None = Field(default=None, description="Short snake_case label of the recurring problem this addresses, "
                                 "e.g. unsupported_findings. Reuse a label from change_history when it is the same problem.")
@@ -241,6 +242,7 @@ async def update_agent(ctx: ToolContext, args: UpdateAgentArgs) -> str:
     if not args.changes:
         raise ToolError("No changes given.")
     guardrails.check_self_change(ctx.agent_id, a, args.changes)
+    guardrails.check_mail_autonomy(ctx.agent_id, a, args.changes)
     if any(k in args.changes and args.changes[k] != getattr(a, k) for k in MEASURED_FIELDS):
         guardrails.check_cooldown(a.id)
     if "status" in args.changes and args.changes["status"] not in ("active", "paused"):

@@ -218,10 +218,19 @@ def agent_report(agent_id: str, version: int | None = None, window_hours: float 
     report = {"agent_id": agent_id, **agent, "version_filter": version,
               "window": {"from": since.isoformat(), "to": (until or now()).isoformat()},
               **summarise(turns, scores), "turns_by_version": dict(sorted(versions.items())),
-              "cases": case_stats(agent_id, since, until), "langfuse": lf.status()}
+              "cases": case_stats(agent_id, since, until), "mail": _mail(agent_id, since, until), "langfuse": lf.status()}
     if info["truncated"]:
         report["note"] = "Langfuse returned more rows than the cap; numbers cover the newest part of the window."
     return report
+
+
+def _mail(agent_id: str, since: datetime, until: datetime | None) -> dict:
+    from app.management.mailstats import mail_stats
+
+    try:
+        return mail_stats(agent_id, since, until)
+    except Exception as e:  # mail numbers are a bonus; a broken mail table must not break the report
+        return {"error": f"{type(e).__name__}: {e}"[:200]}
 
 
 def _delta(a: float | None, b: float | None) -> float | None:
@@ -347,7 +356,9 @@ def snapshot(agent_id: str, window_hours: float = 24) -> dict:
             "cost_per_turn_usd": r["cost_per_turn_usd"], "latency_avg_s": r["latency_avg_s"],
             "tool_error_rate": r["tool_error_rate"], "scores": r["scores"],
             "cases_opened": r["cases"]["opened"], "cases_resolved": r["cases"]["resolved"],
-            "value_opened": r["cases"]["value_opened"]}
+            "value_opened": r["cases"]["value_opened"],
+            "draft_approval_rate": (r.get("mail") or {}).get("as_author", {}).get("approval_rate"),
+            "mail_autonomy": (r.get("mail") or {}).get("autonomy")}
 
 
 def snapshot_line(snap: dict) -> str:

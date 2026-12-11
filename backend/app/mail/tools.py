@@ -10,8 +10,10 @@ READ_LIMIT = 4000
 
 
 def _queued(d: MailDraft) -> str:
-    return (f"NOT sent yet: stored as draft #{d.id} for {d.to_name or d.to_address}. A human reviews outgoing mail; "
-            "you will be told when it is approved and sent, or rejected. Do not write it again; go on with other work.")
+    reviewer = service.reviewer_for(d.agent_id)
+    who = f"your manager ({reviewer})" if reviewer else "the founder"
+    return (f"NOT sent yet: stored as draft #{d.id} for {d.to_name or d.to_address}; {who} reviews it first. You will "
+            "be told when it is approved and sent, or rejected. Do not write it again; go on with other work.")
 
 
 class SendEmailArgs(BaseModel):
@@ -106,3 +108,59 @@ async def read_email_thread(ctx: ToolContext, args: ReadThreadArgs) -> str:
     if len(msgs) > 12:
         out.insert(3, f"[{len(msgs) - 12} older messages not shown]")
     return "\n".join(out)
+
+
+# ---------- reviewing your reports' mail ----------
+
+class ListDraftsArgs(BaseModel):
+    status: str = Field(default="pending", description='"pending", "approved", "rejected" or "all"')
+    draft_id: int | None = Field(default=None, description="Show this one draft in full")
+
+
+@tool("list_mail_drafts", "List outgoing mail written by people below you in the org chart that waits for your review "
+      "(or was decided). Pass draft_id to see one in full.", ListDraftsArgs)
+async def list_mail_drafts(ctx: ToolContext, args: ListDraftsArgs) -> str:
+    if args.draft_id is not None:
+        d = service.get_draft(args.draft_id)
+        if d is None or not service.may_review(ctx.agent_id, d.agent_id):
+            raise ToolError(f"No draft {args.draft_id} from anyone reporting to you.")
+        return (f"Draft #{d.id} [{d.status}] by {d.agent_id} to {d.to_name} <{d.to_address}> ({d.party_kind}"
+                f"{' ' + d.party_key if d.party_key else ''}){f', case {d.case_id}' if d.case_id else ''}\n"
+                f"Subject: {d.subject}\n-----\n{service.text_for(d)}\n-----"
+                + (f"\nDecided by {d.decided_by}: {d.note}" if d.status != "pending" else ""))
+    rows = [d for d in service.list_drafts(None if args.status == "all" else args.status, limit=200)
+            if service.may_review(ctx.agent_id, d.agent_id)][:40]
+    if not rows:
+        return f"no {'' if args.status == 'all' else args.status + ' '}drafts from your reports"
+    return "\n".join(f"#{d.id} [{d.status}] by {d.agent_id} to {d.to_name or d.to_address} ({d.party_kind}) | "
+                     f"{d.subject}" + (f" | case {d.case_id}" if d.case_id else "")
+                     + f" | {d.created_at.isoformat(timespec='minutes')}" for d in rows)
+
+
+class ReviewDraftArgs(BaseModel):
+    draft_id: int
+    decision: str = Field(description='"approved" (it is sent at once) or "rejected" (nothing is sent)')
+    note: str = Field(default="", description="For a rejection: exactly what to change. Shown to the author")
+
+
+@tool("review_mail_draft", "Approve or reject an outgoing mail written by someone who reports to you. Approving sends "
+      "it immediately under our name, so read the exact text first: right recipient, facts match the records, "
+      "nothing commercial accepted or promised. You cannot approve your own mail.", ReviewDraftArgs, mutating=True)
+async def review_mail_draft(ctx: ToolContext, args: ReviewDraftArgs) -> str:
+    if args.decision not in ("approved", "rejected"):
+        raise ToolError('decision must be "approved" or "rejected".')
+    d = service.get_draft(args.draft_id)
+    if d is None:
+        raise ToolError(f"There is no draft {args.draft_id}. Use list_mail_drafts.")
+    if d.agent_id == ctx.agent_id:
+        raise ToolError("You cannot review your own mail; your manager does.")
+    if not service.may_review(ctx.agent_id, d.agent_id):
+        raise ToolError(f"Draft {d.id} was written by {d.agent_id}, who does not report to you. Only someone above the "
+                        "author in the org chart may review it.")
+    try:
+        d = await service.decide_draft(d.id, approve=args.decision == "approved", by=ctx.agent_id, note=args.note)
+    except (service.MailRefused, MailProviderError) as e:
+        raise ToolError(str(e)) from e
+    if d.status == "approved":
+        return f"approved: draft #{d.id} sent as email thread #{d.thread_id}. {d.agent_id} has been told."
+    return f"rejected: draft #{d.id} was not sent. {d.agent_id} has your note."

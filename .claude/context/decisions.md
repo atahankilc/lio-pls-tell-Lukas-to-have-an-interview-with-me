@@ -133,3 +133,16 @@ behalf of <customer> Procurement", atem-lab.com. Hired agents get generated pers
 names. The founder does not send mail by hand under their own name: the first real mail
 to Acme is found, written and sent by a hired agent, with the user approving the first
 ones before they go out.
+
+## D-018: Outgoing mail is approved by the author's manager; approval can be delegated (Fri 11 Dec, evening)
+
+The user: "o işle kim sorumluysa o onaylar. Bir şirkette her şeyi CEO mu onaylar ... şirket
+büyüyünce onun da delegasyonu yapılır". A draft goes to the author's manager in the org
+chart, who approves or rejects it with a note. A manager can let a report send without
+review (`scope.mail_autonomy = "send"`) when the numbers support it, and take it back.
+The founder reviews only mail by the top agent, and can still decide any draft.
+Refined the same evening: "senior ... zaten o bilmeli neyi nasıl yapması gerektiğini, o gidip kimden izin
+istesin". Default autonomy follows the tier: senior sends without review, mid and junior go to their
+manager. An explicit setting from above overrides it both ways (block a senior, trust a junior).
+Until this is live, the main session reviews drafts as the founder's stand-in ("sen araya giren kişi ol").
+Consequence: replaces the founder-approves-everything default of D-017.

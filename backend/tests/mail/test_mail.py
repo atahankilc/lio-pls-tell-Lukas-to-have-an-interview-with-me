@@ -266,7 +266,7 @@ async def test_real_sends_wait_for_human_approval(world):
     assert d.status == "pending" and d.text.startswith(d.body) and "(AI agent), Atem" in d.text
     ev = events_of("email.draft_created")[0].payload
     assert ev["draft_id"] == 1 and ev["party"] == "supplier:s-1" and events_of("email.sent") == []
-    with pytest.raises(ToolError, match="still waiting for a human"):
+    with pytest.raises(ToolError, match="still waiting for review"):
         await send(agent, subject="Again")
 
     d = await service.decide_draft(1, approve=True, by="human")

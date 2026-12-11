@@ -122,6 +122,17 @@ def _format_inbox(msgs: list[Message]) -> str:
     return "\n\n".join(out)
 
 
+# Tools every manager gets: reviewing the work of the people who report to them.
+MANAGER_TOOLS = ["list_mail_drafts", "review_mail_draft"]
+
+
+def _manager_tools(agent_id: str) -> list[str]:
+    """Review tools for agents with direct reports, if the module providing them is installed."""
+    with session() as s:
+        has_reports = s.scalar(select(Agent.id).where(Agent.manager_id == agent_id, Agent.status != "fired").limit(1))
+    return [n for n in MANAGER_TOOLS if has_reports and get_tool(n) is not None]
+
+
 def _tool_defs(names: list[str]) -> tuple[list[dict], list[str]]:
     defs, missing = [], []
     for n in dict.fromkeys(BASE_TOOLS + names):
@@ -215,7 +226,7 @@ async def run_turn(agent_id: str, trigger: str = "wake", *, messages: list[Messa
             parts.append("## Nothing new\nYou were woken without a message. Look at your open cases and decide what moves them forward.")
         new_text = "\n\n".join(parts)
 
-    tool_defs, missing = _tool_defs(cfg["tools"])
+    tool_defs, missing = _tool_defs(cfg["tools"] + _manager_tools(agent_id))
     allowed = {t["name"] for t in tool_defs}
     system = "\n\n".join(x for x in [cfg["system_prompt"].strip(), CHARTER, _identity(a, cfg)] if x)
     context = "\n\n".join(x for x in [memory.briefing(agent_id), _recent_turns(agent_id), _my_cases(agent_id), new_text] if x)

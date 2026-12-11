@@ -62,6 +62,10 @@ def _metric(numbers: dict, name: str) -> tuple[float | None, int | None]:
         sc = numbers["scores"][name]
         return sc.get("mean"), sc.get("n")
     value = numbers.get(name)
+    if value is None and name == "draft_approval_rate":  # a full report keeps it under mail
+        author = (numbers.get("mail") or {}).get("as_author") or {}
+        value = author.get("approval_rate")
+        return (float(value), author.get("approved", 0) + author.get("rejected", 0)) if value is not None else (None, None)
     return (float(value), numbers.get("turns")) if isinstance(value, int | float) else (None, None)
 
 

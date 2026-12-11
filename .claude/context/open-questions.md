@@ -18,6 +18,11 @@ Schäfer, on site Sat about 10:00 to 12:00), or **docs**.
 | Q-005 | How is the Langfuse challenge submitted and judged (separate form, access to our project, part of the video)? | Langfuse |
 | Q-006 | Email provider. Needs: send from an address registered in the portal, and read the replies. Researched 11 Dec: **Resend** needs a domain we own (DNS verify for sending, MX for receiving; free plan 100 mails/day and received mail counts). **AgentMail** gives instant `@agentmail.to` inboxes with no domain, threads and reply API, polling without a public URL; free plan 3 inboxes, 100 sends/day, adds a footer; its policy forbids cold outreach. Claude recommends AgentMail unless the user has a domain with DNS access. Mail goes behind an interface so the provider can be swapped. | user |
 
+- **Q-044** Do the in-character inboxes remember earlier mails (across threads, or only the quoted
+  thread), and do the organisers read or weigh the mail teams send? The brief and deck say nothing
+  about either, only "Agent to agent, if you dare" and that talking to anyone does not change the
+  data. Ask a Lio mentor on site. Until then: assume they can read everything, keep mail purposeful.
+
 ## Credentials and setup
 
 | ID | Question | Ask |

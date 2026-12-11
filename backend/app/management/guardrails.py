@@ -82,3 +82,52 @@ def check_fire(actor: str, agent: Agent) -> None:
     if open_cases and not same_role:
         raise ToolError(f"{agent.id} is the last {agent.role} and owns {open_cases} open cases. Hand the cases to a "
                         "colleague (update_case owner) or hire a replacement for the role first.")
+
+
+MAIL_AUTONOMY_VALUES = ("send", "review")
+
+
+def chain_above(agent_id: str) -> list[str]:
+    """The agent's managers, nearest first. The mail module owns this rule when it is present."""
+    try:
+        from app.mail.service import chain_above as mail_chain
+
+        return mail_chain(agent_id)
+    except ImportError:
+        pass
+    out: list[str] = []
+    with session() as s:
+        a = s.get(Agent, agent_id)
+        while a is not None and a.manager_id and a.manager_id not in out and a.manager_id != agent_id:
+            out.append(a.manager_id)
+            a = s.get(Agent, a.manager_id)
+    return out
+
+
+def check_mail_autonomy(actor: str, agent: Agent, changes: dict) -> None:
+    """Only someone above an agent in the chain may set, change or remove its `scope.mail_autonomy`;
+    nobody sets it for themselves. A scope written without the key removes the override, which is
+    also a change."""
+    if "scope" not in changes:
+        return
+    old = (agent.scope or {}).get("mail_autonomy")
+    new = (changes["scope"] or {}).get("mail_autonomy")
+    if old == new:
+        return
+    if new is not None and str(new).lower() not in MAIL_AUTONOMY_VALUES:
+        raise ToolError(f'scope.mail_autonomy must be one of {MAIL_AUTONOMY_VALUES} (or left out to follow the tier).')
+    if actor == agent.id:
+        raise ToolError("You cannot set your own mail autonomy; whoever you report to decides that.")
+    if actor not in chain_above(agent.id):
+        raise ToolError(f"Only someone above {agent.id} in the reporting chain may change its mail autonomy.")
+
+
+def check_mail_autonomy_on_hire(actor: str, manager_id: str | None, scope: dict) -> None:
+    """A hire's mail autonomy is set by its manager or someone above that manager."""
+    value = (scope or {}).get("mail_autonomy")
+    if value is None:
+        return
+    if str(value).lower() not in MAIL_AUTONOMY_VALUES:
+        raise ToolError(f'scope.mail_autonomy must be one of {MAIL_AUTONOMY_VALUES} (or left out to follow the tier).')
+    if manager_id != actor and actor not in chain_above(manager_id or ""):
+        raise ToolError("Only the new agent's manager, or someone above that manager, may set its mail autonomy.")

@@ -138,3 +138,15 @@ def test_reports_do_not_wake_but_ride_along(clean_db):
     messaging.send_message("human", a.id, "Please look at case 1.", kind="task")
     assert messaging.has_wake(a.id) is True
     assert [m.kind for m in messaging.unread(a.id)] == ["report", "task"]
+
+
+async def test_managers_get_review_tools_when_installed(clean_db, monkeypatch):
+    from app.core import tools as core_tools
+    boss = hire()
+    worker = registry.hire_agent(AgentSpec(name="W", title="Worker", role="worker", system_prompt="w",
+                                           manager_id=boss.id, scope={"customer": "testco"}), by="test")
+    installed = {n: object() for n in agent_loop.MANAGER_TOOLS}
+    real_get = core_tools.get_tool
+    monkeypatch.setattr(agent_loop, "get_tool", lambda n: installed.get(n) or real_get(n))
+    assert agent_loop._manager_tools(boss.id) == agent_loop.MANAGER_TOOLS
+    assert agent_loop._manager_tools(worker.id) == []

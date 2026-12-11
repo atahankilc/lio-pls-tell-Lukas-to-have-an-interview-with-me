@@ -15,7 +15,7 @@ from sqlalchemy import func, select
 from app.core import events
 from app.core.config import settings
 from app.core.db import session
-from app.core.models import Agent, Customer, Event, now
+from app.core.models import Agent, Case, Customer, Event, Message, now
 from app.mail.config import cfg
 from app.mail.models import MailDraft, MailInbox, MailMessage, MailThread
 from app.mail.provider import (
@@ -124,6 +124,47 @@ def signature(agent: Agent | None, customer: Customer | None) -> str:
     return "\n".join(ln for ln in out if ln)
 
 
+_CLOSING = re.compile(
+    r"^(best|best regards|kind regards|warm regards|regards|thanks|thank you|many thanks|sincerely|yours sincerely)"
+    r"[\s,.!]*$", re.IGNORECASE)
+
+
+def strip_closing(body: str, agent_name: str | None = None) -> str:
+    """Drop a closing the author wrote at the end ("Best regards," and maybe their own name).
+
+    The signature carries both, so leaving them would double the closing.
+    """
+    lines = body.rstrip().split("\n")
+
+    def last(i: int) -> int:  # index of the last non-empty line at or before i
+        while i >= 0 and not lines[i].strip():
+            i -= 1
+        return i
+
+    i = last(len(lines) - 1)
+    if i < 0:
+        return body.rstrip()
+    if agent_name and lines[i].strip().strip(",.").casefold() == agent_name.strip().casefold():
+        j = last(i - 1)
+        if j >= 0 and _CLOSING.match(lines[j].strip()):
+            i = j
+        else:
+            i = len(lines)  # a lone name line is left alone
+    elif _CLOSING.match(lines[i].strip()):
+        pass
+    else:
+        i = len(lines)
+    kept = "\n".join(lines[:i]).rstrip()
+    return kept if kept else body.rstrip()
+
+
+def compose(body: str, agent: Agent | None, customer: Customer | None, signature_text: str | None = None) -> str:
+    """The exact text that goes out: the author's body without its own closing, then the signature."""
+    if signature_text:
+        return body.rstrip() + "\n\n" + signature_text.strip()
+    return strip_closing(body, agent.name if agent else None) + "\n\n" + signature(agent, customer)
+
+
 # ---------- who may be written to ----------
 
 _scan_cache: dict[str, tuple[float, frozenset[str]]] = {}
@@ -211,12 +252,59 @@ def check_no_pending_draft(address: str, thread_id: int | None = None) -> None:
         q = q.where(MailDraft.thread_id == thread_id) if thread_id else q.where(MailDraft.to_address == norm_address(address))
         d = s.scalars(q).first()
     if d:
-        raise MailRefused(f"Draft #{d.id} to {d.to_name or d.to_address} is still waiting for a human to approve it. "
+        raise MailRefused(f"Draft #{d.id} to {d.to_name or d.to_address} is still waiting for review. "
                           "Do not write again until it is decided; you will be told.")
 
 
 def needs_approval() -> bool:
+    """Real sends go through review at all (dry run never does: nothing is delivered)."""
     return cfg.require_approval and not cfg.dry_run
+
+
+def mail_autonomy(agent: Agent | None) -> str:
+    """"send" (goes out without review) or "review" (the manager reviews first).
+
+    The one place this rule lives:
+    1. `scope.mail_autonomy` set on the agent wins: a manager can block a senior report
+       ("review") or delegate to a junior one ("send").
+    2. Otherwise seniority decides: tier "senior" sends; "mid" and "junior" are reviewed.
+    """
+    if agent is None:
+        return "review"
+    explicit = str((agent.scope or {}).get("mail_autonomy", "")).strip().lower()
+    if explicit in ("send", "review"):
+        return explicit
+    return "send" if (agent.tier or "").lower() == "senior" else "review"
+
+
+def needs_review(agent: Agent | None) -> bool:
+    """Does this agent's outgoing mail wait for its manager (or the founder) before it goes out?"""
+    return needs_approval() and mail_autonomy(agent) != "send"
+
+
+# ---------- who reviews: the org chart ----------
+
+def chain_above(agent_id: str) -> list[str]:
+    """The author's managers, nearest first (any status)."""
+    out: list[str] = []
+    with session() as s:
+        a = s.get(Agent, agent_id)
+        while a is not None and a.manager_id and a.manager_id not in out and a.manager_id != agent_id:
+            out.append(a.manager_id)
+            a = s.get(Agent, a.manager_id)
+    return out
+
+
+def reviewer_for(agent_id: str) -> str | None:
+    """Who reviews this author's mail: the nearest active manager. None = the founder, in the UI."""
+    for m in chain_above(agent_id):
+        if _active(m):
+            return m
+    return None
+
+
+def may_review(reviewer_id: str, author_id: str) -> bool:
+    return reviewer_id != author_id and reviewer_id in chain_above(author_id)
 
 
 # ---------- inboxes ----------
@@ -337,9 +425,9 @@ async def send_email(*, agent_id: str, customer_id: str | None, to: str, subject
     check_cooldown(addr)
     provider, inbox = _live_inbox(agent_id)
     customer, agent = _customer_and_agent(customer_id, agent_id)
-    text = body.rstrip() + "\n\n" + (signature_text.strip() if signature_text else signature(agent, customer))
+    text = compose(body, agent, customer, signature_text)
     subject = " ".join(subject.split())[:300]
-    if needs_approval() and not approved:
+    if needs_review(agent) and not approved:
         check_no_pending_draft(addr)
         return _draft(MailDraft(op="send", agent_id=agent_id, customer_id=customer_id, to_address=addr,
                                 to_name=to_name.strip(), party_kind=party_kind, party_key=slug(party_key),
@@ -387,9 +475,9 @@ async def reply_email(*, agent_id: str, thread_id: int, body: str,
         with session() as s:
             inbox = s.get(MailInbox, t.inbox_id) or inbox  # answer from the inbox the thread lives in
     customer, agent = _customer_and_agent(t.customer_id, agent_id)
-    text = body.rstrip() + "\n\n" + signature(agent, customer)
+    text = compose(body, agent, customer)
     subject = t.subject if norm_subject(t.subject) != t.subject.lower() else f"Re: {t.subject}"
-    if needs_approval() and not approved:
+    if needs_review(agent) and not approved:
         check_no_pending_draft(t.counterpart_address, thread_id=t.id)
         return _draft(MailDraft(op="reply", agent_id=agent_id, customer_id=t.customer_id, thread_id=t.id,
                                 to_address=t.counterpart_address, to_name=t.counterpart_name, party_kind=t.kind,
@@ -432,18 +520,86 @@ def _draft(d: MailDraft, place: str | None) -> MailDraft:
     with session() as s:
         s.add(d)
         s.flush()
-    events.set_agent_state(d.agent_id, activity=f"Waiting for approval of a mail to {d.to_name or d.party_key}")
+    reviewer = reviewer_for(d.agent_id)
+    events.set_agent_state(d.agent_id, activity=f"Waiting for review of a mail to {d.to_name or d.party_key}")
     events.emit("email.draft_created", agent_id=d.agent_id, customer_id=d.customer_id, draft_id=d.id,
                 thread_id=d.thread_id, party=place, to_name=d.to_name, to_kind=d.party_kind, subject=d.subject,
-                preview=preview(d.body))
+                preview=preview(d.body), reviewer=reviewer or "human")
+    if reviewer:
+        notify_reviewer(d, reviewer)
     return d
+
+
+def _review_thread(draft_id: int) -> str:
+    return f"mail-draft-{draft_id}"
+
+
+def notify_reviewer(d: MailDraft, reviewer: str) -> int:
+    """Give the reviewer the exact outgoing mail as a task."""
+    with session() as s:
+        author = s.get(Agent, d.agent_id)
+        case = s.get(Case, d.case_id) if d.case_id else None
+    role = {"supplier": "at the supplier", "customer": "on the customer's staff"}.get(d.party_kind, "unknown party")
+    who = f"{author.name} ({author.title}, {author.id})" if author else d.agent_id
+    body = "\n".join([
+        f"Review mail draft #{d.id} by {who} before it goes out.",
+        f"To: {d.to_name or d.to_address} <{d.to_address}>, {role}" + (f" ({d.party_key})" if d.party_key else ""),
+        f"Case: #{case.id} {case.title} [{case.status}]" if case else "Case: none",
+        ("Reply in an existing email thread" if d.op == "reply" else "New email thread") + f". Subject: {d.subject}",
+        "Exact text that will be sent:",
+        "-----", text_for(d), "-----",
+        ("Check: right person for this question, facts match the records, nothing commercial is accepted or "
+         "promised, short and clear. Then call review_mail_draft(draft_id, \"approved\" or \"rejected\", note). "
+         "Approving sends it at once. When rejecting, say exactly what to change."),
+    ])
+    return messaging.send_message("system", reviewer, body, kind="task", thread_id=_review_thread(d.id),
+                                  meta={"draft": d.id, "case_id": d.case_id})
+
+
+def notify_pending_reviews() -> int:
+    """Send the review task for every pending draft whose reviewer has not had it yet. Idempotent."""
+    n = 0
+    for d in list_drafts("pending", limit=500):
+        reviewer = reviewer_for(d.agent_id)
+        if not reviewer:
+            continue
+        with session() as s:
+            told = s.scalars(select(Message.id).where(Message.to_id == reviewer, Message.kind == "task",
+                                                      Message.thread_id == _review_thread(d.id))).first()
+        if not told:
+            notify_reviewer(d, reviewer)
+            n += 1
+    return n
+
+
+def text_for(d: MailDraft) -> str:
+    """What goes out for this draft. Pending drafts are rendered with the current signature."""
+    if d.status != "pending":
+        return d.text
+    with session() as s:
+        agent = s.get(Agent, d.agent_id)
+        customer = s.get(Customer, d.customer_id) if d.customer_id else None
+    return compose(d.body, agent, customer)
+
+
+def rerender_pending_drafts() -> int:
+    """Store the current rendering of every pending draft. Returns how many changed."""
+    n = 0
+    for d in list_drafts("pending", limit=500):
+        text = text_for(d)
+        if text != d.text:
+            with session() as s:
+                s.get(MailDraft, d.id).text = text
+            n += 1
+    return n
 
 
 def draft_dict(d: MailDraft) -> dict:
     return {"id": d.id, "op": d.op, "status": d.status, "agent_id": d.agent_id, "customer_id": d.customer_id,
             "thread_id": d.thread_id, "to": d.to_address, "to_name": d.to_name, "to_kind": d.party_kind,
-            "party_key": d.party_key, "case_id": d.case_id, "subject": d.subject, "body": d.body, "text": d.text,
+            "party_key": d.party_key, "case_id": d.case_id, "subject": d.subject, "body": d.body, "text": text_for(d),
             "message_id": d.message_id, "decided_by": d.decided_by, "note": d.note,
+            "reviewer": (reviewer_for(d.agent_id) or "human") if d.status == "pending" else d.decided_by,
             "created_at": d.created_at.isoformat(), "decided_at": d.decided_at.isoformat() if d.decided_at else None}
 
 
@@ -459,7 +615,10 @@ def get_draft(draft_id: int) -> MailDraft | None:
 
 
 async def decide_draft(draft_id: int, *, approve: bool, by: str = "human", note: str = "") -> MailDraft:
-    """A human approves (the mail goes out now) or rejects a draft. The agent is told either way.
+    """The reviewer approves (the mail goes out now) or rejects a draft. The author is told either way.
+
+    `by` is the reviewer's agent id, or "human" for the founder. Who may review is checked
+    by the caller (the review tool; the founder's API may decide any draft).
 
     Raises MailRefused when it cannot go out (guard rail), MailProviderError when the
     provider fails; the draft then stays pending.
@@ -482,7 +641,7 @@ async def decide_draft(draft_id: int, *, approve: bool, by: str = "human", note:
         d.status = "approved" if approve else "rejected"
         d.decided_by, d.note, d.decided_at = by, note, now()
         if m:
-            d.thread_id, d.message_id = t.id, m.id
+            d.thread_id, d.message_id, d.text = t.id, m.id, m.text
     events.emit("email.draft_decided", agent_id=d.agent_id, customer_id=d.customer_id, draft_id=d.id, status=d.status,
                 by=by, thread_id=d.thread_id, email_id=d.message_id)
     if _active(d.agent_id):

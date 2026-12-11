@@ -5,6 +5,8 @@
     uv run python -m app.mail.cli setup <agent_id>   an inbox for one agent
     uv run python -m app.mail.cli poll      fetch new inbound mail once
     uv run python -m app.mail.cli status
+    uv run python -m app.mail.cli drafts    re-render pending drafts
+    uv run python -m app.mail.cli drafts --brief-reviewers   also send review tasks not sent yet
     uv run python -m app.mail.cli send --to <address> --to-name <name> --kind supplier|customer --key <party key>
         --subject <subject> --body-file <path> [--signature-file <path>] [--customer <id>] [--as <agent id>]
         A person on our team sends one mail by hand. Same guard rails as the agents' tool;
@@ -42,6 +44,10 @@ async def main(argv: list[str]) -> int:
             print(f"{'DRY RUN, not delivered' if m.dry_run else 'SENT'}: thread #{t.id}, subject {t.subject!r}")
             print("--- text as stored ---")
             print(m.text)
+        elif cmd == "drafts":
+            print(f"re-rendered {service.rerender_pending_drafts()} pending draft(s)")
+            if "--brief-reviewers" in argv:
+                print(f"sent {service.notify_pending_reviews()} review task(s)")
         elif cmd == "poll":
             print(f"{await service.poll_once()} new message(s)")
         elif cmd == "status":

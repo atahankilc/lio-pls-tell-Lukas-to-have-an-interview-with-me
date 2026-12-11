@@ -196,7 +196,8 @@ Installed tool names (give these in an agent's `tools`):
   so the CEO does not tune on the items it reports as passing.
 - workspace: `sync_workspace`, `list_files`, `changed_files`, `load_table`, `sql`,
   `describe_tables`, `read_document`, `extract_fields`
-- mail: `send_email`, `reply_email`, `list_email_threads`, `read_email_thread`
+- mail: `send_email`, `reply_email`, `list_email_threads`, `read_email_thread`; agents with
+  direct reports also get `list_mail_drafts` and `review_mail_draft` automatically (D-018)
 
 
 ## Langfuse conventions
@@ -250,7 +251,7 @@ status. Every event: `{id, ts, type, agent_id, customer_id, payload}`.
 | `budget.updated` | `spent_usd` `{provider: n}`, `limit_usd` `{provider: n}` | runtime |
 | `company.resumed` / `company.paused` | none | runtime |
 | `experiment.completed` | `subject_agent`, `candidate`, `comparison` (`agent_id` is who ran it) | management |
-| `email.draft_created` | `draft_id`, `thread_id` (null for a new thread), `party`, `to_name`, `to_kind`, `subject`, `preview` | mail |
+| `email.draft_created` | `draft_id`, `thread_id` (null for a new thread), `reviewer` (agent id or `human`), `party`, `to_name`, `to_kind`, `subject`, `preview` | mail |
 | `email.draft_decided` | `draft_id`, `status` (`approved`/`rejected`), `by`, `thread_id`, `email_id` | mail |
 | `workspace.synced` | `customer_id`, `added`, `changed`, `removed` (counts) | workspace |
 | `document.read` | `path`, `kind`, `cached` | workspace |
