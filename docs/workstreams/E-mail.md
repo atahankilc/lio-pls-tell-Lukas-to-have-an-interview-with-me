@@ -86,3 +86,39 @@ so it can be swapped. Include a `FakeProvider` for tests.
 
 Short report at the end: what exists, tool names, inbox address handling, what you need
 from others, contract changes you propose. Do not commit.
+
+## State and handoff (Sat 12 Dec)
+
+_Written by the main session; the E session closed before writing its own._
+
+**What exists** (`backend/app/mail/`):
+- `provider.py`: `MailProvider` interface, `AgentMailProvider` (AsyncAgentMail), `FakeProvider` for tests.
+- `service.py`: send, reply, inbound matching, guard rails, drafts and review, signature,
+  `mail_autonomy(agent)` / `needs_review(agent)`, `chain_above`.
+- `poller.py`: polls the inbox every `MAIL_POLL_SECONDS` (15 s) when a key is set; started from `startup()`.
+- `places.py`: names supplier places from the workspace (`app.workspace.places`), falls back to the email domain, never a person.
+- `export.py`: `cli export-interviews` writes `docs/interviews/<person>.md` from the DB with customer data scrubbed.
+- `tools.py`: `send_email`, `reply_email` (mutating), `list_email_threads`, `read_email_thread`,
+  `list_mail_drafts`, `review_mail_draft` (mutating; the runtime gives these two to every agent with reports).
+- `api.py`: `GET /api/mail/threads`, `/threads/{id}`, `/status`, `/drafts`, `/drafts/{id}`, `POST /drafts/{id}/decide`.
+- `cli.py`: `setup` (adopts the existing inbox; `MAIL_INBOX_ADDRESS` or `--address`), `send` (hand send),
+  `poll`, `drafts [--brief-reviewers]`, `export-interviews`, `places` (repair place names).
+- Settings in `config.py` (env): `MAIL_DRY_RUN`, `MAIL_REQUIRE_APPROVAL`, `MAIL_DAILY_CAP`, `MAIL_COOLDOWN_SECONDS`,
+  `MAIL_ALLOWLIST`, `MAIL_SIGNATURE_TEMPLATE`, `MAIL_DISCLOSE_AI`, `MAIL_COMPANY_NAME`, `MAIL_COMPANY_URL`.
+
+**Rules (D-017, D-018):** agent mail is signed "<name> / <title> (AI agent), Atem / on behalf of
+<customer> Procurement / atem-lab.com". Mid and junior agents' mail becomes a draft reviewed by the
+nearest active manager; senior agents send directly; an explicit `scope.mail_autonomy` ("send" or
+"review") set from above overrides the tier default. Top-level authors go to the founder.
+Allow-list: addresses found in the customer's workspace files, anyone who wrote to us, `MAIL_ALLOWLIST`.
+
+**Verified live:** inbox adoption, sending (founder hand-send and agent drafts approved by the CEO),
+replies from Acme people matched to threads within minutes, wake of the thread owner, review by
+the CEO through `review_mail_draft`, interview export, place repair. Tests: `tests/mail` (58).
+
+**Known rough edges:** the relaxed `email_quality` judge carries little signal (draft approval rate
+is the better metric, see C-management); a thread owned by "human" falls back to triage (CEO);
+inbound from an unknown address becomes an "unknown" thread.
+
+**Next sensible steps:** none required; possible: per-thread summaries for the UI, a reminder
+sweep for threads waiting past their requested reply time.
