@@ -125,7 +125,7 @@ async def test_review_shows_whether_the_last_decision_worked(company, monkeypatc
     monkeypatch.setenv("AGENT_CHANGE_COOLDOWN_MINUTES", "0")
     a = hire()
     add_turn(a.id, cost=0.30, minutes_ago=0)
-    first = await use("record_review", subject_agent=a.id, verdict="Good work but expensive for routine checks.",
+    first = await use("record_review", subject_agent=a.id, rating="mixed", verdict="Good work but expensive for routine checks.",
                       metrics={"cost_per_turn_usd": 0.30}, decision="Demote to junior and re-check.")
     assert first["recorded_for"] == f"{a.id} v1" and "since_previous_review" not in first
     await use("update_agent", agent_id=a.id, changes={"tier": "junior"}, reason=REASON, expected_effect=EXPECT)
@@ -136,7 +136,7 @@ async def test_review_shows_whether_the_last_decision_worked(company, monkeypatc
     assert since["decision"].startswith("Demote") and (since["version_then"], since["version_now"]) == (1, 2)
     assert since["cost_per_turn_usd"]["then"] == 0.3 and since["cost_per_turn_usd"]["delta"] < 0
     assert perf["history"][0]["version"] == 2 and perf["turns_by_version"] == {"1": 1, "2": 2}
-    second = await use("record_review", subject_agent=a.id, verdict="Cheaper, quality not yet measured.",
+    second = await use("record_review", subject_agent=a.id, rating="mixed", verdict="Cheaper, quality not yet measured.",
                        metrics={"cost_per_turn_usd": 0.13}, decision="no change; wait for scores")
     assert second["since_previous_review"]["review_id"] == first["review_id"]
     with session() as s:
@@ -288,7 +288,7 @@ async def test_prediction_is_required_and_checked_later(company, monkeypatch):
     assert hist["problems_seen"] == {"routine_work_on_a_costly_tier": 3}
     assert [(h["agent_id"], h["versions"]) for h in hist["attempts"]] == [(b.id, [1, 2]), (a.id, [2, 3]), (a.id, [1, 2])]
     assert hist["attempts"][2]["reverted_in_version"] == 3 and "reverted_in_version" not in hist["attempts"][1]
-    review = await use("record_review", subject_agent=a.id, verdict="The demotion made it dearer; undone.",
+    review = await use("record_review", subject_agent=a.id, rating="mixed", verdict="The demotion made it dearer; undone.",
                        metrics={"cost_per_turn_usd": 0.4}, decision="reverted to mid")
     assert len(review["past_changes_predicted_vs_observed"]) == 2
     everything = await use("change_history")
@@ -391,3 +391,36 @@ async def test_performance_shows_mail_autonomy_and_draft_outcomes(company):
     boss = (await use("agent_performance", agent_id="ceo"))["mail"]["as_reviewer"]
     assert (boss["decided"], boss["approved"], boss["rejected"], boss["waiting_on_it_now"]) == (3, 2, 1, 1)
     assert boss["wait_avg_minutes"] == 20.0 and boss["wait_median_minutes"] == 20.0
+
+
+async def test_reviews_and_draft_decisions_become_scores_on_the_judged_work(company, use_langfuse):
+    from datetime import UTC, datetime, timedelta
+
+    from app.mail.models import MailDraft
+    from app.management import judgements
+    from tests.management.fakes import FakeLangfuse, add_turn
+
+    fake = use_langfuse(FakeLangfuse([]))
+    a = hire(name="Rev", manager_id="ceo")
+    add_turn(a.id, trace_id="t-old", minutes_ago=60 * 30)
+    add_turn(a.id, trace_id="t-new", minutes_ago=10)
+    out = await use("record_review", subject_agent=a.id, rating="good", verdict="Solid evidence, cheap enough.",
+                    metrics={"cost_per_turn_usd": 0.1}, decision="no change")
+    assert out["shown_on_turns"] == 1
+    (sc,) = [c for c in fake.created_scores if c["name"] == "ceo_review"]
+    assert (sc["trace_id"], sc["value"]) == ("t-new", 1.0) and "no change" in sc["comment"]
+    # a decided draft lands on the trace of the turn that wrote it, once
+    written = datetime.now(UTC) - timedelta(minutes=10, seconds=-5)
+    with session() as s:
+        s.add(MailDraft(op="send", status="rejected", agent_id=a.id, to_address="x@example.com", subject="s", body="b",
+                        text="b", created_at=written, decided_by="ceo", note="Wrong person.",
+                        decided_at=written + timedelta(minutes=3)))
+        s.add(MailDraft(op="send", status="pending", agent_id=a.id, to_address="x@example.com", subject="p", body="b",
+                        text="b", created_at=written))
+    assert judgements.sweep_drafts() == 1 and judgements.sweep_drafts() == 0
+    (dr,) = [c for c in fake.created_scores if c["name"] == "draft_review"]
+    assert (dr["trace_id"], dr["value"]) == ("t-new", 0.0) and "Wrong person." in dr["comment"]
+    # judgements stay out of the evaluator averages the CEO reads
+    fake.scores_rows = []
+    perf = await use("agent_performance", agent_id=a.id)
+    assert "ceo_review" not in json.dumps(perf.get("scores", {})) and "draft_review" not in json.dumps(perf.get("scores", {}))

@@ -8,17 +8,19 @@ from __future__ import annotations
 
 import asyncio
 import json
+from datetime import datetime, timedelta
+from typing import Literal
 
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from app.core import events
 from app.core.db import session
-from app.core.models import Agent, AgentVersion
+from app.core.models import Agent, AgentVersion, now
 from app.core.tools import ToolContext, ToolError, all_tools, tool
 from app.management import changes as change_log
 from app.management import evaluators as evals
-from app.management import experiments, guardrails, performance
+from app.management import experiments, guardrails, judgements, performance
 from app.management.models import Review
 from app.runtime import registry
 from app.runtime.registry import AgentSpec
@@ -417,6 +419,8 @@ class RecordReviewArgs(BaseModel):
     metrics: dict = Field(description="The numbers you based it on, e.g. {\"cost_per_turn_usd\": 0.21, "
                                       "\"evidence_cited\": {\"mean\": 0.9, \"n\": 12}}")
     decision: str = Field(description='What you decided and did, or "no change" and why')
+    rating: Literal["good", "mixed", "poor"] = Field(description="Your overall judgement of the agent's recent work; "
+                                                             "it is shown next to that work in the traces")
 
 
 @tool("record_review", "Record a performance review of an agent: verdict, the numbers behind it, and the decision. "
@@ -436,7 +440,11 @@ async def record_review(ctx: ToolContext, args: RecordReviewArgs) -> str:
         rid = r.id
     events.emit("review.completed", agent_id=ctx.agent_id, subject_agent=a.id, verdict=args.verdict.strip()[:300],
                 metrics=args.metrics, decision=args.decision.strip()[:300])
-    out = {"review_id": rid, "recorded_for": f"{a.id} v{a.version}"}
+    last = (previous or {}).get("reviewed_at")
+    since = datetime.fromisoformat(last) if last else now() - timedelta(hours=24)
+    traces = await asyncio.to_thread(judgements.score_review, rid, a.id, since, args.rating, args.verdict.strip(),
+                                     args.decision.strip(), ctx.agent_id)
+    out = {"review_id": rid, "recorded_for": f"{a.id} v{a.version}", "shown_on_turns": len(traces)}
     if previous:
         out["since_previous_review"] = previous
     past = await asyncio.to_thread(change_log.history, a.id, None, 4)

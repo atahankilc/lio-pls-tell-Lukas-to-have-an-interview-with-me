@@ -30,6 +30,13 @@ async def _evaluator_loop() -> None:
         if not interval or not scheduler.state.get("running"):
             continue
         try:
+            from app.management import judgements
+
+            if await asyncio.to_thread(judgements.sweep_drafts):
+                log.info("draft decisions scored")
+        except Exception:
+            log.exception("draft decision sweep failed")
+        try:
             result = await evaluators.run_evaluators(limit=mconfig.eval_batch(), since_hours=6)
             if result["turns_examined"]:
                 log.info("evaluators scored %d turns", result["turns_examined"])

@@ -502,6 +502,7 @@ def stats(since_hours: float = 72) -> dict[str, dict]:
     since = now() - timedelta(hours=since_hours)
     acc: dict[str, list[float]] = {}
     with session() as s:
-        for r in s.scalars(select(EvaluatorRun).where(EvaluatorRun.created_at >= since, EvaluatorRun.value.is_not(None))):
+        for r in s.scalars(select(EvaluatorRun).where(EvaluatorRun.created_at >= since, EvaluatorRun.value.is_not(None),
+                                                      EvaluatorRun.evaluator != "draft_review")):
             acc.setdefault(r.evaluator, []).append(float(r.value))
     return {k: {"mean": round(sum(v) / len(v), 3), "n": len(v)} for k, v in acc.items()}

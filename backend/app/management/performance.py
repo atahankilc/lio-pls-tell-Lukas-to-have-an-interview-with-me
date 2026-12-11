@@ -125,6 +125,9 @@ def collect_turns(agent_id: str | None = None, since: datetime | None = None, un
     return out, info
 
 
+BENCHMARK_SCORES = {"finding_recall", "finding_recall_weighted", "finding_precision", "run_cost_usd"}
+
+
 def collect_scores(turns: list[TurnStat], since: datetime, until: datetime | None = None) -> dict[str, dict[str, float]]:
     """Numeric scores per turn key: {key: {score name: value}}. Langfuse first, local mirror fills gaps."""
     keys = {t.key for t in turns}
@@ -135,7 +138,13 @@ def collect_scores(turns: list[TurnStat], since: datetime, until: datetime | Non
         for r in s.scalars(select(EvaluatorRun).where(EvaluatorRun.subject_key.in_(keys), EvaluatorRun.value.is_not(None))
                            .order_by(EvaluatorRun.id)):
             out.setdefault(r.subject_key, {})[r.evaluator] = float(r.value)
+    from app.management.judgements import JUDGEMENT_SCORES
+
     for sc in lf.scores(since=since - timedelta(minutes=5), until=None):
+        # Evaluator measurements only: reviews and draft decisions are judgements shown in the traces, and
+        # benchmark scores never live on turn traces (and are dropped here by name as well).
+        if sc["name"] in JUDGEMENT_SCORES or sc["name"] in BENCHMARK_SCORES:
+            continue
         if sc["trace_id"] in keys and isinstance(sc["value"], int | float):
             out.setdefault(sc["trace_id"], {})[sc["name"]] = float(sc["value"])
     return out

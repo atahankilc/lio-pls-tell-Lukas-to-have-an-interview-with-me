@@ -100,9 +100,14 @@ def split_of(item: Any) -> str:
     return "dev" if int(hashlib.sha1(item_id(item).encode()).hexdigest(), 16) % 2 == 0 else "holdout"
 
 
+BENCHMARK_PREFIX = "benchmark/"  # ground truth for developer benchmarks: never an agent's input
+
+
 def load_items(agent_id: str, dataset: str | None, limit: int, split: str = "all") -> tuple[list[Any], str]:
     """Items to replay: the Langfuse dataset when there is one, else recent turns built on the spot."""
     name = dataset or dataset_name(agent_id)
+    if name.startswith(BENCHMARK_PREFIX):
+        raise ValueError("That dataset is reserved for the developers' benchmark and cannot be used in experiments.")
     items = lf.dataset_items(name)
     if items:
         # Hard cases first: they are the ones a cheaper config is most likely to break.
