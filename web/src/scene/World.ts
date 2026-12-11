@@ -9,17 +9,35 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type { WorldEvent } from "../api";
 import { iconSvg } from "../icons";
 import { caseFamily, isLiveObjective, isOpen, mailAgent, money, objectiveOf, placeOfCase, tierRank, toolFamily, type AgentState, type WorldState } from "../state";
+import { BEAT_COLOR, type Beat } from "../ui/caseStory";
 import { BODY_R, Character, type Waypoint } from "./character";
 import { C, Spring, carton, clamp, easeInOut, easeOut, lerp, matte, overshoot, rng } from "./kit";
 import { HQ_BACK, HUB, JUNCTION, SKY_Y, buildJunction, buildSite, roadSlot, routeBetween, skySlot, type Site } from "./places";
 
-export type WorldTarget = { kind: "agent"; id: string } | { kind: "mail"; threadId?: number } | { kind: "cases"; caseId?: number };
+export type WorldTarget = { kind: "agent"; id: string } | { kind: "mail"; threadId?: number } | { kind: "cases"; caseId?: number } | { kind: "story"; caseId: number };
+
+/** What the world needs to draw one case's story. */
+export interface StoryView {
+  caseId: number;
+  beats: Beat[];
+  places: string[];
+  participants: string[];
+}
+
+interface StoryNode {
+  beat: Beat;
+  pos: THREE.Vector3;
+  mesh: THREE.Mesh;
+  arc: THREE.Mesh | null; // from the node before
+}
 
 export interface WorldHooks {
   onSelect(id: string | null): void;
   onAuto(auto: boolean): void;
   /** Someone clicked a speech bubble or a marker: show the whole story behind it. */
   onOpen?(target: WorldTarget): void;
+  /** A node of the case being followed was clicked. */
+  onBeat?(index: number): void;
 }
 
 interface Say {
@@ -177,6 +195,8 @@ export class World {
   private sites = new Map<string, Site>();
   private siteTags = new Map<string, SiteTag>();
   private pins = new Map<number, Pin>();
+  private story: { view: StoryView; nodes: StoryNode[]; group: THREE.Group; lights: THREE.PointLight[]; halo: THREE.Mesh; tag: Tag; at: number } | null = null;
+  private storyDim = new Spring(0, 40, 12);
   private chars = new Map<string, Character>();
   private tags = new Map<string, AgentTag>();
   private leavingChars: Character[] = [];
@@ -852,8 +872,9 @@ export class World {
   }
 
   /** Speak through a tag's bubble; if it is already speaking, wait in line (the line stays short). */
-  private say(tag: Tag | undefined, line: Say) {
+  private say(tag: Tag | undefined, line: Say, story = false) {
     if (!tag?.bubble || !line.text) return;
+    if (this.story && !story) return; // while a case is followed, live chatter keeps quiet
     const q = tag.queue!;
     if ((tag.bubbleUntil ?? 0) > this.now) {
       q.push(line);
@@ -926,7 +947,9 @@ export class World {
           return;
         }
         const c = state.cases[id];
-        this.pins.set(id, this.makePin(place, slot, caseFamily(c.type), c.amount != null, instant));
+        const pin = this.makePin(place, slot, caseFamily(c.type), c.amount != null, instant);
+        pin.head.userData.caseId = id;
+        this.pins.set(id, pin);
       });
     }
     for (const [id, tag] of this.siteTags) {
@@ -1139,6 +1162,202 @@ export class World {
     this.timers.push({ at: this.now + seconds, fn });
   }
 
+  /* ---------- following one case ---------- */
+
+  private storyGoal = { target: new THREE.Vector3(), dist: 34 };
+
+  /** Show one case as a path through the world, or (null) go back to the normal view. */
+  follow(view: StoryView | null) {
+    if (this.story) {
+      const st = this.story;
+      this.scene.remove(st.group);
+      st.group.traverse((o) => {
+        const m = o as THREE.Mesh;
+        m.geometry?.dispose();
+        (m.material as THREE.Material | undefined)?.dispose?.();
+      });
+      for (const l of st.lights) this.scene.remove(l);
+      st.tag.el.remove();
+      this.story = null;
+    }
+    for (const t of this.tags.values()) t.el.classList.remove("faded");
+    for (const t of this.siteTags.values()) t.el.classList.remove("faded");
+    for (const p of this.pins.values()) p.g.visible = true;
+    if (!view) {
+      this.reframe();
+      return;
+    }
+    const group = new THREE.Group();
+    const perPlace = new Map<string, number>();
+    const nodes: StoryNode[] = [];
+    for (const beat of view.beats) {
+      const place = this.sites.has(beat.place) ? beat.place : "hq";
+      const k = perPlace.get(place) ?? 0;
+      perPlace.set(place, k + 1);
+      const pos = this.nodeSpot(place, k);
+      const r = 0.2 + Math.min(0.22, Math.log2(beat.steps.length + 1) * 0.05);
+      const mesh = new THREE.Mesh(
+        new THREE.SphereGeometry(r, 20, 14),
+        new THREE.MeshStandardMaterial({ color: BEAT_COLOR[beat.kind], emissive: BEAT_COLOR[beat.kind], emissiveIntensity: 0.25, roughness: 0.4, transparent: true }),
+      );
+      mesh.position.copy(pos);
+      mesh.userData.beat = beat.index;
+      group.add(mesh);
+      let arc: THREE.Mesh | null = null;
+      const prev = nodes[nodes.length - 1];
+      if (prev) {
+        const a = prev.pos, b = pos;
+        const lift = Math.min(6, 0.8 + a.distanceTo(b) * 0.22);
+        const mid = a.clone().add(b).multiplyScalar(0.5);
+        mid.y += lift;
+        const curve = new THREE.QuadraticBezierCurve3(a.clone(), mid, b.clone());
+        arc = new THREE.Mesh(
+          new THREE.TubeGeometry(curve, 24, 0.045, 6, false),
+          new THREE.MeshBasicMaterial({ color: BEAT_COLOR[beat.kind], transparent: true, opacity: 0.2, depthWrite: false }),
+        );
+        group.add(arc);
+      }
+      nodes.push({ beat, pos, mesh, arc });
+    }
+    const halo = new THREE.Mesh(new THREE.TorusGeometry(0.75, 0.06, 10, 40), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9 }));
+    halo.rotation.x = Math.PI / 2;
+    group.add(halo);
+    this.scene.add(group);
+    // the places of the case stay lit while everything else goes dim
+    const lights: THREE.PointLight[] = [];
+    for (const id of view.places) {
+      const site = this.sites.get(id);
+      if (!site) continue;
+      const l = new THREE.PointLight(0xfff1d6, 90, 16, 1.6);
+      l.position.copy(site.centre).setY(7);
+      this.scene.add(l);
+      lights.push(l);
+    }
+    const tagEl = el("div", "tag story-tag", this.layer);
+    const stack = el("div", "tag-stack", tagEl);
+    const tag: Tag = { el: tagEl, anchor: (o) => o.copy(this.story?.nodes[this.story.at]?.pos ?? HUB).setY((this.story?.nodes[this.story.at]?.pos.y ?? 0) + 0.7), stamps: stack, depthBias: 3000 };
+    this.story = { view, nodes, group, lights, halo, tag, at: -1 };
+    const involved = new Set(view.participants);
+    for (const [id, t] of this.tags) t.el.classList.toggle("faded", !involved.has(id));
+    const lit = new Set(view.places);
+    for (const [id, t] of this.siteTags) t.el.classList.toggle("faded", !lit.has(id));
+    for (const [id, p] of this.pins) p.g.visible = id === view.caseId;
+    this.auto = true;
+    this.hooks.onAuto(true);
+  }
+
+  /** Where the k-th node at a place floats: an arc in front of the building, above head height. */
+  private nodeSpot(place: string, k: number): THREE.Vector3 {
+    const site = this.sites.get(place);
+    const centre = site?.centre ?? HUB;
+    const ring = Math.floor(k / 9);
+    const a = Math.PI * (0.15 + ((k % 9) / 8) * 0.7) + ring * 0.17;
+    const R = (place === "hq" ? 3.4 : Math.max(2.2, (site?.radius ?? 3) * 0.7)) + ring * 0.9;
+    const y = (place === "hq" ? 3.3 : 2.6) + (k % 2) * 0.4 + ring * 0.55;
+    return new THREE.Vector3(centre.x - Math.cos(a) * R, y, centre.z + Math.sin(a) * R * 0.55 + 0.8);
+  }
+
+  /** Move the story to one beat: the camera goes there and the people in it act it out. */
+  focusBeat(index: number, play: boolean) {
+    const st = this.story;
+    if (!st || !st.nodes[index]) return;
+    st.at = index;
+    const node = st.nodes[index];
+    st.nodes.forEach((n, i) => {
+      const m = n.mesh.material as THREE.MeshStandardMaterial;
+      m.opacity = i <= index ? 1 : 0.14;
+      m.emissiveIntensity = i === index ? 0.9 : i < index ? 0.3 : 0.1;
+      if (n.arc) (n.arc.material as THREE.MeshBasicMaterial).opacity = i <= index ? (i === index ? 0.95 : 0.55) : 0.12;
+    });
+    const b = node.beat;
+    st.tag.stamps.replaceChildren();
+    const chip = el("div", `story-chip kind-${b.kind}`, st.tag.stamps);
+    chip.textContent = `${index + 1} · ${clip(b.title, 60)}`;
+    this.storyGoal.target.copy(node.pos).setY(1.6);
+    this.storyGoal.dist = 46;
+    this.auto = true;
+    this.hooks.onAuto(true);
+    if (play) this.act(b, node.pos);
+  }
+
+  /** The people in a beat do it again, briefly, so the story reads as action, not a list. */
+  private act(b: Beat, at: THREE.Vector3) {
+    const first = b.steps[0];
+    const actor = first?.actor && this.chars.has(first.actor) ? first.actor : null;
+    const site = this.sites.get(b.place);
+    const hold = 3.2;
+    switch (b.kind) {
+      case "evidence":
+      case "work":
+      case "discovered": {
+        for (const id of b.actors) {
+          const ch = this.chars.get(id);
+          if (!ch) continue;
+          ch.face(at, hold);
+          ch.hop();
+          if (b.kind !== "discovered") this.flyPaper(at, ch);
+        }
+        if (actor) this.stamp(actor, b.kind === "discovered" ? "Opened the case" : clip(first?.title, 34), b.kind === "discovered" ? "money" : "plain", hold);
+        break;
+      }
+      case "talk": {
+        for (const s of b.steps.slice(0, 3)) {
+          const a = s.actor ? this.chars.get(s.actor) : undefined;
+          const t = s.target ? this.chars.get(s.target) : undefined;
+          if (a && t && a !== t) {
+            this.flyNote(a, t);
+            a.face(t.root.position, hold);
+            t.face(a.root.position, hold);
+          }
+        }
+        const s = b.steps.find((x) => x.kind !== "update") ?? first;
+        if (s?.actor && this.tags.has(s.actor)) this.say(this.tags.get(s.actor), { text: clip(s.detail || s.title, 120), head: s.target_name ? `to ${s.target_name}` : "", cls: "", seconds: hold, target: null }, true);
+        break;
+      }
+      case "review": {
+        const r = b.steps.find((x) => x.kind === "review");
+        if (r?.actor && r.target) this.beam(r.actor, r.target, 2.2, /reject/i.test(r.title || ""));
+        if (r?.target) this.stamp(r.target, clip(r.title, 34), /reject/i.test(r.title || "") ? "signal" : "good", hold);
+        break;
+      }
+      case "email_out":
+        if (actor && site) this.letter(actor, b.place, true, first?.title || "Mail");
+        break;
+      case "email_in": {
+        const owner = b.steps[0]?.target && this.chars.has(b.steps[0].target!) ? b.steps[0].target! : [...this.chars.keys()].find((id) => this.story?.view.participants.includes(id) && id !== "ceo");
+        if (owner && site) this.letter(owner, b.place, false, first?.title || "Reply");
+        this.after(1.0, () => this.say(this.siteTags.get(b.place), { text: clip(first?.detail || first?.title, 130), head: clip(first?.actor_name || "Reply", 40), cls: "from-site", seconds: 4.5, target: null }, true));
+        break;
+      }
+      default:
+        if (actor) this.stamp(actor, clip(first?.title, 34), "plain", hold);
+    }
+  }
+
+  private flyPaper(from: THREE.Vector3, to: Character) {
+    const sheet = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.03, 0.7), matte(C.paper, 0.8));
+    sheet.castShadow = true;
+    const start = from.clone();
+    this.flight(sheet, () => tmp.copy(start), () => to.centre(tmp2), 1.1, 1.8, () => to.hop());
+  }
+
+  private tickStory(t: number) {
+    const st = this.story!;
+    const node = st.nodes[st.at];
+    st.halo.visible = !!node;
+    if (node) {
+      st.halo.position.copy(node.pos);
+      st.halo.rotation.z = t * 0.8;
+      st.halo.scale.setScalar(1 + Math.sin(t * 4) * 0.08);
+      (st.halo.material as THREE.MeshBasicMaterial).color.set(BEAT_COLOR[node.beat.kind]);
+    }
+    const { w, h } = this.size;
+    st.tag.anchor(tmp).project(this.camera);
+    st.tag.el.style.visibility = node && Math.abs(tmp.z) <= 1 ? "" : "hidden";
+    st.tag.el.style.transform = `translate3d(${((tmp.x * 0.5 + 0.5) * w).toFixed(1)}px, ${((-tmp.y * 0.5 + 0.5) * h).toFixed(1)}px, 0)`;
+    st.tag.el.style.zIndex = "4000";
+  }
+
   /* ---------- camera ---------- */
 
   /** Choose the distance that keeps every place, and the sky, inside the free part of the view. */
@@ -1261,7 +1480,16 @@ export class World {
     const d = this.down;
     this.down = null;
     if (!d || Math.hypot(ev.clientX - d.x, ev.clientY - d.y) > 5) return;
-    const id = this.pick(ev);
+    const id = this.pick(ev); // also aims the ray
+    // a node of the story being followed, or a case pin, before anyone standing behind it
+    const marks = [...(this.story?.nodes.map((n) => n.mesh) ?? []), ...[...this.pins.values()].filter((p) => p.leaving < 0).map((p) => p.head)];
+    const mark = this.ray.intersectObjects(marks, false)[0];
+    if (mark) {
+      const beat = mark.object.userData.beat;
+      if (typeof beat === "number") return this.hooks.onBeat?.(beat);
+      const caseId = mark.object.userData.caseId;
+      if (typeof caseId === "number") return this.hooks.onOpen?.({ kind: "story", caseId });
+    }
     if (id) {
       this.chars.get(id)?.hop();
       this.hooks.onSelect(id);
@@ -1323,8 +1551,10 @@ export class World {
 
     // the room dims a little while the CEO's light is on
     const dim = clamp(this.dim.step(this.dimTo > 0 ? 1 : 0, real), 0, 1);
-    this.hemi.intensity = 1.25 - dim * 0.4;
-    this.key.intensity = 2.3 - dim * 0.75;
+    const sd = clamp(this.storyDim.step(this.story ? 1 : 0, real), 0, 1);
+    this.hemi.intensity = (1.25 - dim * 0.4) * (1 - sd * 0.62);
+    this.key.intensity = (2.3 - dim * 0.75) * (1 - sd * 0.7);
+    if (this.story) this.tickStory(t);
 
     // camera
     const inset = this.inset.step(this.insetTo, real);
@@ -1334,9 +1564,10 @@ export class World {
       else this.camera.clearViewOffset();
     }
     if (this.auto) {
-      const k = 1 - Math.exp(-real * 2.6);
-      this.controls.target.lerp(this.goal.target, k);
-      const d = lerp(this.camera.position.distanceTo(this.controls.target), this.goal.dist, k);
+      const k = 1 - Math.exp(-real * (this.story ? 1.8 : 2.6));
+      const goal = this.story ? this.storyGoal : this.goal;
+      this.controls.target.lerp(goal.target, k);
+      const d = lerp(this.camera.position.distanceTo(this.controls.target), goal.dist, k);
       this.camera.position.copy(this.controls.target).addScaledVector(this.camDir, d);
       this.camera.lookAt(this.controls.target);
     } else this.controls.update();

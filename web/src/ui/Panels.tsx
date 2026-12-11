@@ -9,6 +9,7 @@ import { clock } from "./describe";
 
 export type PanelState =
   | { kind: "now" }
+  | { kind: "story"; caseId: number }
   | { kind: "agent"; id: string }
   | { kind: "cases"; caseId?: number }
   | { kind: "mail"; tab?: "drafts" | "threads"; threadId?: number; draftId?: number };
@@ -439,6 +440,10 @@ export function CasesPanel({ state, view, onOpen, onClose }: { state: WorldState
                   <p className="row-sub">
                     Owner <Who id={c.owner_agent_id} s={state} onOpen={onOpen} /> · opened {clock(c.created_at)} · updated {clock(c.updated_at)}
                   </p>
+                  <button className="btn solid follow" onClick={() => onOpen({ kind: "story", caseId: c.id })}>
+                    <Icon name="play" />
+                    Follow this case, step by step
+                  </button>
                   {c.summary && <p className="case-summary">{c.summary}</p>}
                   {linked.length > 0 && (
                     <>

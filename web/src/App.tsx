@@ -6,6 +6,7 @@ import { atStake, isOpen, money, nameOf, spend, type WorldState } from "./state"
 import { Icon } from "./ui/Icon";
 import { Inspector } from "./ui/Inspector";
 import { CasesPanel, MailPanel, NowPanel, type PanelState } from "./ui/Panels";
+import { CaseStory } from "./ui/StoryView";
 import { Narrator } from "./ui/Narrator";
 import { clock, usd } from "./ui/describe";
 
@@ -22,9 +23,12 @@ export function App() {
   const [log, setLog] = useState(false);
   const openTarget = useCallback((t: WorldTarget) => {
     if (t.kind === "agent") setPanel({ kind: "agent", id: t.id });
+    else if (t.kind === "story") setPanel({ kind: "story", caseId: t.caseId });
     else if (t.kind === "mail") setPanel(t.threadId != null ? { kind: "mail", tab: "threads", threadId: t.threadId } : { kind: "mail" });
     else setPanel({ kind: "cases", caseId: t.caseId });
   }, []);
+  const beatRef = useRef<((i: number) => void) | null>(null);
+  const [worldObj, setWorldObj] = useState<World | null>(null);
   const openRef = useRef(openTarget);
   openRef.current = openTarget;
   const panelOpen = useRef(panel !== null);
@@ -37,8 +41,9 @@ export function App() {
     const fonts = Promise.race([document.fonts.load('600 20px "Sofia Sans Condensed Variable"'), new Promise((r) => setTimeout(r, 1200))]);
     void fonts.then(() => {
       if (dead || !host.current) return;
-      w = new World(host.current, { onSelect: setSelected, onAuto: setAuto, onOpen: (t) => openRef.current(t) });
+      w = new World(host.current, { onSelect: setSelected, onAuto: setAuto, onOpen: (t) => openRef.current(t), onBeat: (i) => beatRef.current?.(i) });
       world.current = w;
+      setWorldObj(w);
       w.setInset(panelOpen.current ? PANEL_W : 0); // the Now panel is open from the start
       director.attach(w);
       director.start();
@@ -78,7 +83,8 @@ export function App() {
         <Approvals s={snap.state} live={live} onPick={setSelected} onOpen={setPanel} />
       </div>
       {log && <Feed s={snap.state} onPick={setSelected} />}
-      {snap.ready && <Narrator state={snap.state} onOpen={openTarget} log={log} onLog={() => setLog((v) => !v)} />}
+      {panel?.kind === "story" && <CaseStory key={panel.caseId} caseId={panel.caseId} state={snap.state} world={worldObj} onOpen={setPanel} onClose={close} beatHook={beatRef} />}
+      {snap.ready && panel?.kind !== "story" && <Narrator state={snap.state} onOpen={openTarget} log={log} onLog={() => setLog((v) => !v)} />}
       <Controls snap={snap} auto={auto} panel={panel} onPanel={setPanel} onRecenter={() => world.current?.recenter()} />
       <Quiet snap={snap} />
       {panel?.kind === "agent" && <Inspector key={panel.id} id={panel.id} state={snap.state} live={live} onClose={close} onOpen={setPanel} />}

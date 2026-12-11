@@ -236,6 +236,35 @@ export interface Objective {
   updated_at: string | null;
 }
 
+export interface TimelineStep {
+  ts: string;
+  kind: string;
+  actor: string | null;
+  actor_name: string | null;
+  target: string | null;
+  target_name: string | null;
+  place: string | null;
+  title: string | null;
+  detail: string | null;
+  refs: {
+    turn_id?: string | null;
+    trace_url?: string | null;
+    message_id?: number | null;
+    thread_id?: number | null;
+    draft_id?: number | null;
+    approval_id?: number | null;
+    objective_id?: number | null;
+    sources?: string[] | null;
+  } | null;
+}
+
+export interface CaseTimeline {
+  case: { id: number; title: string; type: string; status: string; owner: string | null; value_amount: number | null; value_currency: string | null; summary: string | null; created_at: string; updated_at: string };
+  participants: string[];
+  places: string[];
+  steps: TimelineStep[];
+}
+
 async function get<T>(path: string, signal?: AbortSignal): Promise<T> {
   const r = await fetch(API_URL + path, { signal });
   if (!r.ok) throw new Error(`${path}: ${r.status}`);
@@ -275,6 +304,7 @@ export const api = {
   resume: () => post<RuntimeStatus>("/api/runtime/resume"),
   pause: () => post<RuntimeStatus>("/api/runtime/pause"),
   workspaceFiles: (customerId: string) => get<{ count: number }>(`/api/workspace/${encodeURIComponent(customerId)}/files`),
+  caseTimeline: (id: number) => get<CaseTimeline>(`/api/runtime/cases/${id}/timeline`),
   objectives: (includeClosed = true) => get<Objective[]>(`/api/runtime/objectives?include_closed=${includeClosed}`),
   mailThreads: () => get<MailThread[]>("/api/mail/threads"),
   mailThread: (id: number) => get<MailThread & { messages: MailMessage[] }>(`/api/mail/threads/${id}`),
