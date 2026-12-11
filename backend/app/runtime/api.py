@@ -79,3 +79,13 @@ def objectives(include_closed: bool = False):
         if not include_closed:
             q = q.where(Objective.status.in_(("proposed", "active", "waiting")))
         return [objective_dict(o) for o in s.scalars(q)]
+
+
+@router.get("/cases/{case_id}/timeline")
+def case_timeline(case_id: int):
+    """The story of one case from discovery to outcome: who learned what, talked to whom, sent what, got what back."""
+    from app.runtime import timeline
+    t = timeline.build(case_id)
+    if t is None:
+        raise HTTPException(404, "no such case")
+    return t

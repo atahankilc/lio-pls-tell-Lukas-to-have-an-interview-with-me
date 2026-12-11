@@ -183,6 +183,14 @@ objectives (what we try to achieve per customer, owner, progress, next step, wai
 agents keep them with the base tools `list_objectives` and `set_objective`, and every
 agent sees the open ones at the start of each turn. Agents wake themselves for unfinished
 work with the base tool `continue_later`.
+`GET /api/runtime/cases/{id}/timeline` tells one case's story from discovery to outcome:
+`{case, participants, places, steps: [{ts, kind, actor, actor_name, target, target_name,
+place, title, detail, refs: {turn_id, trace_url, message_id, thread_id, draft_id,
+approval_id, objective_id, sources}}]}`. Kinds: `evidence` (what was read and queried
+before discovery), `discovered`, `work` (a later turn that touched the case: documents
+read, queries run, mail threads checked), `update`, `handoff`, `message`, `draft`,
+`review`, `email_out`, `email_in`, `approval`, `objective`, `status`. Built from what is
+already recorded (`app/runtime/timeline.py`).
 
 
 While the clock runs, the workspace syncs each portal customer every

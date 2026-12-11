@@ -220,3 +220,22 @@ async def test_objectives_tools_and_brief(clean_db):
     assert "objective #1" in out
     brief = agent_loop._objectives_brief()
     assert "Find overpayments" in brief and "AP records" in brief
+
+
+async def test_case_timeline_tells_the_story(clean_db, monkeypatch):
+    from app.runtime import timeline
+    a = hire()
+    call, _ = scripted([
+        {"tools": [{"id": "t1", "name": "open_case", "input": {
+            "type": "price_above_contract", "title": "Paid above contract", "summary": "s",
+            "evidence": [{"source": "f.csv", "quote": "q"}], "value_amount": 100.0, "value_currency": "EUR"}}]},
+        {"tools": [{"id": "t2", "name": "send_message", "input": {"to": "human", "body": "Case #1 needs a decision.",
+                                                                    "kind": "task"}}]},
+        {"text": "done"}])
+    monkeypatch.setattr(llm, "call", call)
+    await agent_loop.run_turn(a.id, "wake")
+    t = timeline.build(1)
+    kinds = [s["kind"] for s in t["steps"]]
+    assert "discovered" in kinds and "handoff" in kinds
+    assert t["case"]["value_amount"] == 100.0 and a.id in t["participants"]
+    assert timeline.build(999) is None
