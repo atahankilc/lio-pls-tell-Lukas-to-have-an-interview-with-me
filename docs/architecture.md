@@ -194,6 +194,13 @@ Installed tool names (give these in an agent's `tools`):
   `change_history(problem?, agent_id?)` and `GET /api/management/changes` list earlier
   attempts. `run_experiment(split="dev"|"holdout"|"all")` reports the items it used,
   so the CEO does not tune on the items it reports as passing.
+
+  Mail and management (D-018): `agent_performance` has a `mail` block with the agent's
+  effective autonomy and its source (tier default or explicit `scope.mail_autonomy`), its
+  reviewer, author numbers (drafts, approved, rejected, `approval_rate`, recent rejection
+  notes) and reviewer numbers (drafts decided, wait time). `draft_approval_rate` can be
+  used as an `expected_metric`. Guard rail: only someone above an agent in the chain may
+  set, change or remove its `scope.mail_autonomy`, never the agent itself.
 - workspace: `sync_workspace`, `list_files`, `changed_files`, `load_table`, `sql`,
   `describe_tables`, `read_document`, `extract_fields`
 - mail: `send_email`, `reply_email`, `list_email_threads`, `read_email_thread`; agents with
