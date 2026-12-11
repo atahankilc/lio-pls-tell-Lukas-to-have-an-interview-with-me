@@ -12,7 +12,7 @@ from app.core.tools import ToolContext, ToolError, tool
 from app.runtime import memory, messaging
 
 BASE_TOOLS = ["remember", "recall", "forget", "kb_write", "send_message", "list_colleagues",
-              "open_case", "update_case", "list_cases", "get_case", "request_approval"]
+              "open_case", "update_case", "list_cases", "get_case", "request_approval", "continue_later"]
 
 
 # ---------- memory ----------
@@ -273,3 +273,18 @@ async def request_approval(ctx: ToolContext, args: RequestApprovalArgs) -> str:
     ctx.emit("approval.requested", approval_id=aid, case_id=args.case_id, approver=args.approver, question=args.question[:300])
     ctx.emit("case.updated", case_id=args.case_id, status="waiting_approval", summary="")
     return f"approval #{aid} requested from {args.approver}"
+
+
+# ---------- own schedule ----------
+
+class ContinueLaterArgs(BaseModel):
+    minutes: int = Field(ge=2, le=4320, description="When to be woken again, in minutes from now")
+    note: str = Field(description="What you will do then; you will be shown this note")
+
+
+@tool("continue_later", "Wake yourself up later to continue unfinished work or to act on a deadline. Nothing else "
+      "wakes you unless a message arrives, so use this whenever your work is not finished. Replaces your earlier "
+      "follow-up.", ContinueLaterArgs, mutating=True)
+async def continue_later(ctx: ToolContext, args: ContinueLaterArgs) -> str:
+    messaging.schedule_followup(ctx.agent_id, args.minutes, args.note)
+    return f"You will be woken in {args.minutes} minutes."

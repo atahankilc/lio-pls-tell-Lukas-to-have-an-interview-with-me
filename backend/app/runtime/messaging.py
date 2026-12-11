@@ -28,6 +28,29 @@ def send_message(from_id: str, to_id: str, body: str, kind: str = "chat", thread
 
 # Messages of these kinds do not wake their recipient; they are read at the next turn.
 QUIET_KINDS = ("report",)
+# A note an agent leaves for itself, delivered when meta["due"] (ISO time) has passed.
+FOLLOWUP = "followup"
+
+
+def _is_due(m: Message) -> bool:
+    if m.kind != FOLLOWUP:
+        return True
+    due = (m.meta or {}).get("due")
+    if not due:
+        return True
+    from datetime import datetime
+    return datetime.fromisoformat(due) <= now()
+
+
+def schedule_followup(agent_id: str, minutes: int, note: str) -> int:
+    """Wake `agent_id` after `minutes` with `note`. Replaces the agent's earlier pending follow-up."""
+    from datetime import timedelta
+    with session() as s:
+        for m in s.scalars(select(Message).where(Message.to_id == agent_id, Message.kind == FOLLOWUP,
+                                                 Message.read_at.is_(None))):
+            m.read_at = now()
+    return send_message("system", agent_id, f"Follow-up you scheduled for yourself: {note}", kind=FOLLOWUP,
+                        meta={"due": (now() + timedelta(minutes=minutes)).isoformat()})
 
 
 def has_wake(agent_id: str) -> bool:
@@ -40,14 +63,18 @@ def has_wake(agent_id: str) -> bool:
     from app.core.models import Agent
     with session() as s:
         reports = select(Agent.id).where(Agent.manager_id == agent_id)
-        return s.scalar(select(Message.id).where(Message.to_id == agent_id, Message.read_at.is_(None),
-                                                 Message.kind.notin_(QUIET_KINDS),
-                                                 Message.from_id.notin_(reports)).limit(1)) is not None
+        if s.scalar(select(Message.id).where(Message.to_id == agent_id, Message.read_at.is_(None),
+                                             Message.kind.notin_(QUIET_KINDS + (FOLLOWUP,)),
+                                             Message.from_id.notin_(reports)).limit(1)) is not None:
+            return True
+        return any(_is_due(m) for m in s.scalars(select(Message).where(
+            Message.to_id == agent_id, Message.read_at.is_(None), Message.kind == FOLLOWUP)))
 
 
 def unread(agent_id: str) -> list[Message]:
     with session() as s:
-        return list(s.scalars(select(Message).where(Message.to_id == agent_id, Message.read_at.is_(None)).order_by(Message.id)))
+        rows = s.scalars(select(Message).where(Message.to_id == agent_id, Message.read_at.is_(None)).order_by(Message.id))
+        return [m for m in rows if _is_due(m)]
 
 
 def mark_read(message_ids: list[int]) -> None:

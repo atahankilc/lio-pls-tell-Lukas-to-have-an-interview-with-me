@@ -183,3 +183,18 @@ def test_upward_messages_do_not_wake_the_manager(clean_db):
     assert messaging.has_wake(worker.id) is True
     messaging.send_message("system", boss.id, "Review draft #1.", kind="task")
     assert messaging.has_wake(boss.id) is True
+
+
+def test_followup_wakes_only_when_due(clean_db):
+    from datetime import timedelta
+
+    from app.core.models import Message, now
+    a = hire()
+    messaging.schedule_followup(a.id, 30, "check the rest")
+    assert messaging.has_wake(a.id) is False and messaging.unread(a.id) == []
+    messaging.schedule_followup(a.id, 60, "later instead")          # replaces the first
+    with session() as s:
+        m = s.scalars(select(Message).where(Message.read_at.is_(None))).one()
+        m.meta = {"due": (now() - timedelta(minutes=1)).isoformat()}
+    assert messaging.has_wake(a.id) is True
+    assert "later instead" in messaging.unread(a.id)[0].body
