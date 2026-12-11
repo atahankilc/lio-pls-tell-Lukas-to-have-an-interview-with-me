@@ -5,7 +5,7 @@
    first event at 1x to 60x through the same reducer and the same scene. */
 import { API_URL, allEvents, api, type WorldEvent } from "./api";
 import type { World } from "./scene/World";
-import { emptyState, fold, reduce, seedAgents, seedApprovals, seedCases, seedDrafts, seedFiles, seedObjectives, seedPlaces, seedThreads, type WorldState } from "./state";
+import { emptyState, fold, reduce, seedAgents, seedApprovals, seedCases, seedCoverage, seedDrafts, seedFiles, seedObjectives, seedPlaces, seedThreads, type WorldState } from "./state";
 
 export type Link = "connecting" | "open" | "lost";
 
@@ -148,7 +148,9 @@ class Director {
         },
         () => {},
       );
-      this.countFiles(world.customers.map((c) => c.id));
+      this.customers = world.customers.map((c) => c.id);
+      this.countFiles(this.customers);
+      for (const c of this.customers) this.loadCoverage(c);
       this.listen();
     } catch {
       this.link = "lost";
@@ -185,6 +187,31 @@ class Director {
     };
   }
 
+  private customers: string[] = [];
+  private coverageTimers = new Map<string, number>();
+
+  /** What we have read of a customer's workspace, by folder and by supplier. Debounced: reads come in bursts. */
+  private loadCoverage(cid: string, wait = 0) {
+    clearTimeout(this.coverageTimers.get(cid));
+    this.coverageTimers.set(
+      cid,
+      window.setTimeout(() => {
+        api.coverage(cid).then(
+          (c) => {
+            if (!c?.totals) return;
+            this.live = seedCoverage(this.live, c);
+            if (!this.rp) {
+              this.view = this.live;
+              this.world?.snapKnowledge(this.live);
+            }
+            this.publish();
+          },
+          () => {},
+        );
+      }, wait),
+    );
+  }
+
   /** How many files each customer has given us: the data room measures what we read against it. */
   private countFiles(customers: string[]) {
     for (const cid of customers)
@@ -214,6 +241,8 @@ class Director {
     this.live = reduce(before, e);
     for (const fn of this.eventListeners) fn(e);
     if (e.type === "workspace.synced" && (e.payload?.added || e.payload?.removed) && e.customer_id) this.countFiles([e.customer_id]);
+    const touchesCoverage = e.type === "workspace.synced" || e.type === "table.loaded" || e.type === "memory.added" || (e.type === "document.read" && e.payload?.first);
+    if (touchesCoverage) for (const c of e.customer_id ? [e.customer_id] : this.customers) this.loadCoverage(c, 1500);
     if (this.rp) return;
     this.view = this.live;
     if (document.hidden) this.stale = true;

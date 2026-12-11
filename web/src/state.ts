@@ -2,7 +2,7 @@
 
    `reduce(state, event)` never mutates its input, so the same code runs live, folds
    history after a reload, and replays the company's past at any speed. */
-import type { AgentPublic, ApprovalRow, CaseRow, MailDraft, Objective, PlaceRow, WorldEvent } from "./api";
+import type { AgentPublic, ApprovalRow, CaseRow, Coverage, MailDraft, Objective, PlaceRow, WorldEvent } from "./api";
 
 export interface AgentState {
   id: string;
@@ -109,6 +109,7 @@ export interface WorldState {
   files: Record<string, number>; // customer id -> files in its workspace
   docsRead: Record<string, true>; // distinct documents and tables an agent has read
   notes: number; // memories and knowledge-base entries
+  coverage: Record<string, Coverage>; // customer id -> what the workspace says we have read (live view only)
   places_meta: Record<string, { country?: string }>;
   drafts: Record<number, DraftState>; // outgoing mail waiting for its reviewer
   threadOwner: Record<string, string>; // mail thread id -> the agent who writes on it
@@ -138,6 +139,7 @@ export function emptyState(): WorldState {
     files: {},
     docsRead: {},
     notes: 0,
+    coverage: {},
     places_meta: {},
     drafts: {},
     threadOwner: {},
@@ -610,6 +612,10 @@ export function seedDrafts(s: WorldState, rows: MailDraft[]): WorldState {
       drafts[r.id] = { id: r.id, authorId: r.agent_id, reviewer: r.reviewer || "human", subject: r.subject, toName: r.to_name, party: "", threadId: r.thread_id };
   }
   return { ...s, drafts, threadOwner };
+}
+
+export function seedCoverage(s: WorldState, c: Coverage): WorldState {
+  return { ...s, coverage: { ...s.coverage, [c.customer_id]: c } };
 }
 
 export function seedFiles(s: WorldState, counts: Record<string, number>): WorldState {

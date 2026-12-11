@@ -668,6 +668,36 @@ export class World {
         if (after.places[p.place] && !before.places[p.place]) this.siteStamp(p.place, "Found", "plain", 3);
         break;
     }
+    // the camera looks at what matters
+    switch (e.type) {
+      case "case.opened": {
+        const c = after.cases[p.case_id];
+        this.lookAt(c ? this.siteSpot(placeOfCase(after, c)) : this.agentSpot(id), 5, 6);
+        break;
+      }
+      case "email.received":
+        this.lookAt(this.siteSpot(String(p.party ?? "")) ?? this.agentSpot(id), 5, 6);
+        break;
+      case "approval.requested":
+        this.lookAt(this.agentSpot(id), 5, 5);
+        break;
+      case "email.draft_created":
+        if (!p.reviewer || p.reviewer === "human") this.lookAt(this.agentSpot(id), 5, 5);
+        break;
+      case "agent.hired":
+        this.lookAt(this.agentSpot(p.agent?.id), 4, 5);
+        break;
+      case "place.discovered":
+        if (after.places[p.place] && !before.places[p.place]) this.lookAt(this.siteSpot(p.place), 4, 5);
+        break;
+      case "workspace.synced":
+        if ((p.added || 0) + (p.changed || 0) + (p.removed || 0)) this.lookAt(this.siteSpot("archive"), 3, 4);
+        break;
+      case "email.sent":
+        this.lookAt(this.siteSpot(String(p.party ?? "")), 3, 4);
+        break;
+    }
+
     // whoever the event is about shows its new line of work
     const touched = id && after.agents[id] ? after.agents[id] : null;
     if (touched && this.chars.has(touched.id)) this.syncTag(touched, after);
@@ -1166,6 +1196,30 @@ export class World {
 
   private storyGoal = { target: new THREE.Vector3(), dist: 34 };
 
+  /* The director's camera: when something that matters happens, look at it for a moment,
+     then go back to the overview. Only while the camera is ours (auto) and no case is followed. */
+  private focus: { target: THREE.Vector3; dist: number; until: number; weight: number } | null = null;
+
+  private lookAt(pos: THREE.Vector3 | null | undefined, weight: number, seconds: number) {
+    if (!pos || this.story || !this.auto) return;
+    const t = this.clock.elapsedTime;
+    const busy = this.focus && t < this.focus.until;
+    // a bigger moment may cut in; a smaller one waits its turn (and is simply skipped)
+    if (busy && weight <= this.focus!.weight) return;
+    const hold = this.speed > 4 ? Math.min(seconds, 2.6) : seconds;
+    this.focus = { target: pos.clone().setY(1.4), dist: 30, until: t + hold, weight };
+  }
+
+  private siteSpot(place: string): THREE.Vector3 | null {
+    const site = this.sites.get(place);
+    return site ? site.centre.clone() : null;
+  }
+
+  private agentSpot(id: string | null | undefined): THREE.Vector3 | null {
+    const ch = id ? this.chars.get(id) : undefined;
+    return ch && ch.root.position.y < 3 ? ch.root.position.clone() : null;
+  }
+
   /** Show one case as a path through the world, or (null) go back to the normal view. */
   follow(view: StoryView | null) {
     if (this.story) {
@@ -1399,6 +1453,7 @@ export class World {
   }
 
   recenter() {
+    this.focus = null;
     this.auto = true;
     this.hooks.onAuto(true);
     this.reframe();
@@ -1565,7 +1620,8 @@ export class World {
     }
     if (this.auto) {
       const k = 1 - Math.exp(-real * (this.story ? 1.8 : 2.6));
-      const goal = this.story ? this.storyGoal : this.goal;
+      const focused = this.focus && this.clock.elapsedTime < this.focus.until ? this.focus : null;
+      const goal = this.story ? this.storyGoal : focused ?? this.goal;
       this.controls.target.lerp(goal.target, k);
       const d = lerp(this.camera.position.distanceTo(this.controls.target), goal.dist, k);
       this.camera.position.copy(this.controls.target).addScaledVector(this.camDir, d);

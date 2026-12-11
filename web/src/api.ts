@@ -236,6 +236,28 @@ export interface Objective {
   updated_at: string | null;
 }
 
+export interface CoverageCounts {
+  files: number;
+  bytes: number;
+  read: number;
+  loaded: number;
+  opened: number;
+  unseen: number;
+  stale: number;
+  understood: number;
+}
+
+export interface Coverage {
+  customer_id: string;
+  totals: CoverageCounts;
+  folders: (CoverageCounts & { kind: "folder"; id: string })[];
+  places: (CoverageCounts & { kind: "place"; id: string; name: string })[];
+  tables: { name: string; rows: number; place: string | null }[];
+  last_sync: string | null;
+  last_drop: { at: string; added: number; changed: number; removed: number } | null;
+  knowledge: { kb_entries: number; agent_memories: number; agents_with_memories: number };
+}
+
 export interface TimelineStep {
   ts: string;
   kind: string;
@@ -304,6 +326,7 @@ export const api = {
   resume: () => post<RuntimeStatus>("/api/runtime/resume"),
   pause: () => post<RuntimeStatus>("/api/runtime/pause"),
   workspaceFiles: (customerId: string) => get<{ count: number }>(`/api/workspace/${encodeURIComponent(customerId)}/files`),
+  coverage: (customerId: string) => get<Coverage>(`/api/workspace/${encodeURIComponent(customerId)}/coverage`),
   caseTimeline: (id: number) => get<CaseTimeline>(`/api/runtime/cases/${id}/timeline`),
   objectives: (includeClosed = true) => get<Objective[]>(`/api/runtime/objectives?include_closed=${includeClosed}`),
   mailThreads: () => get<MailThread[]>("/api/mail/threads"),

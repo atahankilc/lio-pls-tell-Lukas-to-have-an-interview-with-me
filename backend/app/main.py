@@ -193,8 +193,18 @@ def world():
     # an event references "supplier:<key>" (see agent.moved and place.discovered).
     with session() as s:
         seen = s.scalars(select(Event).where(Event.type == "place.discovered").order_by(Event.id)).all()
-        places += [{"id": e.payload.get("place"), "kind": e.payload.get("kind", "supplier"),
-                    "name": e.payload.get("name", e.payload.get("place"))} for e in seen]
+        # One entry per place; a later place.discovered corrects an earlier name or country.
+        learned: dict[str, dict] = {}
+        for e in seen:
+            pid = e.payload.get("place")
+            if not pid:
+                continue
+            entry = learned.setdefault(pid, {"id": pid, "kind": e.payload.get("kind", "supplier"), "name": pid})
+            if e.payload.get("name"):
+                entry["name"] = e.payload["name"]
+            if e.payload.get("country"):
+                entry["country"] = e.payload["country"]
+        places += list(learned.values())
     return {"customers": customers, "places": places}
 
 
