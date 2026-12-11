@@ -13,7 +13,7 @@ from datetime import UTC, datetime, timedelta
 from pydantic import BaseModel, Field
 
 from app.core.tools import ToolContext, ToolError, tool
-from app.workspace import documents, files, sync, tables, watch
+from app.workspace import documents, files, places, sync, tables, watch
 
 MAX_LIST = 150
 
@@ -29,6 +29,26 @@ def _size(n: int) -> str:
 def _ext(path: str) -> str:
     name = path.rsplit("/", 1)[-1]
     return name.rsplit(".", 1)[-1].lower() if "." in name else "(none)"
+
+
+def go_to_subject(ctx: ToolContext, customer, path: str, activity: str) -> None:
+    """Stand where the file belongs: at a supplier for its own folder, at the customer for
+    its records, in the archive for patterns that span many places."""
+    path = path.strip().replace("\\", "/").lstrip("/")
+    location = "archive"
+    if path and not files.has_glob(path):
+        party = places.party_of(customer, path)
+        if party is None:
+            location = f"customer:{customer.id}"
+        else:
+            location = party.place
+            if not ctx.dry_run and not places.already_discovered(location):
+                payload = {"place": location, "kind": party.kind, "name": party.name}
+                country = places.country_of(customer, party)
+                if country:
+                    payload["country"] = country
+                ctx.emit("place.discovered", **payload)
+    ctx.set_state(location=location, activity=activity)
 
 
 # ---------------------------------------------------------------- sync
@@ -198,7 +218,7 @@ def _describe(t: tables.TableInfo, with_sample: bool = True) -> str:
       "reloads itself.", LoadTableArgs)
 async def load_table(ctx: ToolContext, args: LoadTableArgs) -> str:
     customer = files.customer_for(ctx)
-    ctx.set_state(location="archive", activity=f"Loading {args.path}")
+    go_to_subject(ctx, customer, args.path, f"Loading {args.path}")
     infos = await asyncio.to_thread(tables.load, customer, args.path, sheet=args.sheet,
                                     table_name=args.table_name, header_row=args.header_row)
     out = "\n\n".join(_describe(t, with_sample=len(infos) == 1) for t in infos)
@@ -280,7 +300,7 @@ class ReadDocumentArgs(BaseModel):
       "served from cache.", ReadDocumentArgs)
 async def read_document(ctx: ToolContext, args: ReadDocumentArgs) -> str:
     customer = files.customer_for(ctx)
-    ctx.set_state(location="archive", activity=f"Reading {args.path.rsplit('/', 1)[-1]}")
+    go_to_subject(ctx, customer, args.path, f"Reading {args.path.rsplit('/', 1)[-1]}")
     r = await documents.read(customer, args.path, question=args.question, pages=args.pages, vision=args.vision,
                              tier=args.tier, agent_id=ctx.agent_id)
     if not ctx.dry_run:
@@ -306,7 +326,7 @@ class ExtractFieldsArgs(BaseModel):
       "and description.", ExtractFieldsArgs)
 async def extract_fields(ctx: ToolContext, args: ExtractFieldsArgs) -> str:
     customer = files.customer_for(ctx)
-    ctx.set_state(location="archive", activity=f"Extracting data from {args.path.rsplit('/', 1)[-1]}")
+    go_to_subject(ctx, customer, args.path, f"Extracting data from {args.path.rsplit('/', 1)[-1]}")
     r = await documents.extract(customer, args.path, args.schema_description, json_schema=args.json_schema,
                                 pages=args.pages, tier=args.tier, agent_id=ctx.agent_id)
     if not ctx.dry_run:
