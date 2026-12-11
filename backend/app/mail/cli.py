@@ -6,6 +6,7 @@
     uv run python -m app.mail.cli poll      fetch new inbound mail once
     uv run python -m app.mail.cli status
     uv run python -m app.mail.cli drafts    re-render pending drafts
+    uv run python -m app.mail.cli places    correct supplier place names (and country) from the workspace
     uv run python -m app.mail.cli export-interviews [--customer <id>]   write docs/interviews/ from the mail log,
         scrubbed for the public repo (rerun before each commit)
     uv run python -m app.mail.cli drafts --brief-reviewers   also send review tasks not sent yet
@@ -53,6 +54,10 @@ async def main(argv: list[str]) -> int:
             for p in export.export(customer_id=cust):
                 print(f"wrote {p.relative_to(export.REPO_ROOT)}")
             print("updated the index in docs/interviews/README.md")
+        elif cmd == "places":
+            from app.mail import places
+
+            print(f"corrected {places.repair()} supplier place(s)")
         elif cmd == "drafts":
             print(f"re-rendered {service.rerender_pending_drafts()} pending draft(s)")
             if "--brief-reviewers" in argv:

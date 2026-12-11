@@ -15,7 +15,7 @@ from sqlalchemy import func, select
 from app.core import events
 from app.core.config import settings
 from app.core.db import session
-from app.core.models import Agent, Case, Customer, Event, Message, now
+from app.core.models import Agent, Case, Customer, Message, now
 from app.mail.config import cfg
 from app.mail.models import MailDraft, MailInbox, MailMessage, MailThread
 from app.mail.provider import (
@@ -382,12 +382,11 @@ def _customer_and_agent(customer_id: str | None, agent_id: str) -> tuple[Custome
         return (s.get(Customer, customer_id) if customer_id else None), s.get(Agent, agent_id)
 
 
-def _discover_place(place: str, kind: str, name: str, agent_id: str, customer_id: str | None) -> None:
-    with session() as s:
-        seen = any(e.payload.get("place") == place
-                   for e in s.scalars(select(Event).where(Event.type == "place.discovered")))
-    if not seen:
-        events.emit("place.discovered", agent_id=agent_id, customer_id=customer_id, place=place, kind=kind, name=name)
+def _discover_place(place: str, party_key: str, address: str, agent_id: str | None, customer_id: str | None) -> None:
+    """Supplier places are named from the customer's workspace, never after the person we write to."""
+    from app.mail import places
+
+    places.discover(place, party_key=party_key, address=address, agent_id=agent_id, customer_id=customer_id)
 
 
 def _live_inbox(agent_id: str) -> tuple[MailProvider | None, MailInbox | None]:
@@ -451,7 +450,7 @@ async def send_email(*, agent_id: str, customer_id: str | None, to: str, subject
         s.flush()
     if place:
         if party_kind == "supplier":
-            _discover_place(place, "supplier", to_name.strip() or party_key, agent_id, customer_id)
+            _discover_place(place, slug(party_key), addr, agent_id, customer_id)
         events.set_agent_state(agent_id, location=place, activity=f"Writing to {to_name.strip() or party_key}")
     events.emit("email.sent", agent_id=agent_id, customer_id=customer_id, email_id=m.id, thread_id=t.id, party=place,
                 to_name=t.counterpart_name, to_kind=party_kind, subject=subject, preview=preview(body))
@@ -702,6 +701,15 @@ def _match_thread(s, msg: InboundMessage) -> MailThread | None:
     return (same or cands or [None])[0]
 
 
+def _party_by_address(customer_id: str | None, address: str):
+    """The supplier (party folder) that lists this address, if any."""
+    from app.mail import places
+
+    with session() as s:
+        customer = s.get(Customer, customer_id) if customer_id else None
+    return places.party_for_address(customer, address) if customer else None
+
+
 def _sole_customer(s) -> str | None:
     ids = list(s.scalars(select(Customer.id).limit(2)))
     return ids[0] if len(ids) == 1 else None
@@ -718,9 +726,13 @@ def ingest(msg: InboundMessage, inbox: MailInbox | None = None) -> MailMessage |
         t = _match_thread(s, msg)
         matched = t is not None
         if t is None:
-            t = MailThread(customer_id=_sole_customer(s), inbox_id=inbox.id if inbox else None,
+            cid = _sole_customer(s)
+            party = _party_by_address(cid, msg.from_address)
+            t = MailThread(customer_id=cid, inbox_id=inbox.id if inbox else None,
                            provider_thread_id=msg.thread_id, counterpart_address=msg.from_address,
-                           counterpart_name=msg.from_name, kind="unknown", subject=msg.subject[:500], status="replied")
+                           counterpart_name=msg.from_name, subject=msg.subject[:500], status="replied",
+                           kind=party.kind if party else "unknown", party_key=party.key if party else "",
+                           place_id=place_for(party.kind, party.key, cid) if party else None)
             s.add(t)
             s.flush()
         t.status = "replied"
@@ -734,6 +746,8 @@ def ingest(msg: InboundMessage, inbox: MailInbox | None = None) -> MailMessage |
                         to_address=msg.to_address, subject=msg.subject[:500], text=msg.text, at=msg.at)
         s.add(m)
         s.flush()
+    if t.kind == "supplier" and t.place_id:
+        _discover_place(t.place_id, t.party_key, msg.from_address, None, t.customer_id)
     owner = t.owner_agent_id if _active(t.owner_agent_id) else triage_agent()
     if owner and owner != t.owner_agent_id:
         with session() as s:
