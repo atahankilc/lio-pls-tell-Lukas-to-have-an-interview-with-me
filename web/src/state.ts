@@ -2,7 +2,7 @@
 
    `reduce(state, event)` never mutates its input, so the same code runs live, folds
    history after a reload, and replays the company's past at any speed. */
-import type { AgentPublic, ApprovalRow, CaseRow, MailDraft, PlaceRow, WorldEvent } from "./api";
+import type { AgentPublic, ApprovalRow, CaseRow, MailDraft, Objective, PlaceRow, WorldEvent } from "./api";
 
 export interface AgentState {
   id: string;
@@ -71,11 +71,36 @@ export interface FeedItem {
   tone: FeedTone;
 }
 
+export interface ObjectiveState {
+  id: number;
+  customerId: string | null;
+  title: string;
+  why: string | null;
+  owner: string | null;
+  status: string;
+  progress: string | null;
+  nextStep: string | null;
+  waitingFor: string | null;
+  caseIds: number[];
+  updatedAt: string | null;
+}
+
+export const OBJECTIVE_ORDER = ["waiting", "active", "proposed", "done", "dropped"];
+export const isLiveObjective = (st: string) => st === "active" || st === "waiting" || st === "proposed";
+
+/** The objective an agent is working towards: the live objective it owns, waiting ones first. */
+export function objectiveOf(s: WorldState, agentId: string): ObjectiveState | null {
+  const mine = Object.values(s.objectives).filter((o) => o.owner === agentId && isLiveObjective(o.status));
+  mine.sort((a, b) => OBJECTIVE_ORDER.indexOf(a.status) - OBJECTIVE_ORDER.indexOf(b.status) || a.id - b.id);
+  return mine[0] ?? null;
+}
+
 export interface WorldState {
   agents: Record<string, AgentState>;
   places: Record<string, PlaceState>;
   cases: Record<number, CaseState>;
   approvals: Record<number, ApprovalState>;
+  objectives: Record<number, ObjectiveState>;
   drafts: Record<number, DraftState>; // outgoing mail waiting for its reviewer
   threadOwner: Record<string, string>; // mail thread id -> the agent who writes on it
   spent: Record<string, number> | null; // per provider, from budget.updated
@@ -99,6 +124,7 @@ export function emptyState(): WorldState {
     },
     cases: {},
     approvals: {},
+    objectives: {},
     drafts: {},
     threadOwner: {},
     spent: null,
@@ -428,6 +454,29 @@ export function reduce(s: WorldState, e: WorldEvent): WorldState {
     }
     case "eval.created":
       return feed(s, e, "New eval", `${nameOf(s, p.by || id)} added a check, ${p.name}: ${clip(p.description, 110)}`, "ceo");
+    case "objective.updated": {
+      const oid = Number(p.id);
+      if (!Number.isFinite(oid)) return s;
+      const prev = s.objectives[oid];
+      const str = (v: unknown, keep: string | null) => (typeof v === "string" ? v || null : v === null ? null : keep);
+      const o: ObjectiveState = {
+        id: oid,
+        customerId: prev?.customerId ?? e.customer_id ?? null,
+        title: typeof p.title === "string" && p.title ? p.title : prev?.title || `Objective ${oid}`,
+        why: prev?.why ?? null,
+        owner: str(p.owner, prev?.owner ?? null),
+        status: typeof p.status === "string" ? p.status : prev?.status || "active",
+        progress: str(p.progress, prev?.progress ?? null),
+        nextStep: str(p.next_step, prev?.nextStep ?? null),
+        waitingFor: str(p.waiting_for, prev?.waitingFor ?? null),
+        caseIds: Array.isArray(p.case_ids) ? p.case_ids.map(Number) : prev?.caseIds ?? [],
+        updatedAt: e.ts,
+      };
+      s = { ...s, objectives: { ...s.objectives, [oid]: o } };
+      const verb = !prev ? "New objective" : prev.status !== o.status ? `Objective ${o.status}` : "Objective moved";
+      const tail = o.status === "waiting" && o.waitingFor ? ` · waiting for ${o.waitingFor}` : o.progress ? ` · ${o.progress}` : "";
+      return feed(s, e, prev ? "Objective" : "Goal", clip(`${verb}: ${o.title}${tail}`, 160), "ceo");
+    }
     case "eval.scored":
       // scores arrive after every turn; they show on the agent in the world, not in the feed
       return s;
@@ -492,6 +541,16 @@ export function seedDrafts(s: WorldState, rows: MailDraft[]): WorldState {
       drafts[r.id] = { id: r.id, authorId: r.agent_id, reviewer: r.reviewer || "human", subject: r.subject, toName: r.to_name, party: "", threadId: r.thread_id };
   }
   return { ...s, drafts, threadOwner };
+}
+
+export function seedObjectives(s: WorldState, rows: Objective[]): WorldState {
+  const objectives: Record<number, ObjectiveState> = {};
+  for (const r of rows)
+    objectives[r.id] = {
+      id: r.id, customerId: r.customer_id, title: r.title, why: r.why, owner: r.owner, status: r.status,
+      progress: r.progress, nextStep: r.next_step, waitingFor: r.waiting_for, caseIds: r.case_ids ?? [], updatedAt: r.updated_at,
+    };
+  return { ...s, objectives };
 }
 
 export function seedThreads(s: WorldState, rows: { id: number; owner_agent_id: string | null }[]): WorldState {

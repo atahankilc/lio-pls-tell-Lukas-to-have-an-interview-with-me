@@ -221,6 +221,21 @@ export interface RuntimeStatus {
   last_error?: string;
 }
 
+export interface Objective {
+  id: number;
+  customer_id: string | null;
+  title: string;
+  why: string | null;
+  owner: string | null;
+  status: string; // proposed | active | waiting | done | dropped
+  progress: string | null;
+  next_step: string | null;
+  waiting_for: string | null;
+  case_ids: number[] | null;
+  created_by: string | null;
+  updated_at: string | null;
+}
+
 async function get<T>(path: string, signal?: AbortSignal): Promise<T> {
   const r = await fetch(API_URL + path, { signal });
   if (!r.ok) throw new Error(`${path}: ${r.status}`);
@@ -259,6 +274,7 @@ export const api = {
   runtimeStatus: () => get<RuntimeStatus>("/api/runtime/status"),
   resume: () => post<RuntimeStatus>("/api/runtime/resume"),
   pause: () => post<RuntimeStatus>("/api/runtime/pause"),
+  objectives: (includeClosed = true) => get<Objective[]>(`/api/runtime/objectives?include_closed=${includeClosed}`),
   mailThreads: () => get<MailThread[]>("/api/mail/threads"),
   mailThread: (id: number) => get<MailThread & { messages: MailMessage[] }>(`/api/mail/threads/${id}`),
   mailDrafts: (status = "") => get<MailDraft[]>(`/api/mail/drafts?status=${encodeURIComponent(status)}`),

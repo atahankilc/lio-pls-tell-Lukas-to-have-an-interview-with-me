@@ -5,7 +5,7 @@
    first event at 1x to 60x through the same reducer and the same scene. */
 import { API_URL, allEvents, api, type WorldEvent } from "./api";
 import type { World } from "./scene/World";
-import { emptyState, fold, reduce, seedAgents, seedApprovals, seedCases, seedDrafts, seedPlaces, seedThreads, type WorldState } from "./state";
+import { emptyState, fold, reduce, seedAgents, seedApprovals, seedCases, seedDrafts, seedObjectives, seedPlaces, seedThreads, type WorldState } from "./state";
 
 export type Link = "connecting" | "open" | "lost";
 
@@ -105,7 +105,7 @@ class Director {
     this.link = "connecting";
     this.publish();
     try {
-      const [world, agents, cases, approvals, history, drafts, threads] = await Promise.all([
+      const [world, agents, cases, approvals, history, drafts, threads, objectives] = await Promise.all([
         api.world(),
         api.agents(),
         api.cases(),
@@ -113,6 +113,7 @@ class Director {
         allEvents(0),
         api.mailDrafts("pending").catch(() => []),
         api.mailThreads().catch(() => []),
+        api.objectives(true).catch(() => []),
       ]);
       let s = seedPlaces(emptyState(), world.places);
       s = fold(s, history);
@@ -121,6 +122,7 @@ class Director {
       s = seedApprovals(s, approvals);
       s = seedThreads(s, threads);
       s = seedDrafts(s, drafts);
+      s = seedObjectives(s, objectives);
       this.live = s;
       this.ready = true;
       if (!this.rp) {

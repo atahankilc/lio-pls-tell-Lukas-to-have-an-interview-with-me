@@ -1,12 +1,14 @@
-/* The right-hand panels besides the agent inspector: mail and cases. */
+/* The right-hand panels besides the agent inspector: now (objectives), mail and cases. */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { api, type CaseRow, type MailDraft, type MailMessage, type MailThread } from "../api";
 import { director } from "../director";
-import { isOpenStatus, money, nameOf, type WorldState } from "../state";
+import { resolveLook } from "../scene/character";
+import { OBJECTIVE_ORDER, isLiveObjective, isOpenStatus, money, nameOf, placeFallbackName, type ObjectiveState, type WorldState } from "../state";
 import { Icon } from "./Icon";
 import { clock } from "./describe";
 
 export type PanelState =
+  | { kind: "now" }
   | { kind: "agent"; id: string }
   | { kind: "cases"; caseId?: number }
   | { kind: "mail"; tab?: "drafts" | "threads"; threadId?: number; draftId?: number };
@@ -472,6 +474,106 @@ export function CasesPanel({ state, view, onOpen, onClose }: { state: WorldState
           );
         })}
       </ol>
+    </Shell>
+  );
+}
+
+/* ---------------- now: what the company is trying to do ---------------- */
+
+function customerName(s: WorldState, id: string | null): string {
+  if (!id) return "The company";
+  const key = `customer:${id}`;
+  return s.places[key]?.name || placeFallbackName(key);
+}
+
+function Avatar({ id, s }: { id: string | null; s: WorldState }) {
+  const a = id ? s.agents[id] : undefined;
+  const color = a ? resolveLook(a.role, a.accessory, a.color).color : "var(--paper-3)";
+  return <i className="avatar" style={{ background: color }} aria-hidden="true" />;
+}
+
+function ObjectiveRow({ o, s, onOpen }: { o: ObjectiveState; s: WorldState; onOpen: Open }) {
+  const owner = o.owner ? s.agents[o.owner] : undefined;
+  return (
+    <li className={`objective o-${o.status}`}>
+      <div className="row-top">
+        <span className={`st st-${o.status}`}>{statusWord(o.status)}</span>
+        <span className="owner">
+          <Avatar id={o.owner} s={s} />
+          {o.owner ? <Who id={o.owner} s={s} onOpen={onOpen} /> : "no owner yet"}
+        </span>
+        {owner?.activity && isLiveObjective(o.status) && <span className="doing">{owner.activity}</span>}
+      </div>
+      <p className="row-title">{o.title}</p>
+      {o.waitingFor && o.status !== "done" && o.status !== "dropped" && (
+        <p className="waiting-for">
+          <b>Waiting for</b> {o.waitingFor}
+        </p>
+      )}
+      {o.progress && <p className="progress clamp" title={o.progress}>{o.progress}</p>}
+      {o.nextStep && isLiveObjective(o.status) && (
+        <p className="next clamp" title={o.nextStep}>
+          <b>Next</b> {o.nextStep}
+        </p>
+      )}
+      {o.caseIds.length > 0 && (
+        <p className="o-cases">
+          {o.caseIds.map((id) => (
+            <button key={id} className="linkish" onClick={() => onOpen({ kind: "cases", caseId: id })}>
+              Case {id}
+              {s.cases[id]?.amount != null ? ` · ${money(s.cases[id].amount, s.cases[id].currency)}` : ""}
+            </button>
+          ))}
+        </p>
+      )}
+    </li>
+  );
+}
+
+export function NowPanel({ state, onOpen, onClose }: { state: WorldState; onOpen: Open; onClose: () => void }) {
+  const [showClosed, setShowClosed] = useState(false);
+  const all = Object.values(state.objectives);
+  const live = all.filter((o) => isLiveObjective(o.status));
+  const closed = all.filter((o) => !isLiveObjective(o.status));
+  const waiting = live.filter((o) => o.status === "waiting").length;
+  const order = (a: ObjectiveState, b: ObjectiveState) => OBJECTIVE_ORDER.indexOf(a.status) - OBJECTIVE_ORDER.indexOf(b.status) || a.id - b.id;
+  const groups = new Map<string, ObjectiveState[]>();
+  for (const o of [...live, ...(showClosed ? closed : [])].sort(order)) {
+    const k = o.customerId || "";
+    groups.set(k, [...(groups.get(k) || []), o]);
+  }
+  const sub = !all.length
+    ? "Nothing set yet"
+    : `${live.length} under way${waiting ? ` · ${waiting} waiting` : ""}${closed.length ? ` · ${closed.length} closed` : ""}`;
+  return (
+    <Shell title="Now" sub={sub} onClose={onClose}>
+      {!all.length ? (
+        <section className="empty-now">
+          <p>The CEO has not set objectives yet.</p>
+          <p className="row-sub">Each objective appears here as soon as it is set, with its owner, its next step and what it is waiting for.</p>
+        </section>
+      ) : (
+        <>
+          {[...groups].map(([cid, list]) => (
+            <section key={cid} className="now-group">
+              <h3>For {customerName(state, cid || null)}</h3>
+              <ul className="objectives">
+                {list.map((o) => (
+                  <ObjectiveRow key={o.id} o={o} s={state} onOpen={onOpen} />
+                ))}
+              </ul>
+            </section>
+          ))}
+          {!live.length && <section className="empty-now"><p>No objective is under way right now.</p></section>}
+          {closed.length > 0 && (
+            <section>
+              <button className="btn" onClick={() => setShowClosed((v) => !v)}>
+                {showClosed ? "Hide done and dropped" : `Show done and dropped (${closed.length})`}
+              </button>
+            </section>
+          )}
+        </>
+      )}
     </Shell>
   );
 }

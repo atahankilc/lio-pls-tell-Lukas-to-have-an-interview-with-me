@@ -33,6 +33,7 @@ export function describeEvent(e: WorldEvent, s: WorldState): string | null {
     case "email.received": return `Mail from ${p.from_name || placeName(s, String(p.party))}: ${clip(p.subject, 90)}`;
     case "place.discovered": return `Found ${p.name || placeName(s, String(p.place))}`;
     case "case.opened": return `Opened a case: ${clip(p.title, 90)}${typeof p.value_amount === "number" ? ` (${money(p.value_amount, p.value_currency)})` : ""}`;
+    case "objective.updated": return `Objective ${p.status || "updated"}: ${clip(p.title, 80)}${p.waiting_for ? `, waiting for ${clip(p.waiting_for, 60)}` : ""}`;
     case "case.updated": return `Case ${String(p.status || "updated").replace(/_/g, " ")}. ${clip(p.summary, 100)}`;
     case "approval.requested": return `Asked ${p.approver}: ${clip(p.question, 110)}`;
     case "approval.decided": return `Answer: ${p.status}. ${clip(p.answer, 100)}`;

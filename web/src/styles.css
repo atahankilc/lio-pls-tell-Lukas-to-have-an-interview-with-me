@@ -855,6 +855,7 @@ input[type="range"]::-moz-range-thumb {
 /* ---------- inspector ---------- */
 
 .inspector {
+  z-index: 10;
   top: 16px;
   right: 16px;
   bottom: 16px;
@@ -1991,6 +1992,164 @@ input[type="range"]::-moz-range-thumb {
   font: 700 17px/1.2 var(--text);
   letter-spacing: 0;
   text-wrap: balance;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* ---------- objectives: on the agent, and in the Now panel ---------- */
+
+.tag .obj {
+  display: none;
+  max-width: 210px;
+  padding: 2px 6px 1px;
+  background: var(--paper);
+  color: var(--ink-2);
+  border: 1.5px solid var(--ink);
+  border-radius: 2px;
+  font: 600 11.5px/1.2 var(--cond);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tag .obj.on {
+  display: block;
+}
+
+.tag .obj.is-waiting {
+  background: var(--signal);
+  color: var(--ink);
+}
+
+.avatar {
+  display: inline-block;
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 1.5px solid var(--ink);
+}
+
+.now-group h3 {
+  margin-bottom: 4px;
+}
+
+.objectives {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.objective {
+  display: grid;
+  gap: 4px;
+  padding: 11px 0 12px;
+  border-top: 1px dashed var(--paper-3);
+}
+
+.objective:first-child {
+  border-top: 0;
+  padding-top: 4px;
+}
+
+.objective .owner {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.objective .doing {
+  flex: 1 1 100%;
+  font-size: 12px;
+  color: var(--ink-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.objective .doing::before {
+  content: "Now: ";
+  font-weight: 700;
+}
+
+.objective .row-title {
+  font-size: 15px;
+}
+
+.objective p {
+  margin: 0;
+}
+
+.objective .progress {
+  font-size: 13px;
+  color: var(--ink-2);
+  line-height: 1.35;
+}
+
+.objective .next,
+.objective .waiting-for {
+  font-size: 13px;
+  line-height: 1.35;
+}
+
+.objective .next b,
+.objective .waiting-for b {
+  margin-right: 4px;
+  font: 800 11px/1 var(--cond);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.objective .waiting-for {
+  padding: 6px 8px;
+  background: rgba(240, 83, 45, 0.12);
+  border-left: 3px solid var(--signal);
+}
+
+.objective .o-cases {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: 12.5px;
+}
+
+.objective.o-done,
+.objective.o-dropped {
+  opacity: 0.6;
+}
+
+.st-active {
+  color: var(--good);
+}
+.st-waiting {
+  color: var(--ink);
+  background: var(--signal);
+  border-color: var(--signal) !important;
+}
+.st-proposed {
+  color: var(--pen);
+}
+.st-done {
+  color: var(--ink-3);
+}
+
+.empty-now p {
+  margin: 0 0 6px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.empty-now .row-sub {
+  font-weight: 400;
+  font-size: 13px;
+}
+
+.objective .clamp {
   display: -webkit-box;
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;

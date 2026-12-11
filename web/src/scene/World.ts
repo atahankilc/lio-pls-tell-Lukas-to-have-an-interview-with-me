@@ -8,7 +8,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type { WorldEvent } from "../api";
 import { iconSvg } from "../icons";
-import { mailAgent, money, tierRank, toolFamily, type AgentState, type WorldState } from "../state";
+import { mailAgent, money, objectiveOf, tierRank, toolFamily, type AgentState, type WorldState } from "../state";
 import { BODY_R, Character, type Waypoint } from "./character";
 import { C, Spring, carton, clamp, easeInOut, easeOut, lerp, matte, overshoot, rng } from "./kit";
 import { HQ_BACK, HUB, JUNCTION, SKY_Y, buildJunction, buildSite, roadSlot, routeBetween, skySlot, type Site } from "./places";
@@ -32,6 +32,7 @@ interface AgentTag extends Tag {
   act: HTMLDivElement;
   actIco: HTMLSpanElement;
   actText: HTMLSpanElement;
+  obj: HTMLDivElement;
   name: HTMLElement;
   title: HTMLDivElement;
   swatch: HTMLElement;
@@ -376,6 +377,7 @@ export class World {
     const act = el("div", "act", stack);
     const actIco = el("span", "act-ico", act);
     const actText = el("span", "act-text", act);
+    const obj = el("div", "obj", stack);
     const nameRow = el("div", "name", stack);
     const swatch = el("i", "swatch", nameRow);
     const name = el("b", "", nameRow);
@@ -383,7 +385,7 @@ export class World {
     for (let i = 0; i < 3; i++) el("i", "", pips);
     el("em", "alert", nameRow).textContent = "!";
     const title = el("div", "title", stack);
-    const tag: AgentTag = { el: tagEl, anchor: (out) => ch.top(out), stamps, bubble, act, actIco, actText, name, title, swatch, bubbleUntil: 0, depthBias: 0 };
+    const tag: AgentTag = { el: tagEl, anchor: (out) => ch.top(out), stamps, bubble, act, actIco, actText, obj, name, title, swatch, bubbleUntil: 0, depthBias: 0 };
     this.tags.set(a.id, tag);
     this.syncTag(a, state);
     return ch;
@@ -408,6 +410,12 @@ export class World {
       tag.actIco.innerHTML = fam ? iconSvg(fam, 13) : "";
       if (a.tool) tag.actIco.title = a.tool;
     }
+    const o = objectiveOf(state, a.id);
+    const objLine = !o ? "" : o.status === "waiting" && o.waitingFor ? `Waiting for ${o.waitingFor}` : `For: ${o.title}`;
+    if (tag.obj.textContent !== clip(objLine, 40)) tag.obj.textContent = clip(objLine, 40);
+    tag.obj.title = o ? `${o.title}${o.nextStep ? ` · next: ${o.nextStep}` : ""}` : "";
+    tag.obj.classList.toggle("on", !!o);
+    tag.obj.classList.toggle("is-waiting", o?.status === "waiting");
     tag.el.classList.toggle("waiting", Object.values(state.approvals).some((p) => p.agentId === a.id));
     tag.el.classList.toggle("selected", this.selected === a.id);
     ch.thinking = a.thinking;
@@ -575,7 +583,7 @@ export class World {
     // whoever the event is about shows its new line of work
     const touched = id && after.agents[id] ? after.agents[id] : null;
     if (touched && this.chars.has(touched.id)) this.syncTag(touched, after);
-    if (e.type.startsWith("approval.")) for (const a of Object.values(after.agents)) if (this.chars.has(a.id)) this.syncTag(a, after);
+    if (e.type.startsWith("approval.") || e.type === "objective.updated") for (const a of Object.values(after.agents)) if (this.chars.has(a.id)) this.syncTag(a, after);
   }
 
   /* ---------- acts ---------- */

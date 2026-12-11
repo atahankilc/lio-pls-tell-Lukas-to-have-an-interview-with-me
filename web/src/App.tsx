@@ -5,7 +5,7 @@ import { World } from "./scene/World";
 import { atStake, isOpen, money, nameOf, spend, type WorldState } from "./state";
 import { Icon } from "./ui/Icon";
 import { Inspector } from "./ui/Inspector";
-import { CasesPanel, MailPanel, type PanelState } from "./ui/Panels";
+import { CasesPanel, MailPanel, NowPanel, type PanelState } from "./ui/Panels";
 import { clock, usd } from "./ui/describe";
 
 const PANEL_W = 400;
@@ -14,10 +14,12 @@ export function App() {
   const snap = useSyncExternalStore(director.subscribe, director.getSnapshot);
   const host = useRef<HTMLDivElement>(null);
   const world = useRef<World | null>(null);
-  const [panel, setPanel] = useState<PanelState | null>(null);
+  const [panel, setPanel] = useState<PanelState | null>({ kind: "now" });
   const selected = panel?.kind === "agent" ? panel.id : null;
   const setSelected = useCallback((id: string | null) => setPanel(id ? { kind: "agent", id } : null), []);
   const [auto, setAuto] = useState(true);
+  const panelOpen = useRef(panel !== null);
+  panelOpen.current = panel !== null;
 
   useEffect(() => {
     let w: World | null = null;
@@ -28,6 +30,7 @@ export function App() {
       if (dead || !host.current) return;
       w = new World(host.current, { onSelect: setSelected, onAuto: setAuto });
       world.current = w;
+      w.setInset(panelOpen.current ? PANEL_W : 0); // the Now panel is open from the start
       director.attach(w);
       director.start();
     });
@@ -70,6 +73,7 @@ export function App() {
       <Quiet snap={snap} />
       {panel?.kind === "agent" && <Inspector key={panel.id} id={panel.id} state={snap.state} live={live} onClose={close} onOpen={setPanel} />}
       {panel?.kind === "mail" && <MailPanel state={snap.state} live={live} view={panel} onOpen={setPanel} onClose={close} />}
+      {panel?.kind === "now" && <NowPanel state={snap.state} onOpen={setPanel} onClose={close} />}
       {panel?.kind === "cases" && <CasesPanel state={snap.state} view={panel} onOpen={setPanel} onClose={close} />}
     </div>
   );
@@ -224,7 +228,10 @@ function Controls({ snap, auto, panel, onPanel, onRecenter }: { snap: Snapshot; 
   const [confirmRun, setConfirmRun] = useState(false);
   const openCases = Object.values(snap.state.cases).filter(isOpen).length;
   const drafts = Object.keys(snap.state.drafts).length;
-  const toggle = (kind: "cases" | "mail") => onPanel(panel?.kind === kind ? null : kind === "cases" ? { kind } : { kind });
+  const toggle = (kind: "now" | "cases" | "mail") => onPanel(panel?.kind === kind ? null : { kind });
+  const objectives = Object.values(snap.state.objectives);
+  const underWay = objectives.filter((o) => o.status === "active" || o.status === "waiting" || o.status === "proposed").length;
+  const waitingObj = objectives.filter((o) => o.status === "waiting").length;
   return (
     <div className="controls">
       {!auto && (
@@ -268,6 +275,11 @@ function Controls({ snap, auto, panel, onPanel, onRecenter }: { snap: Snapshot; 
               </div>
             </div>
           )}
+          <button className={`label chipbtn${panel?.kind === "now" ? " on" : ""}`} onClick={() => toggle("now")} disabled={!snap.ready} aria-pressed={panel?.kind === "now"} title="What the company is trying to do, and what it waits for">
+            <Icon name="frame" />
+            Now
+            {underWay > 0 && <b className={`count${waitingObj ? " hot" : ""}`}>{underWay}</b>}
+          </button>
           <button className={`label chipbtn${panel?.kind === "cases" ? " on" : ""}`} onClick={() => toggle("cases")} disabled={!snap.ready} aria-pressed={panel?.kind === "cases"}>
             <Icon name="case" />
             Cases
