@@ -1,6 +1,6 @@
 # Project state
 
-_Last updated: Sat 12 Dec 2026, 18:40 CET. Update this file whenever the state changes._
+_Last updated: Sat 12 Dec 2026, 19:05 CET. Update this file whenever the state changes._
 
 ## Phase
 
@@ -44,7 +44,15 @@ benchmark runs (separate databases, not in the turns table; C's reports).
   person, agent or customer; "For you" panel lists what waits by case, the policy table, grants and lessons.
   Watch: drafts piling up while nobody approves (cases do not move on held mail), first lessons, checker-v6 on live
   mail (not calibrated; v6 adds `follows_buyer_rules`).
-- Live API restarted 18:31 CET by the main session with HEAD 9009186; env now also `OVERSEER_REVIEW_HOURS=1
+- D-057 (live 18:55): a new grant releases the held drafts it covers at once (each re-checked; a refusal stays held),
+  and inside a granted scope a decision request asks nobody: the agent's recommendation is recorded as decided
+  (`approvals.channel='auto'`, `decided_by='grant:<id>'`, "Decided itself" on the case). Price offers always wait
+  (`mail_drafts.offer`, added by ALTER). Decision cards offer the same "stop asking me" scopes. No grants given yet.
+- Fixed from live data (e5a9b94): the user approved three held chasers ("confirm A or B") seconds after deciding the
+  same requests in the panel, so they went out. Deciding a request now withdraws held drafts on its thread or to its
+  decider on the case. Checker fail rate rose to ~60 % after 18:23 because a learned D-056 rule read "route supplier
+  mail through Felix"; the other session reworded learned ownership rules (54ee666). Watch that the rate drops.
+- Live API restarted 19:00 CET with HEAD 54ee666 (main session); env now also `OVERSEER_REVIEW_HOURS=1
   CASE_MAX_WAIT_MINUTES=30 DECISION_CHANNEL=mail`; log `live-api.log` in the main session's scratchpad. If the old
   process hangs on shutdown (open UI connections), stop it with kill -9 after 15 s. New columns were
   added to `company_v2` by hand (see the D-054 schema note in `docs/architecture.md`).
