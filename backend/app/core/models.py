@@ -166,6 +166,9 @@ class Approval(Base):
     decided_by: Mapped[str] = mapped_column(String(200), default="")
     decision_email_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     answer: Mapped[str] = mapped_column(Text, default="")  # the decider's words (quote)
+    # D-054: "app" = waits for a person in the case panel; "mail" = sent to the decider by mail
+    channel: Mapped[str] = mapped_column(String(8), default="mail")
+    trace_id: Mapped[str | None] = mapped_column(String(64), nullable=True)  # the turn that asked
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 

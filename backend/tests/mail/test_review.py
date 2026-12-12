@@ -74,7 +74,7 @@ async def test_draft_text_has_one_closing_and_old_drafts_are_rerendered(org):
 async def test_brake_holds_mail_for_the_founder_not_the_manager(org):
     ceo, lead, lea, mira, fake = org  # noqa: RUF059
     out = await write(lea)
-    assert "NOT sent" in out and "founder" in out and fake.sent == []
+    assert "NOT sent" in out and "case panel" in out and fake.sent == []
     d = service.get_draft(1)
     assert d.intent == "info_request" and service.draft_dict(d)["reviewer"] == "human"
     assert tasks("lead") == [] and tasks("ceo") == []  # nobody in the org chart is asked to review

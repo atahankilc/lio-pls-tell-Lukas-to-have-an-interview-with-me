@@ -9,6 +9,7 @@ import { money, type WorldState } from "../state";
 import { gap } from "./caseStory";
 import { Icon } from "./Icon";
 import { useLive, type Open } from "./Panels";
+import { NEEDS_YOU_EVENTS, TurnCard, itemKind, itemTitle } from "./YourTurn";
 
 const LANES: FlowLane[] = ["data", "team", "checks", "customer", "supplier"];
 const LANE_LABEL: Record<FlowLane, string> = {
@@ -85,7 +86,7 @@ function subjectLines(subject: Record<string, unknown>, places: WorldState["plac
 
 const scaleFor = () => Math.min(1.6, Math.max(1, window.innerWidth / 1950));
 
-type Drawer = { type: "node"; id: string } | { type: "evidence" } | null;
+type Drawer = { type: "node"; id: string } | { type: "evidence" } | { type: "turn"; key: string } | null;
 type Column = { kind: "node"; node: FlowNode; newDay: boolean } | { kind: "gap"; label: string };
 
 export function CaseFlowView({ caseId, state, onClose }: { caseId: number; state: WorldState; onOpen: Open; onClose: () => void }) {
@@ -111,7 +112,16 @@ export function CaseFlowView({ caseId, state, onClose }: { caseId: number; state
     },
     [caseId],
   );
-  useLive(load, (t) => t.startsWith("case.") || t.startsWith("email.") || t.startsWith("approval.") || t === "mail.checked" || t.startsWith("worker."));
+  useLive(load, (t) => t.startsWith("case.") || t.startsWith("email.") || t.startsWith("approval.") || t === "mail.checked" || t.startsWith("worker.") || NEEDS_YOU_EVENTS(t));
+
+  // What waits for the person opens next to the flow the first time the case is shown (D-054).
+  const [done, setDone] = useState("");
+  const opened = useRef(false);
+  useEffect(() => {
+    if (!flow || opened.current) return;
+    opened.current = true;
+    if ((flow.needs_you ?? []).length) setDrawer({ type: "turn", key: flow.needs_you![0].key });
+  }, [flow]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -143,6 +153,14 @@ export function CaseFlowView({ caseId, state, onClose }: { caseId: number; state
   }, [flow]);
 
   const selected = drawer?.type === "node" ? flow?.nodes.find((n) => n.id === drawer.id) : undefined;
+  const turn = drawer?.type === "turn" ? flow?.needs_you?.find((i) => i.key === drawer.key) : undefined;
+  const openTurn = (key: string) => {
+    setDone("");
+    setDrawer({ type: "turn", key });
+    const i = flow?.needs_you?.find((x) => x.key === key);
+    const n = i && (i.kind === "draft" ? flow?.nodes.find((x) => x.refs.draft_id === i.id) : i.kind === "decision" ? flow?.nodes.find((x) => x.kind === "ask" && x.refs.approval_id === i.id) : undefined);
+    if (n) document.querySelector(`[data-card="${n.id}"]`)?.scrollIntoView({ block: "nearest", inline: "center", behavior: "smooth" });
+  };
   const pick = (n: FlowNode) => setDrawer(selected?.id === n.id ? null : { type: "node", id: n.id });
   const showNode = (id: string) => {
     setDrawer({ type: "node", id });
@@ -217,6 +235,22 @@ export function CaseFlowView({ caseId, state, onClose }: { caseId: number; state
               </div>
             </section>
 
+            {((flow.needs_you ?? []).length > 0 || done) && (
+              <section className="cf-yourturn" aria-label="Waiting for you">
+                <p className="cf-yt-h">
+                  <span className="pulse" aria-hidden="true" />
+                  {(flow.needs_you ?? []).length ? "Your turn" : "Done"}
+                </p>
+                {(flow.needs_you ?? []).map((i) => (
+                  <button key={i.key} className={turn?.key === i.key ? "on" : ""} onClick={() => openTurn(i.key)}>
+                    <b>{itemKind(i)}</b>
+                    <span>{itemTitle(i)}</span>
+                  </button>
+                ))}
+                {done && <span className="cf-yt-done">{done}</span>}
+              </section>
+            )}
+
             <div className="cf-tools">
               {!isClosed(c.status) && flow.open_items.length > 0 ? (
                 <ul className="cf-open" aria-label="Still open">
@@ -254,7 +288,26 @@ export function CaseFlowView({ caseId, state, onClose }: { caseId: number; state
           <button className="iconbtn cf-x" onClick={() => setDrawer(null)} aria-label="Close details">
             <Icon name="close" size={16} />
           </button>
-          {drawer.type === "evidence" ? <Evidence flow={flow} /> : selected ? <Detail n={selected} /> : null}
+          {drawer.type === "evidence" ? (
+            <Evidence flow={flow} />
+          ) : drawer.type === "turn" ? (
+            turn ? (
+              <TurnCard
+                key={turn.key}
+                item={turn}
+                onDone={(msg) => {
+                  setDone(msg);
+                  api.caseFlow(caseId).then(setFlow, () => {}); // show the outcome at once, not on the next event
+                  const next = (flow.needs_you ?? []).find((i) => i.key !== turn.key);
+                  setDrawer(next ? { type: "turn", key: next.key } : null);
+                }}
+              />
+            ) : (
+              <p className="cf-empty">{done || "This is no longer waiting for you."}</p>
+            )
+          ) : selected ? (
+            <Detail n={selected} />
+          ) : null}
         </aside>
       )}
     </div>

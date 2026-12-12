@@ -738,6 +738,57 @@ mandate, passing one inside it, refusing an offer without a decision.
    so the check is exact code; undeclared figures stay with the checker judge.
 4. Order: Part 1, then Part 2.
 
+## Human in the loop: the case panel (D-054)
+
+Lio's feedback: the people at the customer must not lose touch with the system, and nothing that binds a supplier or
+the customer may go out without them. The company keeps running on its own; three things wait for a person, in the
+case they belong to, with the context to decide them there.
+
+**Held mail.** `action_policies.hold` (per intent; customer rows override the default) says whether a mail that passed
+every check (hard rules, then the checker) waits for a person. Defaults (`seeds/autonomy.json` v2): `info_request`,
+`question`, `decision_request`, `commitment` wait; `status_request` and `reply` go. A reply inherits its thread's
+intent; a mail with a price `offer` always waits; an intent without a policy waits. `MAIL_HOLD_BY_POLICY=0` turns the
+policy off, `MAIL_REQUIRE_APPROVAL=1` still holds everything, dry run holds nothing. A held mail is a `mail_drafts`
+row with `trace_id` (the writing turn) and `check_id` (the check that cleared it). A person sets a policy with
+`PUT /api/runtime/autonomy/{intent}` (`set_by` human; the seed never overwrites it); `GET /api/runtime/autonomy`
+gives each intent's record (approved unchanged, edited, stopped, sent without asking).
+
+**The person's verdict.** `POST /api/mail/drafts/{id}/decide` takes `status`, `note`, and optionally `subject`, `body`
+(the person's version goes out; the agent's stays in `original_subject`/`original_body`, `edited`) and `reason`
+(`wrong_facts | wrong_person | commits_too_much | tone | not_needed | polish | other`). Edits are stored only once the
+mail went out. Then `app/runtime/feedback.py`:
+- score `human_review` on the writing turn (approved 1, edited 0.5, stopped 0; a `polish` edit counts as approved);
+- score `checker_agrees_with_human` on the checker's trace;
+- gold item `mail_check` with label source `human`, input = what the checker read of the agent's text;
+- a lesson: a small model (`lesson-v1`, generation `lesson-from-correction`) turns an edit or a stop (not `polish`)
+  into one general rule or none; stored as a claim of kind `guidance` (criticality 4, trust `customer_staff`,
+  source_kind `human`, source `mail_draft:<id>`). It is in every agent's customer card, and checker-v6 checks mail
+  against it (`follows_buyer_rules`). `GET /api/runtime/lessons`, `DELETE /api/runtime/lessons/{id}` (expires it).
+- the author is woken with the text that went out.
+
+**Decisions in the panel.** `DECISION_CHANNEL=app` (default) stores `request_decision` as `approvals.channel = "app"`:
+no mail, the case waits on the decision, the owner is never woken to chase it (`due_cases`), the case card says so.
+The person decides with `POST /api/runtime/approvals/{id}/decide {option, answer}` (same effect as a recorded reply:
+next action carries the option out and names its resolution; score `decision_agreement` on the asking turn), or sends
+it to the named decider with `POST /api/runtime/approvals/{id}/forward` (a mail request from then on, `channel = "mail"`).
+`DECISION_CHANNEL=mail` keeps D-022 behaviour; such requests still show in the panel and can be answered there.
+
+**Stuck cases.** An open case with `idle_wakes >= STALL_AFTER` and nothing else waiting for the person asks for a line:
+`POST /api/runtime/cases/{id}/hint {text}` messages the owner and resets the stall count.
+
+**Read side.** `GET /api/runtime/needs-you` → `{total, items, cases}`; items are `draft | decision | stuck` with their
+context (draft: text, recipient, intent, the checks it passed, the writing turn's summary as "why"; decision: options
+with resolutions, recommendation, basis, evidence). `GET /api/runtime/cases/{id}/flow` carries the same items as
+`needs_you`. UI: `web/src/ui/YourTurn.tsx` (cards, the "For you" panel with the policy table and lessons, the list on
+the world); the case sheet shows a "Your turn" strip and opens the card in its drawer next to the flow.
+
+Events: `policy.updated`, `feedback.recorded`, `approval.forwarded`, `case.hinted`; `email.draft_decided` carries
+`edited`, `reason`, `case_id`; `approval.requested` carries `channel`.
+
+Schema (no migrations): `action_policies.hold boolean default false`; `mail_drafts.original_subject varchar(500)
+default ''`, `original_body text default ''`, `edited boolean default false`, `reason varchar(32) default ''`,
+`trace_id varchar(64)`, `check_id integer`; `approvals.channel varchar(8) default 'mail'`, `trace_id varchar(64)`.
+
 ## Events added by step 1
 
 | Type | Payload | Emitted by |

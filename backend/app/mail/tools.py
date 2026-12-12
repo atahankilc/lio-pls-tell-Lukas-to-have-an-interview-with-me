@@ -11,9 +11,10 @@ READ_LIMIT = 4000
 
 
 def _queued(d: MailDraft) -> str:
-    return (f"Passed the checks but NOT sent yet: the founder holds all outgoing mail for now (draft #{d.id} for "
-            f"{d.to_name or d.to_address}). You will be told when it is sent or rejected. Do not write it again; go on "
-            "with other work.")
+    return (f"Passed the checks but NOT sent yet: mail of this kind waits for a person on the customer's side to approve "
+            f"it in the case panel (draft #{d.id} for {d.to_name or d.to_address}). They may send it as is, edit it, or "
+            "reject it; you will be told which, with their text if they edited it. Do not write it again; go on with "
+            "other work.")
 
 
 

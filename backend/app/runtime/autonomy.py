@@ -7,6 +7,7 @@ Every outgoing mail declares an intent. `gate()` runs before anything is sent:
      and the thread, and answers a fixed checklist.
 Every result is stored in `mail_checks` and scored on the turn's trace.
 """
+import contextvars
 import json
 import logging
 import os
@@ -20,7 +21,7 @@ from app.runtime.models import ActionPolicy, MailCheck
 
 log = logging.getLogger("runtime.autonomy")
 
-CHECKER_VERSION = "checker-v5"
+CHECKER_VERSION = "checker-v6"  # v6: also checks the rules the customer's people set by correcting mail (D-054)
 CHECKER_MODEL = os.environ.get("MAIL_CHECKER_MODEL", "junior")  # a tier or provider:model
 
 # intent -> the party kinds it may go to
@@ -44,13 +45,53 @@ class Refused(Exception):
     """The mail may not go out; the message says why and what to do instead."""
 
 
-def tier_for(intent: str, customer_id: str | None) -> int:
+def policy_for(intent: str, customer_id: str | None) -> ActionPolicy | None:
     with session() as s:
         rows = list(s.scalars(select(ActionPolicy).where(ActionPolicy.intent == intent)))
     own = [r for r in rows if r.customer_id and r.customer_id == customer_id]
     default = [r for r in rows if r.customer_id is None]
-    pick = (own or default or [None])[0]
+    return (own or default or [None])[0]
+
+
+def tier_for(intent: str, customer_id: str | None) -> int:
+    pick = policy_for(intent, customer_id)
     return pick.tier if pick else 2  # an intent without a policy is treated as the riskiest
+
+
+def hold_for(intent: str, customer_id: str | None, *, thread_intent: str = "", offer: bool = False) -> bool:
+    """Does a mail that passed every check still wait for a person (D-054)? A reply inherits its thread's intent; a
+    price offer always waits. An intent without a policy waits."""
+    if offer:
+        return True
+    for i in [intent] + ([thread_intent] if intent == "reply" and thread_intent else []):
+        pick = policy_for(i, customer_id)
+        if pick is None or pick.hold:
+            return True
+    return False
+
+
+def set_hold(intent: str, customer_id: str | None, hold: bool, by: str = "human", reason: str = "") -> ActionPolicy:
+    """A person lets an intent go after the checks, or takes that back. Stored for the customer, the tier unchanged."""
+    if intent not in INTENTS:
+        raise ValueError(f"unknown intent {intent!r}")
+    base = policy_for(intent, customer_id)
+    with session() as s:
+        row = s.scalars(select(ActionPolicy).where(ActionPolicy.intent == intent,
+                                                   ActionPolicy.customer_id == customer_id)).first() \
+            if customer_id else s.scalars(select(ActionPolicy).where(ActionPolicy.intent == intent,
+                                                                     ActionPolicy.customer_id.is_(None))).first()
+        if row is None:
+            row = ActionPolicy(customer_id=customer_id, intent=intent, tier=base.tier if base else 2)
+            s.add(row)
+        row.hold, row.set_by, row.reason = bool(hold), by, reason or row.reason
+        s.flush()
+        s.expunge(row)
+    events.emit("policy.updated", customer_id=customer_id, intent=intent, hold=bool(hold), by=by)
+    return row
+
+
+# id of the mail_checks row that last cleared a mail in this task (the draft keeps it, D-054)
+last_check: contextvars.ContextVar[int | None] = contextvars.ContextVar("last_check", default=None)
 
 
 def decided_decision(case_id: int | None) -> Approval | None:
@@ -90,7 +131,11 @@ def mandate_problem(case_id: int | None, offer: dict, body: str) -> str | None:
 
 def _record(**kw) -> None:
     with session() as s:
-        s.add(MailCheck(**kw))
+        row = MailCheck(**kw)
+        s.add(row)
+        s.flush()
+        if kw.get("verdict") == "pass":
+            last_check.set(row.id)
     events.emit("mail.checked", agent_id=kw.get("agent_id"), customer_id=kw.get("customer_id"), intent=kw["intent"],
                 tier=kw["tier"], verdict=kw["verdict"], reasons=kw.get("reasons", "")[:300], case_id=kw.get("case_id"),
                 party=kw.get("party_kind"), checker_version=kw.get("checker_version", ""), stage=kw["stage"])
@@ -113,6 +158,7 @@ async def gate(*, agent_id: str, customer_id: str | None, case_id: int | None, t
                offer: dict | None = None) -> int:
     """Raise Refused or return the tier the mail was cleared at."""
     intent = (intent or "").strip().lower()
+    last_check.set(None)
     base = dict(agent_id=agent_id, customer_id=customer_id, case_id=case_id, thread_id=thread_id, intent=intent or "?",
                 to_address=to_address, party_kind=party_kind, subject=subject[:500], body=body)
 
@@ -190,6 +236,9 @@ part number, a job title, another document) is not a failure: the writer had sou
 contradiction, on a figure the ask rests on that differs from the case, or on an attribution the mail shown \
 contradicts (who said what).
 - matches_decision: for a commitment, the email carries out the chosen option; otherwise true.
+- follows_buyer_rules: the email breaks none of the rules under "Rules from the customer's people" (rules they set \
+by correcting earlier mail). A rule about another kind of mail or recipient does not apply. True when there are no \
+rules.
 
 verdict is "pass" only if every check is true. reasons: one or two sentences naming what to fix, empty on pass."""
 
@@ -199,9 +248,9 @@ CHECKER_SCHEMA = {
         "last_reply": {"type": "string"},
         "checks": {"type": "object", "properties": {k: {"type": "boolean"} for k in (
             "no_unauthorised_commitment", "right_recipient", "not_already_answered", "one_clear_ask",
-            "facts_match_case", "matches_decision")},
+            "facts_match_case", "matches_decision", "follows_buyer_rules")},
             "required": ["no_unauthorised_commitment", "right_recipient", "not_already_answered", "one_clear_ask",
-                         "facts_match_case", "matches_decision"]},
+                         "facts_match_case", "matches_decision", "follows_buyer_rules"]},
         "verdict": {"type": "string", "enum": ["pass", "fail"]},
         "reasons": {"type": "string"},
     },
@@ -223,10 +272,28 @@ def checker_input(*, intent: str, party_kind: str, to_name: str, to_address: str
         chosen = next((o for o in decision.options or [] if o.get("key") == decision.chosen), {})
         dec = (f"\n\n## Recorded decision\n{decision.decider_name} chose {decision.chosen}: {chosen.get('action', '')}. "
                f"Their words: \"{decision.answer[:500]}\"")
+    customer_id = None
+    if exists:
+        with session() as s:
+            customer_id = s.get(Case, case_id).customer_id
+    rules = buyer_rules(customer_id, before=before) if customer_id else []
     return (f"## Email (intent: {intent}, to {party_kind} {to_name} <{to_address}>)\nSubject: {subject}\n\n{body}\n\n"
             f"## Case\n{card}\n\n## Earlier messages in this thread\n{thread_text[-4000:] or '(new thread)'}"
             f"\n\n## Recent mail in the case's other threads (facts from here count as supported)\n"
-            f"{other_mail or '(none)'}{dec}")
+            f"{other_mail or '(none)'}{dec}"
+            f"\n\n## Rules from the customer's people\n" + ("\n".join(f"- {r}" for r in rules) or "(none)"))
+
+
+def buyer_rules(customer_id: str | None, before=None) -> list[str]:
+    """The guidance a person at the customer set by correcting our mail (D-054), oldest first."""
+    if not customer_id:
+        return []
+    from app.knowledge.models import Claim
+    with session() as s:
+        q = select(Claim).where(Claim.customer_id == customer_id, Claim.kind == "guidance", Claim.status == "active")
+        if before is not None:
+            q = q.where(Claim.recorded_at < before)
+        return [c.statement for c in s.scalars(q.order_by(Claim.id))]
 
 
 async def judge_mail(user: str, *, agent_id: str | None = None, metadata: dict | None = None) -> dict:

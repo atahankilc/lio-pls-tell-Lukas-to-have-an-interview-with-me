@@ -66,11 +66,16 @@ def seed_policies() -> int:
     data = json.loads((SEEDS / "autonomy.json").read_text())
     n = 0
     with session() as s:
-        have = set(s.scalars(select(ActionPolicy.intent).where(ActionPolicy.customer_id.is_(None))))
+        have = {r.intent: r for r in s.scalars(select(ActionPolicy).where(ActionPolicy.customer_id.is_(None)))}
         for p in data["policies"]:
-            if p["intent"] not in have:
-                s.add(ActionPolicy(customer_id=None, intent=p["intent"], tier=int(p["tier"]), set_by="seed",
+            row = have.get(p["intent"])
+            if row is None:
+                s.add(ActionPolicy(customer_id=None, intent=p["intent"], tier=int(p["tier"]),
+                                   hold=bool(p.get("hold", False)), set_by="seed",
                                    reason="default from seeds/autonomy.json"))
+                n += 1
+            elif row.set_by == "seed" and row.hold != bool(p.get("hold", False)):  # a person's setting is kept
+                row.hold = bool(p.get("hold", False))
                 n += 1
     return n
 
@@ -256,9 +261,10 @@ def check_proof(case: Case, resolution: str, proof: dict) -> dict:
 
 def due_cases(agent_id: str, limit: int = 3) -> list[Case]:
     """Cases whose next action is due. A case with a decision request that is pending and not yet due is left
-    alone: the decider's reply wakes the owner, and waking before the due time only rewrote the note (D-050)."""
+    alone: the decider's reply wakes the owner, and waking before the due time only rewrote the note (D-050). A request
+    waiting in the case panel is never chased: the person's answer wakes the owner (D-054)."""
     waiting = select(Approval.id).where(Approval.case_id == Case.id, Approval.status == "pending",
-                                        Approval.due_at > now()).exists()
+                                        or_(Approval.due_at > now(), Approval.channel == "app")).exists()
     with session() as s:
         q = (select(Case).where(Case.owner_agent_id == agent_id, Case.stage != "closed", Case.next_action_at.is_not(None),
                                 Case.next_action_at <= now(), ~waiting)
@@ -307,7 +313,10 @@ def case_card(case_id: int) -> str:
                      + (f" -> chose {a.chosen}: \"{a.answer[:200]}\"" if a.chosen else "")
                      + (f" (mail thread #{a.mail_thread_id})" if a.mail_thread_id else ""))
     for a in aps:
-        if a.status == "pending" and c.stage != "closed":
+        if a.status == "pending" and c.stage != "closed" and a.channel == "app":
+            lines.append(f"Decision request #{a.id} waits for the customer's people in the case panel (not by mail). Do "
+                         "not chase it, mail it or ask again; their answer wakes you. Work on what does not depend on it.")
+        elif a.status == "pending" and c.stage != "closed":
             _, hint = pending_hint(a)
             if hint:
                 lines.append(hint)

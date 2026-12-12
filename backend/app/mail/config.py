@@ -2,7 +2,7 @@
 
 Environment (or the repo-root .env): MAIL_DRY_RUN, MAIL_DAILY_CAP,
 MAIL_COOLDOWN_SECONDS, MAIL_ALLOWLIST, MAIL_POLL_SECONDS, MAIL_INBOX_USERNAME,
-MAIL_INBOX_DISPLAY_NAME, MAIL_INBOX_ADDRESS, MAIL_REQUIRE_APPROVAL,
+MAIL_INBOX_DISPLAY_NAME, MAIL_INBOX_ADDRESS, MAIL_REQUIRE_APPROVAL, MAIL_HOLD_BY_POLICY,
 MAIL_COMPANY_NAME, MAIL_COMPANY_URL, MAIL_SIGNATURE_TEMPLATE, MAIL_DISCLOSE_AI,
 MAIL_PROVIDER, MAIL_DOMAIN, MAIL_PROVIDER_DAILY_QUOTA, RESEND_API_KEY.
 """
@@ -28,6 +28,9 @@ class MailSettings(BaseSettings):
     # A real send by an agent first becomes a draft that a human approves in the UI.
     # Has no effect in dry run, where nothing is delivered anyway.
     require_approval: bool = True
+    # D-054: mail of an intent whose policy says hold (action_policies.hold) waits for a person after it passed every
+    # check. MAIL_REQUIRE_APPROVAL above holds everything regardless of the policy.
+    hold_by_policy: bool = True
     # Who we are, and how agents sign. Placeholders: {name} {title} {ai} {company}
     # {customer} {url}. "\\n" in an environment value is a line break. Empty lines are dropped.
     company_name: str = "Atem"

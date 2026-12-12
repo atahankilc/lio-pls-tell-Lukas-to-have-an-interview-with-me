@@ -580,3 +580,25 @@ async def test_a_pending_decision_waits_for_its_reply_and_says_what_it_needs(wor
 def case_approval(aid):
     with session() as s:
         return s.get(Approval, aid)
+
+
+async def test_a_refused_new_request_leaves_the_pending_one_in_place(world):
+    """D-050: the old request is replaced only once the new one exists (it was lost when the new one was refused)."""
+    agent, _ = world
+    cid = await open_case(agent)
+    with session() as s:
+        t = MailThread(customer_id="testco", counterpart_address=STAFF, counterpart_name="Bea", kind="customer",
+                       case_id=cid, subject="d", status="open")
+        s.add(t)
+        s.flush()
+        a = Approval(case_id=cid, customer_id="testco", requested_by=agent.id, approver="Bea", decider_name="Bea",
+                     decider_address=STAFF, question="q", options=[], status="pending", mail_thread_id=t.id,
+                     created_at=now() - timedelta(hours=2), due_at=now() + timedelta(hours=1))
+        s.add(a)
+        s.add(MailMessage(thread_id=t.id, direction="in", from_address=STAFF, to_address="us", subject="d",
+                          text="Out of office until January.", at=now() - timedelta(hours=1), auto_reply=True))
+        s.flush()
+        aid = a.id
+    with pytest.raises(ToolError, match="automatic reply"):  # the same absent decider: refused
+        await call("request_decision", ctx(agent), case_id=cid, due_at=in_hours(24), **DECISION)
+    assert case_approval(aid).status == "pending"

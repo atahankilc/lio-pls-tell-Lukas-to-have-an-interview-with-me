@@ -72,13 +72,11 @@ def collect_mail() -> list[dict]:
     with session() as s:
         drafts = list(s.scalars(select(MailDraft).where(MailDraft.status.in_(("approved", "rejected")))))
         checks = list(s.scalars(select(MailCheck).where(MailCheck.stage == "checker")))
-    for d in drafts:
-        user = checker_input(intent=d.intent or "reply", party_kind=d.party_kind, to_name=d.to_name, to_address=d.to_address,
-                             subject=d.subject, body=d.body, case_id=d.case_id, decision=_decision(d.case_id),
-                             thread_text=_thread_before(d.thread_id, d.created_at), thread_id=d.thread_id,
-                             before=d.created_at)
+    from app.runtime.feedback import checker_view, human_label
+    for d in drafts:  # what the agent wrote, not the person's edit (D-054)
+        user = checker_view(d)
         out.append({"judge": "mail_check", "key": f"{db}:draft:{d.id}", "input": user, "source": "mail_draft",
-                    "label": "pass" if d.status == "approved" else "fail", "labeler": "human",
+                    "label": human_label(d), "labeler": "human",
                     "note": (d.note or "")[:1000], "meta": {"decided_by": d.decided_by}})
     for c in checks:
         user = c.input_text or checker_input(

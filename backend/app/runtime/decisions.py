@@ -1,9 +1,15 @@
-"""Decision requests that close by mail (D-022).
+"""Decision requests (D-022, D-054).
 
 A decision request is one decision, asked of one named person at the customer, in a fixed
-format (bottom line first, options we can carry out, readable on a phone). The reply comes by
-mail and the case owner records it with `record`; the hard checks here make sure the recorded
-decision really is in that person's mail.
+format (bottom line first, options we can carry out, readable on a phone).
+
+Two channels (DECISION_CHANNEL, D-054):
+  app   the request waits in the case panel for a person on the customer's side, with its options,
+        recommendation and evidence; they decide there (`decide_by_human`) or send it to the named
+        decider by mail (`forward_by_mail`), which turns it into a mail request.
+  mail  the request goes to the decider by mail; the reply is recorded by the case owner with
+        `record`, and the hard checks make sure the recorded decision really is in that mail. A
+        person can still decide it in the panel.
 """
 import asyncio
 import logging
@@ -22,6 +28,12 @@ from app.runtime import cases
 FOLLOW_UP = min(timedelta(minutes=60), cases.MAX_WAIT)  # D-045
 log = logging.getLogger("runtime.decisions")
 MAX_BATCH = 5  # most decisions in one mail
+
+
+def channel() -> str:
+    """Where new decision requests go: "app" (the case panel, default) or "mail" (D-054)."""
+    v = os.environ.get("DECISION_CHANNEL", "app").strip().lower()
+    return v if v in ("app", "mail") else "app"
 
 
 def batch_window() -> timedelta | None:
@@ -76,25 +88,42 @@ def _owned_case(case_id: int, agent_id: str) -> Case:
     return c
 
 
-async def request(*, agent_id: str, case_id: int, decider_name: str, decider_address: str, basis: str, topic: str,
-                  options: list[dict], do_nothing_effect: str, recommended: str, why_now: str, after_reply: str,
-                  evidence: list[dict], due_at: str) -> str:
+def _replaceable(case_id: int) -> tuple[int, str] | None:
+    """A pending request a new one may replace (D-040, D-050): its decider is away, replied without a choice we
+    recorded, or let it pass its due time after a follow-up. (id, why) or None."""
+    with session() as s:
+        pending = s.scalars(select(Approval).where(Approval.case_id == case_id, Approval.status == "pending")).first()
+    if pending is None or pending.channel != "mail" or pending.queued_at is not None:
+        return None
+    if away_since(pending.decider_address or ""):
+        return pending.id, "decider away (automatic reply)"
+    kind, _ = cases.pending_hint(pending)
+    if kind in ("away", "replied", "chased"):
+        return pending.id, "replaced by a new request (D-050)"
+    return None
+
+
+async def request(**kw) -> str:
+    """request_decision. A pending request is replaced only once the new one exists: if the new one is refused (an
+    absent decider, the mail check), the old one stays pending and is not lost."""
+    replaces = _replaceable(kw["case_id"])
+    out = await _request(**kw, replaces=replaces[0] if replaces else None)
+    if replaces:
+        with session() as s:
+            row = s.get(Approval, replaces[0])
+            if row is not None and row.status == "pending":
+                row.status, row.answer, row.decided_at = "redirected", replaces[1], now()
+    return out
+
+
+async def _request(*, agent_id: str, case_id: int, decider_name: str, decider_address: str, basis: str, topic: str,
+                   options: list[dict], do_nothing_effect: str, recommended: str, why_now: str, after_reply: str,
+                   evidence: list[dict], due_at: str, replaces: int | None = None) -> str:
     from app.mail import service
     c = _owned_case(case_id, agent_id)
     with session() as s:
-        pending = s.scalars(select(Approval).where(Approval.case_id == case_id, Approval.status == "pending")).first()
-    if pending and pending.queued_at is None and away_since(pending.decider_address or ""):
-        with session() as s:  # its decider answered with an automatic reply: it can only be re-routed
-            row = s.get(Approval, pending.id)
-            row.status, row.answer, row.decided_at = "redirected", "decider away (automatic reply)", now()
-        pending = None
-    if pending and pending.queued_at is None:
-        kind, _ = cases.pending_hint(pending)  # answered without a choice, or unanswered past due after a follow-up
-        if kind in ("away", "replied", "chased"):
-            with session() as s:
-                row = s.get(Approval, pending.id)
-                row.status, row.answer, row.decided_at = "redirected", "replaced by a new request (D-050)", now()
-            pending = None
+        pending = s.scalars(select(Approval).where(Approval.case_id == case_id, Approval.status == "pending",
+                                                   Approval.id != (replaces or -1))).first()
     if pending:
         raise ToolError(f"case #{case_id} already has a pending decision request (#{pending.id}). One at a time: wait "
                         "for the reply (it wakes you), follow up in its thread, or record a redirect.")
@@ -104,7 +133,7 @@ async def request(*, agent_id: str, case_id: int, decider_name: str, decider_add
         raise ToolError("give one to three pieces of evidence, each with its source")
     if not basis.strip():
         raise ToolError("basis is required: why this person decides (policy clause, their own statement, org chart)")
-    away = away_since(decider_address)
+    away = away_since(decider_address) if channel() == "mail" else None
     if away:
         raise ToolError(f"{decider_name} sent an automatic reply on {away} (out of office) and has not written since. "
                         "Do not send decisions there: ask who_decides or company_people for their deputy or manager "
@@ -130,6 +159,10 @@ async def request(*, agent_id: str, case_id: int, decider_name: str, decider_add
         raise ToolError(f"recommended must be one of {[o['key'] for o in opts]}")
     subject, body = render(topic=topic.strip(), due=due, options=opts, recommended=recommended, why_now=why_now.strip(),
                            after_reply=after_reply.strip(), evidence=evidence, basis=basis.strip())
+    if channel() == "app":
+        return _in_app(agent_id=agent_id, c=c, decider_name=decider_name, decider_address=decider_address, basis=basis,
+                       topic=topic, opts=opts, recommended=recommended, why_now=why_now, after_reply=after_reply,
+                       evidence=evidence, due=due, subject=subject, body=body)
     window = batch_window()
     if window is not None:
         return await _queue(agent_id=agent_id, c=c, decider_name=decider_name, decider_address=decider_address,
@@ -141,7 +174,7 @@ async def request(*, agent_id: str, case_id: int, decider_name: str, decider_add
                      decider_name=decider_name.strip(), decider_address=decider_address.strip().lower(),
                      basis=basis.strip(), topic=topic.strip(), question=f"{subject}\n\n{body}", options=opts,
                      recommended=recommended, why_now=why_now.strip(), after_reply=after_reply.strip(),
-                     evidence=evidence, due_at=due)
+                     evidence=evidence, due_at=due, channel="mail", trace_id=_trace())
         s.add(a)
         s.flush()
         aid = a.id
@@ -176,6 +209,81 @@ async def request(*, agent_id: str, case_id: int, decider_name: str, decider_add
             f"case #{case_id} is awaiting the decision, follow-up due {follow.astimezone().strftime('%H:%M')}.")
 
 
+def _trace() -> str | None:
+    from app.runtime import tracing
+    return tracing.current_trace_id()
+
+
+def _in_app(*, agent_id, c, decider_name, decider_address, basis, topic, opts, recommended, why_now, after_reply,
+            evidence, due, subject, body) -> str:
+    """The request waits in the case panel; no mail goes out (D-054)."""
+    with session() as s:
+        a = Approval(case_id=c.id, customer_id=c.customer_id, requested_by=agent_id, approver=decider_name.strip(),
+                     decider_name=decider_name.strip(), decider_address=decider_address.strip().lower(),
+                     basis=basis.strip(), topic=topic.strip(), question=f"{subject}\n\n{body}", options=opts,
+                     recommended=recommended, why_now=why_now.strip(), after_reply=after_reply.strip(),
+                     evidence=evidence, due_at=due, channel="app", trace_id=_trace())
+        s.add(a)
+        s.flush()
+        aid = a.id
+        case = s.get(Case, c.id)
+        case.stage, case.waiting_on = "awaiting", "decision"
+        case.next_action = f"Decision request #{aid} waits for the customer's people in the case panel; their answer " \
+                           "wakes you"
+        case.next_action_at, case.wait_reason, case.idle_wakes = due, "", 0
+        case.status = cases.derive_status(case.stage, case.waiting_on, case.resolution)
+    events.emit("approval.requested", agent_id=agent_id, customer_id=c.customer_id, approval_id=aid, case_id=c.id,
+                approver=decider_name, question=subject, options=opts, recommended=recommended,
+                due_at=due.isoformat(), thread_id=None, channel="app")
+    emit_case(c.id, agent_id)
+    return (f"decision request #{aid} is in the case panel for the customer's people (no mail goes out; by their rules "
+            f"{decider_name} decides, and they may send it to them). Their answer wakes you; do not chase it or ask "
+            f"again. Case #{c.id} is awaiting the decision; go on with other work.")
+
+
+async def forward_by_mail(approval_id: int, by: str = "human") -> dict:
+    """A person sends an in-app request to its named decider by mail. It is then a mail request like any other."""
+    from app.mail import service
+    with session() as s:
+        a = s.get(Approval, approval_id)
+        if a is None:
+            raise ToolError("no such decision request")
+        if a.status != "pending" or a.channel != "app":
+            raise ToolError(f"request #{approval_id} is {a.status} by {a.channel}; only a pending request in the panel "
+                            "can be sent by mail")
+        s.expunge(a)
+    with session() as s:
+        c = s.get(Case, a.case_id)
+    if c is None or c.stage == "closed":
+        raise ToolError(f"case #{a.case_id} is closed")
+    sender = c.owner_agent_id or a.requested_by
+    subject, _, body = a.question.partition("\n\n")
+    try:
+        res = await service.send_email(agent_id=sender, customer_id=c.customer_id, to=a.decider_address,
+                                       subject=subject, body=body, to_name=a.decider_name, party_kind="customer",
+                                       party_key=c.customer_id, case_id=c.id, intent="decision_request",
+                                       via_decision_request=True, approved=True)
+    except service.MailRefused as e:
+        raise ToolError(str(e)) from e
+    t, _m = res
+    follow = min(a.due_at or now() + FOLLOW_UP, now() + FOLLOW_UP)
+    with session() as s:
+        row = s.get(Approval, approval_id)
+        row.channel, row.mail_thread_id = "mail", t.id
+        case = s.get(Case, c.id)
+        case.next_action = f"Decision request #{approval_id} to {a.decider_name}: if no answer, follow up in its thread"
+        case.next_action_at, case.idle_wakes = follow, 0
+    events.emit("approval.forwarded", agent_id=sender, customer_id=c.customer_id, approval_id=approval_id,
+                case_id=c.id, thread_id=t.id, by=by, approver=a.decider_name)
+    emit_case(c.id, sender)
+    from app.runtime import messaging
+    messaging.send_message("system", sender,
+                           f"Decision request #{approval_id} (case #{c.id}) was sent by mail to {a.decider_name} by a "
+                           f"person in the panel (thread #{t.id}). Record their reply with record_decision; if no "
+                           "answer, follow up in that thread.", kind="wake", meta={"case_id": c.id})
+    return {"thread_id": t.id}
+
+
 async def _queue(*, agent_id, c, decider_name, decider_address, basis, topic, opts, recommended, why_now, after_reply,
                  evidence, due, subject, body, window) -> str:
     """Check the request as it would go alone, then let it wait for others to the same person (D-038)."""
@@ -192,7 +300,8 @@ async def _queue(*, agent_id, c, decider_name, decider_address, basis, topic, op
         a = Approval(case_id=c.id, customer_id=c.customer_id, requested_by=agent_id, approver=decider_name.strip(),
                      decider_name=decider_name.strip(), decider_address=addr, basis=basis.strip(), topic=topic.strip(),
                      question=f"{subject}\n\n{body}", options=opts, recommended=recommended, why_now=why_now.strip(),
-                     after_reply=after_reply.strip(), evidence=evidence, due_at=due, queued_at=now())
+                     after_reply=after_reply.strip(), evidence=evidence, due_at=due, queued_at=now(), channel="mail",
+                     trace_id=_trace())
         s.add(a)
         s.flush()
         aid = a.id
@@ -415,8 +524,9 @@ def record(*, agent_id: str, approval_id: int, option: str, email_id: int, quote
     return f"recorded: {a.decider_name} chose {chosen}. Case #{case_id} is decided; carry it out now."
 
 
-def decide_by_human(approval_id: int, option: str | None, answer: str) -> dict:
-    """The founder decides from the UI (stands in for the decider)."""
+def decide_by_human(approval_id: int, option: str | None, answer: str, by: str = "human") -> dict:
+    """A person on the customer's side decides in the case panel (D-054), with the same effect on the case as a
+    recorded mail reply. Returns what the owner is told."""
     with session() as s:
         a = s.get(Approval, approval_id)
         if a is None:
@@ -426,17 +536,33 @@ def decide_by_human(approval_id: int, option: str | None, answer: str) -> dict:
         keys = [o["key"] for o in a.options or []]
         if keys and option not in keys:
             raise ToolError(f"option must be one of {keys}")
-        a.status, a.chosen, a.answer, a.decided_by, a.decided_at = "decided", option or "", answer, "human", now()
+        a.status, a.chosen, a.answer, a.decided_by, a.decided_at = "decided", option or "", answer.strip(), by, now()
+        act = next((o for o in a.options or [] if o["key"] == option), {"action": answer})
         c = s.get(Case, a.case_id) if a.case_id else None
         if c is not None and c.stage != "closed":
-            act = next((o for o in a.options or [] if o["key"] == option), {"action": answer})
-            c.stage, c.waiting_on, c.next_action_at, c.idle_wakes = "decided", "", now(), 0
-            c.next_action = f"Carry out option {option}: {act['action']}"
+            c.stage, c.waiting_on, c.next_action_at, c.wait_reason, c.idle_wakes = "decided", "", now(), "", 0
+            ends = f" Then close the case as {act['resolution']}." if act.get("resolution") else ""
+            c.next_action = f"Carry out option {option} now: {act['action']} ({a.after_reply}).{ends}"
             c.status = cases.derive_status(c.stage, c.waiting_on, c.resolution)
         out = {"requested_by": a.requested_by, "case_id": a.case_id, "customer_id": c.customer_id if c else None,
-               "question": a.topic or a.question[:300], "option": a.chosen}
+               "question": a.topic or a.question[:300], "option": a.chosen, "recommended": a.recommended,
+               "owner": (c.owner_agent_id if c is not None else None) or a.requested_by}
+    note = f' Their note: "{answer.strip()}".' if answer.strip() else ""
+    head = (f"Decision on request #{approval_id} (case #{out['case_id']}, {out['question']}): a person on the customer's "
+            f"side chose option {option} in the case panel ({act.get('action', '')}).{note}")
+    if cases.is_no_action(act):
+        tell = f"{head} Close case #{out['case_id']} now with resolution no_action; no mail is needed."
+    elif act.get("resolution"):
+        tell = (f"{head} Carry it out now, in this turn (for a supplier, the mail with intent commitment), then "
+                f"close_case with resolution {act['resolution']} and its proof. If the proof needs the supplier's "
+                "answer, close as soon as it comes.")
+    else:
+        tell = f"{head} Carry it out now."
+    out["instruction"] = tell
     if out["case_id"]:
         emit_case(out["case_id"], out["requested_by"])
+    from app.runtime import feedback
+    feedback.record_decision_review(approval_id)
     return out
 
 

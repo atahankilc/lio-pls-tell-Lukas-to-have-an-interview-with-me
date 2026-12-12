@@ -50,6 +50,9 @@ class Decision(BaseModel):
     status: str  # approved | rejected
     note: str = ""
     by: str = "human"
+    subject: str | None = None  # D-054: the person's edit; what goes out instead of the agent's text
+    body: str | None = None
+    reason: str = ""  # wrong_facts | wrong_person | commits_too_much | tone | not_needed | polish | other
 
 
 @router.post("/drafts/{draft_id}/decide")
@@ -60,7 +63,8 @@ async def decide(draft_id: int, body: Decision):
     if service.get_draft(draft_id) is None:
         raise HTTPException(404, "no such draft")
     try:
-        d = await service.decide_draft(draft_id, approve=body.status == "approved", by=body.by, note=body.note)
+        d = await service.decide_draft(draft_id, approve=body.status == "approved", by=body.by, note=body.note,
+                                       subject=body.subject, body=body.body, reason=body.reason)
     except service.MailRefused as e:
         raise HTTPException(409, str(e)) from e
     except MailProviderError as e:

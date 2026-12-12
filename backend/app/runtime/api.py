@@ -69,10 +69,9 @@ def decide(approval_id: int, body: Decision):
         raise HTTPException(400, str(e)) from e
     events.emit("approval.decided", agent_id=out["requested_by"], customer_id=out["customer_id"],
                 approval_id=approval_id, case_id=out["case_id"], status="decided", option=out["option"],
-                answer=body.answer)
-    messaging.send_message("human", out["requested_by"],
-                           f"Decision on request #{approval_id} (case #{out['case_id']}): option {out['option'] or '-'}. "
-                           f"{body.answer}\nRequest was: {out['question']}", kind="task", meta={"case_id": out["case_id"]})
+                answer=body.answer, by="human", recommended=out["recommended"])
+    messaging.send_message("human", out["owner"], out["instruction"], kind="task",
+                           meta={"case_id": out["case_id"]})
     return {"ok": True, "option": out["option"]}
 
 
@@ -121,3 +120,86 @@ def case_flow(case_id: int):
     if f is None:
         raise HTTPException(404, "no such case")
     return f
+
+
+# ---------- human in the loop (D-054) ----------
+
+@router.get("/needs-you")
+def needs_you(customer_id: str | None = None, case_id: int | None = None):
+    """What waits for a person, case by case: held mail, decision requests, stuck cases."""
+    from app.runtime import inbox
+    if case_id is not None:
+        return {"items": inbox.needs_you(customer_id, case_id)}
+    return inbox.summary(customer_id)
+
+
+@router.post("/approvals/{approval_id}/forward")
+async def forward(approval_id: int):
+    """Send a decision request that waits in the panel to its named decider by mail."""
+    from app.core.tools import ToolError
+    from app.runtime import decisions
+    try:
+        return await decisions.forward_by_mail(approval_id)
+    except ToolError as e:
+        raise HTTPException(409, str(e)) from e
+
+
+class Hint(BaseModel):
+    text: str
+
+
+@router.post("/cases/{case_id}/hint")
+def case_hint(case_id: int, body: Hint):
+    from app.runtime import inbox
+    if not body.text.strip():
+        raise HTTPException(422, "text is empty")
+    try:
+        return {"message_id": inbox.hint(case_id, body.text)}
+    except ValueError as e:
+        raise HTTPException(409, str(e)) from e
+
+
+@router.get("/autonomy")
+def autonomy_policies(customer_id: str | None = None):
+    """Per mail intent: does it wait for a person after the checks, and the record a change would rest on."""
+    from app.runtime import autonomy, feedback
+    stats = feedback.review_stats(customer_id)
+    out = []
+    for intent in autonomy.INTENTS:
+        p = autonomy.policy_for(intent, customer_id)
+        out.append({"intent": intent, "tier": p.tier if p else 2, "hold": p.hold if p else True,
+                    "set_by": p.set_by if p else "", "to": list(autonomy.INTENTS[intent]),
+                    "stats": stats.get(intent, {"approved": 0, "edited": 0, "rejected": 0, "auto_sent": 0,
+                                                "reviewed": 0, "unchanged_rate": None})})
+    return out
+
+
+class HoldBody(BaseModel):
+    hold: bool
+    customer_id: str | None = None
+    reason: str = ""
+
+
+@router.put("/autonomy/{intent}")
+def set_autonomy(intent: str, body: HoldBody):
+    from app.runtime import autonomy
+    try:
+        p = autonomy.set_hold(intent, body.customer_id, body.hold, by="human", reason=body.reason)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    return {"intent": p.intent, "hold": p.hold, "customer_id": p.customer_id}
+
+
+@router.get("/lessons")
+def lessons(customer_id: str | None = None):
+    """Rules learned from people's corrections; every agent's briefing and the mail checker use them."""
+    from app.runtime import feedback
+    return feedback.lessons(customer_id)
+
+
+@router.delete("/lessons/{claim_id}")
+def drop_lesson(claim_id: int):
+    from app.runtime import feedback
+    if not feedback.drop_lesson(claim_id):
+        raise HTTPException(404, "no such active lesson")
+    return {"ok": True}

@@ -516,3 +516,18 @@ Industry figures are presented as estimates. User: "evet dokümana işle ve push
 ## D-053: No sourcing of new suppliers in the offer (Sat 12 Dec; user)
 The product does not scout or source new suppliers. The Scale tier is everything in Growth for larger
 plants (higher spend and supplier limits), not Growth plus sourcing. Corrects D-052's tier table.
+
+## D-054: Human in the loop in the case panel (Sat 12 Dec; user, after Lio's feedback)
+Lio (Sat evening): the system is good, but the human should be in the loop better: approve mail once it has passed the
+checks instead of it going out on its own; when a person changes a mail, the system should learn what it got wrong
+(evals and agents improve); decisions should be asked of the person. Their worry: losing touch with the system, and
+something they would not approve reaching a supplier or the customer. The user: keep the rest automatic, put it in the
+case panel so the person never approves without context, and show what waits for them case by case.
+Built (contract in `docs/architecture.md`, "Human in the loop: the case panel"): a hold policy per mail intent after
+every check (binding and asking mail waits, status requests and plain replies go; offers always wait); edit, send or
+stop in the case sheet with a reason; each verdict becomes a `human_review` score, a `checker_agrees_with_human` score,
+a human-labelled gold item and, for real corrections, a `guidance` rule every agent and checker-v6 follow (removable);
+decision requests wait in the panel (`DECISION_CHANNEL=app`) and are decided there or sent to the named decider by
+mail; stuck cases ask for a line. Autonomy is earned per intent on the visible record and given or taken back by the
+person.
+

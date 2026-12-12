@@ -313,8 +313,20 @@ def mail_autonomy(agent: Agent | None) -> str:
 
 
 def needs_review(agent: Agent | None) -> bool:
-    """Does this mail wait for the founder? Only while the founder's brake (MAIL_REQUIRE_APPROVAL) is on."""
+    """Does every mail wait for a person? Only while the founder's brake (MAIL_REQUIRE_APPROVAL) is on."""
     return needs_approval()
+
+
+def held(intent: str, customer_id: str | None, *, thread_intent: str = "", offer: bool = False) -> bool:
+    """Does this mail, having passed every check, wait for a person in the case panel (D-054)? Never in dry run."""
+    if cfg.dry_run:
+        return False
+    if cfg.require_approval:
+        return True
+    if not cfg.hold_by_policy:
+        return False
+    from app.runtime import autonomy
+    return autonomy.hold_for(intent, customer_id, thread_intent=thread_intent, offer=offer)
 
 
 def _thread_text(thread_id: int | None, limit: int = 6) -> str:
@@ -524,7 +536,7 @@ async def send_email(*, agent_id: str, customer_id: str | None, to: str, subject
         await _gate(agent_id=agent_id, customer_id=customer_id, case_id=case_id, thread_id=None, intent=intent,
                     party_kind=party_kind, to_address=addr, to_name=to_name, subject=subject, body=body,
                     via_decision_request=via_decision_request, **({"offer": offer} if offer else {}))
-    if needs_review(agent) and not approved:
+    if not approved and held(intent, customer_id, offer=bool(offer)):
         check_no_pending_draft(addr)
         return _draft(MailDraft(op="send", intent=intent, agent_id=agent_id, customer_id=customer_id, to_address=addr,
                                 to_name=to_name.strip(), party_kind=party_kind, party_key=slug(party_key),
@@ -582,7 +594,7 @@ async def reply_email(*, agent_id: str, thread_id: int, body: str, intent: str =
                     intent=intent, party_kind=t.kind, to_address=t.counterpart_address, to_name=t.counterpart_name,
                     subject=subject, body=body, thread_intent=t.intent if intent == "reply" else "",
                     thread_text=_thread_text(t.id), **({"offer": offer} if offer else {}))
-    if needs_review(agent) and not approved:
+    if not approved and held(intent, t.customer_id, thread_intent=t.intent, offer=bool(offer)):
         check_no_pending_draft(t.counterpart_address, thread_id=t.id)
         return _draft(MailDraft(op="reply", intent=intent, agent_id=agent_id, customer_id=t.customer_id, thread_id=t.id,
                                 to_address=t.counterpart_address, to_name=t.counterpart_name, party_kind=t.kind,
@@ -626,6 +638,9 @@ async def reply_email(*, agent_id: str, thread_id: int, body: str, intent: str =
 # ---------- drafts: a human approves before a real send ----------
 
 def _draft(d: MailDraft, place: str | None) -> MailDraft:
+    from app.runtime import autonomy, tracing
+    d.trace_id = tracing.current_trace_id()
+    d.check_id = autonomy.last_check.get()
     with session() as s:
         s.add(d)
         s.flush()
@@ -707,7 +722,9 @@ def draft_dict(d: MailDraft) -> dict:
     return {"id": d.id, "op": d.op, "status": d.status, "agent_id": d.agent_id, "customer_id": d.customer_id,
             "thread_id": d.thread_id, "to": d.to_address, "to_name": d.to_name, "to_kind": d.party_kind,
             "party_key": d.party_key, "case_id": d.case_id, "subject": d.subject, "body": d.body, "text": text_for(d),
-            "message_id": d.message_id, "decided_by": d.decided_by, "note": d.note,
+            "message_id": d.message_id, "decided_by": d.decided_by, "note": d.note, "intent": d.intent,
+            "edited": d.edited, "reason": d.reason, "original_subject": d.original_subject,
+            "original_body": d.original_body, "check_id": d.check_id, "trace_id": d.trace_id,
             "reviewer": (reviewer_for(d.agent_id) or "human") if d.status == "pending" else d.decided_by,
             "created_at": d.created_at.isoformat(), "decided_at": d.decided_at.isoformat() if d.decided_at else None}
 
@@ -723,7 +740,11 @@ def get_draft(draft_id: int) -> MailDraft | None:
         return s.get(MailDraft, draft_id)
 
 
-async def decide_draft(draft_id: int, *, approve: bool, by: str = "human", note: str = "") -> MailDraft:
+REASONS = ("wrong_facts", "wrong_person", "commits_too_much", "tone", "not_needed", "polish", "other")
+
+
+async def decide_draft(draft_id: int, *, approve: bool, by: str = "human", note: str = "", subject: str | None = None,
+                       body: str | None = None, reason: str = "") -> MailDraft:
     """The reviewer approves (the mail goes out now) or rejects a draft. The author is told either way.
 
     `by` is the reviewer's agent id, or "human" for the founder. Who may review is checked
@@ -737,35 +758,56 @@ async def decide_draft(draft_id: int, *, approve: bool, by: str = "human", note:
         raise MailRefused(f"There is no draft {draft_id}.")
     if d.status != "pending":
         raise MailRefused(f"Draft {draft_id} was already {d.status}.")
+    if reason and reason not in REASONS:
+        raise MailRefused(f"reason must be one of {', '.join(REASONS)}")
+    new_subject = " ".join((subject or "").split())[:300] or d.subject
+    new_body = (body or "").rstrip() or d.body
+    edited = approve and (new_body.strip() != d.body.strip() or new_subject != d.subject)
+    if d.op == "reply":
+        new_subject = d.subject  # a reply keeps its thread's subject
+    # the person's text goes out; the agent's is kept for learning (D-054). Stored only once it went out.
     t = m = None
     if approve:
         if d.op == "reply":
-            t, m = await reply_email(agent_id=d.agent_id, thread_id=d.thread_id, body=d.body, intent=d.intent or "reply",
-                                     approved=True)
+            t, m = await reply_email(agent_id=d.agent_id, thread_id=d.thread_id, body=new_body,
+                                     intent=d.intent or "reply", approved=True)
         else:
-            t, m = await send_email(agent_id=d.agent_id, customer_id=d.customer_id, to=d.to_address, subject=d.subject,
-                                    body=d.body, to_name=d.to_name, party_kind=d.party_kind, party_key=d.party_key,
+            t, m = await send_email(agent_id=d.agent_id, customer_id=d.customer_id, to=d.to_address, subject=new_subject,
+                                    body=new_body, to_name=d.to_name, party_kind=d.party_kind, party_key=d.party_key,
                                     case_id=d.case_id, intent=d.intent or "info_request", approved=True)
     if m is not None and d.intent == "decision_request":
         from app.runtime import decisions
         decisions.link_draft_thread(d.case_id, t.id)
     with session() as s:
         d = s.get(MailDraft, draft_id)
+        if edited:
+            d.original_subject, d.original_body, d.edited = d.subject, d.body, True
+            d.subject, d.body = new_subject, new_body
         d.status = "approved" if approve else "rejected"
         d.decided_by, d.note, d.decided_at = by, note, now()
+        d.reason = reason or ("" if not edited else "other")
         if m:
             d.thread_id, d.message_id, d.text = t.id, m.id, m.text
     events.emit("email.draft_decided", agent_id=d.agent_id, customer_id=d.customer_id, draft_id=d.id, status=d.status,
-                by=by, thread_id=d.thread_id, email_id=d.message_id)
+                by=by, thread_id=d.thread_id, email_id=d.message_id, edited=d.edited, reason=d.reason,
+                case_id=d.case_id)
     if _active(d.agent_id):
         who = d.to_name or d.to_address
         body = (f"Your mail to {who} (draft #{d.id}, \"{d.subject}\") was approved by {by} and has been sent as email "
                 f"thread #{d.thread_id}. You will be woken when they reply."
+                + (f"\n{by} EDITED it before sending ({d.reason.replace('_', ' ')}). What went out instead of your text:\n"
+                   f"-----\n{d.body}\n-----" + (f"\nTheir note: {note}" if note else "")
+                   + "\nCarry on from what was actually sent; write the next mail of this kind the way they did."
+                   if d.edited else "")
                 if approve else
                 f"Your mail to {who} (draft #{d.id}, \"{d.subject}\") was rejected by {by} and was NOT sent."
+                + (f" Reason: {d.reason.replace('_', ' ')}." if d.reason else "")
                 + (f" Their note: {note}" if note else "") + " Rework it or drop it; do not resend it unchanged.")
         messaging.send_message("system", d.agent_id, body, kind="wake", thread_id=f"mail-draft-{d.id}",
                                meta={"draft": d.id, "thread": d.thread_id, "status": d.status, "case_id": d.case_id})
+    if by == "human" or by.startswith("human:"):  # a person's verdict is a label (D-054)
+        from app.runtime import feedback
+        feedback.after_draft_decided(d.id)
     return d
 
 

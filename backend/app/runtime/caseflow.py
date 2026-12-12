@@ -274,15 +274,19 @@ def build(case_id: int) -> dict | None:
         decider = a.decider_name or a.approver or "a person at the customer"
         opts = [{"title": f"{o.get('key', '')}. {o.get('action', '')}", "text": o.get("effect", ""),
                  "recommended": bool(a.recommended) and o.get("key") == a.recommended} for o in (a.options or [])]
-        add(a.created_at, "ask", "team", a.requested_by, f"Asked {decider} to decide", to_lane="customer",
-            to_actor=f"person:{decider}",
-            to_name=decider, text=_short(a.topic or a.question, 220),
+        in_app = a.channel == "app" and not ask_mail  # D-054: it waits in the case panel, no mail went out
+        panel = "You, in the case panel"
+        add(a.created_at, "ask", "team", a.requested_by,
+            "Asked you to decide, in the case panel" if in_app else f"Asked {decider} to decide", to_lane="customer",
+            to_actor=f"person:{panel if in_app else decider}",
+            to_name=panel if in_app else decider, text=_short(a.topic or a.question, 220),
             body="\n\n".join(x for x in (a.question, f"Why now: {a.why_now}" if a.why_now else "",
                                          f"Why this person: {a.basis}" if a.basis else "",
                                          f"After the reply: {a.after_reply}" if a.after_reply else "") if x),
             items=opts,
             chips=([{"label": f"recommends {a.recommended}", "tone": "info"}] if a.recommended else [])
-            + ([{"label": "sent by mail", "tone": "ok"}] if ask_mail else []),
+            + ([{"label": "sent by mail", "tone": "ok"}] if ask_mail else [])
+            + ([{"label": f"by the rules {decider} decides", "tone": "info"}] if in_app else []),
             approval_id=a.id, thread_id=a.mail_thread_id)
         if a.decided_at and a.status != "pending":
             if a.decision_email_id:
@@ -296,7 +300,8 @@ def build(case_id: int) -> dict | None:
                                                               else "Answered")
                 reply = next((mm for mm in mail if mm.id == a.decision_email_id), None)
                 at = min(a.decided_at, reply.at) if reply else a.decided_at  # when the answer arrived
-                add(at, "decision", "customer", f"person:{decider}", label, to_lane="team", to_actor=a.requested_by,
+                by_panel = a.decided_by == "human" or a.decided_by.startswith("human:")
+                add(at, "decision", "customer", f"person:{'You, in the case panel' if by_panel else decider}", label, to_lane="team", to_actor=a.requested_by,
                     to_name=name(a.requested_by),
                     text=_short(chosen.get("action") if chosen else a.answer, 220),
                     body=(f"Their words: “{a.answer}”" if a.answer else ""),
@@ -327,10 +332,17 @@ def build(case_id: int) -> dict | None:
     for d in drafts:
         if d.decided_at:
             ok = d.status == "approved"
+            verb = "Edited and sent" if ok and d.edited else "Approved" if ok else "Stopped"
+            why = (d.reason or "").replace("_", " ")
+            body = d.body or ""
+            if d.edited:  # D-054: what the agent wrote against what the person sent
+                body = f"What went out:\n{d.body}\n\nWhat {name(d.agent_id)} wrote:\n{d.original_body}"
             add(d.decided_at, "review", "checks", d.decided_by or "human",
-                f"{'Approved' if ok else 'Rejected'} {name(d.agent_id)}'s draft to {d.to_name or 'someone'}",
-                to_lane="team", to_name=name(d.agent_id), to_actor=d.agent_id, text=_short(d.note or d.subject, 220), body=d.body or "",
-                chips=[{"label": d.status, "tone": "ok" if ok else "bad"}], draft_id=d.id, thread_id=d.thread_id)
+                f"{verb} {name(d.agent_id)}'s draft to {d.to_name or 'someone'}",
+                to_lane="team", to_name=name(d.agent_id), to_actor=d.agent_id,
+                text=_short(" · ".join(x for x in (why, d.note or d.subject) if x), 220), body=body,
+                chips=[{"label": "edited" if ok and d.edited else d.status, "tone": "ok" if ok else "bad"}]
+                + ([{"label": why, "tone": "warn"}] if why else []), draft_id=d.id, thread_id=d.thread_id)
 
     # Mail out and in.
     for mm in mail:
@@ -406,9 +418,16 @@ def build(case_id: int) -> dict | None:
         },
         "objectives": [{"id": o.id, "title": o.title, "status": o.status} for o in objectives],
         "open_items": _open_items(case, approvals, threads, drafts, mail, name, who_of_thread),
+        "needs_you": _needs_you(case_id),
         "actors": cast_list,
         "nodes": nodes,
     }
+
+
+def _needs_you(case_id: int) -> list[dict]:
+    """What waits for a person on this case (D-054), with the context to decide it here."""
+    from app.runtime import inbox
+    return inbox.needs_you(case_id=case_id)
 
 
 def _merge_work(nodes: list[dict]) -> list[dict]:

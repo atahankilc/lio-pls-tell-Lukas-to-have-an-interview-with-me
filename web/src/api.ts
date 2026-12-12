@@ -374,6 +374,88 @@ export interface FlowOpenItem {
   draft_id?: number;
 }
 
+/* ---------- human in the loop (D-054) ---------- */
+
+export interface NeedsYouBase {
+  key: string;
+  id: number;
+  case_id: number | null;
+  case_title: string;
+  created_at: string;
+  due_at: string | null;
+  author: { id: string | null; name: string; title: string };
+}
+export interface NeedsYouDraft extends NeedsYouBase {
+  kind: "draft";
+  to_name: string;
+  to: string;
+  to_kind: string;
+  intent: string;
+  op: string;
+  subject: string;
+  body: string;
+  text: string;
+  thread_id: number | null;
+  checks: { name: string; ok: boolean; note: string }[];
+  why: string;
+}
+export interface DecisionOption {
+  key: string;
+  action: string;
+  effect: string;
+  resolution?: string;
+}
+export interface NeedsYouDecision extends NeedsYouBase {
+  kind: "decision";
+  channel: "app" | "mail";
+  decider: string;
+  basis: string;
+  topic: string;
+  options: DecisionOption[];
+  recommended: string;
+  why_now: string;
+  after_reply: string;
+  evidence: { source: string; quote: string }[];
+  thread_id: number | null;
+  queued: boolean;
+}
+export interface NeedsYouStuck extends NeedsYouBase {
+  kind: "stuck";
+  wakes: number;
+  next_action: string;
+  summary: string;
+}
+export type NeedsYouItem = NeedsYouDraft | NeedsYouDecision | NeedsYouStuck;
+export interface NeedsYouSummary {
+  total: number;
+  items: NeedsYouItem[];
+  cases: { case_id: number; title: string; draft: number; decision: number; stuck: number }[];
+}
+export interface ReviewStats {
+  approved: number;
+  edited: number;
+  rejected: number;
+  auto_sent: number;
+  reviewed: number;
+  unchanged_rate: number | null;
+}
+export interface AutonomyPolicy {
+  intent: string;
+  tier: number;
+  hold: boolean;
+  set_by: string;
+  to: string[];
+  stats: ReviewStats;
+}
+export interface Lesson {
+  id: number;
+  customer_id: string;
+  rule: string;
+  source: string;
+  recorded_at: string | null;
+}
+export type EditReason = "wrong_facts" | "wrong_person" | "commits_too_much" | "tone" | "not_needed" | "polish" | "other";
+
 export interface CaseFlow {
   case: {
     id: number; title: string; type: string; type_label: string; status: string; stage: string;
@@ -386,6 +468,7 @@ export interface CaseFlow {
   };
   objectives: { id: number; title: string; status: string }[];
   open_items: FlowOpenItem[];
+  needs_you: NeedsYouItem[];
   actors: { id: string; name: string; lane: FlowLane; count: number; received: number; title: string }[];
   nodes: FlowNode[];
 }
@@ -396,9 +479,9 @@ async function get<T>(path: string, signal?: AbortSignal): Promise<T> {
   return r.json();
 }
 
-async function post<T>(path: string, body?: unknown): Promise<T> {
+async function post<T>(path: string, body?: unknown, method = "POST"): Promise<T> {
   const r = await fetch(API_URL + path, {
-    method: "POST",
+    method,
     headers: body === undefined ? undefined : { "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
@@ -441,8 +524,17 @@ export const api = {
   mailThread: (id: number) => get<MailThread & { messages: MailMessage[] }>(`/api/mail/threads/${id}`),
   mailDrafts: (status = "") => get<MailDraft[]>(`/api/mail/drafts?status=${encodeURIComponent(status)}`),
   mailDraft: (id: number) => get<MailDraft>(`/api/mail/drafts/${id}`),
-  decideDraft: (id: number, status: "approved" | "rejected", note: string) =>
-    post<MailDraft>(`/api/mail/drafts/${id}/decide`, { status, note, by: "human" }),
+  decideDraft: (id: number, status: "approved" | "rejected", note: string, edit?: { subject?: string; body?: string; reason?: EditReason | "" }) =>
+    post<MailDraft>(`/api/mail/drafts/${id}/decide`, { status, note, by: "human", ...(edit ?? {}) }),
+  needsYou: (signal?: AbortSignal) => get<NeedsYouSummary>("/api/runtime/needs-you", signal),
+  decideOption: (approvalId: number, option: string, answer: string) =>
+    post<{ ok: boolean; option: string }>(`/api/runtime/approvals/${approvalId}/decide`, { option, answer }),
+  forwardDecision: (approvalId: number) => post<{ thread_id: number }>(`/api/runtime/approvals/${approvalId}/forward`),
+  hintCase: (caseId: number, text: string) => post<{ message_id: number }>(`/api/runtime/cases/${caseId}/hint`, { text }),
+  autonomy: (signal?: AbortSignal) => get<AutonomyPolicy[]>("/api/runtime/autonomy", signal),
+  setAutonomy: (intent: string, hold: boolean) => post<{ intent: string; hold: boolean }>(`/api/runtime/autonomy/${encodeURIComponent(intent)}`, { hold }, "PUT"),
+  lessons: (signal?: AbortSignal) => get<Lesson[]>("/api/runtime/lessons", signal),
+  dropLesson: (id: number) => post<{ ok: boolean }>(`/api/runtime/lessons/${id}`, undefined, "DELETE"),
   performance: (agentId: string, signal?: AbortSignal) =>
     get<Performance>(`/api/management/performance?agent_id=${encodeURIComponent(agentId)}`, signal),
   changes: (agentId: string, signal?: AbortSignal) =>

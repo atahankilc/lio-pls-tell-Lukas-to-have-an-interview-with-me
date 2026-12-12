@@ -64,7 +64,7 @@ class MailMessage(Base):
 
 
 class MailDraft(Base):
-    """An outgoing mail held for the founder (MAIL_REQUIRE_APPROVAL, the founder's brake). It passed the gate."""
+    """An outgoing mail held for a person (D-054: the intent's policy says hold, or MAIL_REQUIRE_APPROVAL). It passed the gate."""
 
     __tablename__ = "mail_drafts"
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
@@ -83,6 +83,13 @@ class MailDraft(Base):
     body: Mapped[str] = mapped_column(Text)  # what the agent wrote
     text: Mapped[str] = mapped_column(Text)  # what goes out: body plus signature
     message_id: Mapped[int | None] = mapped_column(Integer, nullable=True)  # mail_messages.id once sent
+    # D-054: what the agent wrote, kept when the person edits before sending; why they edited or rejected
+    original_subject: Mapped[str] = mapped_column(String(500), default="")
+    original_body: Mapped[str] = mapped_column(Text, default="")
+    edited: Mapped[bool] = mapped_column(Boolean, default=False)
+    reason: Mapped[str] = mapped_column(String(32), default="")  # wrong_facts | wrong_person | commits_too_much | tone | not_needed | polish | other
+    trace_id: Mapped[str | None] = mapped_column(String(64), nullable=True)  # the turn that wrote it
+    check_id: Mapped[int | None] = mapped_column(Integer, nullable=True)  # mail_checks.id of the check that cleared it
     decided_by: Mapped[str] = mapped_column(String(64), default="")
     note: Mapped[str] = mapped_column(Text, default="")  # the human's reason or instruction
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)

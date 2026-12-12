@@ -1,0 +1,488 @@
+/* What waits for a person (D-054): the strip on the case sheet, the cards in its drawer, the list on
+   the world and the side panel. Same paper-and-ink language as the rest; the signal colour marks
+   only what waits for the person. */
+
+/* ---------- the strip on the case sheet ---------- */
+
+.cf-yourturn {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 20px;
+  background: var(--signal);
+  border-bottom: 2px solid var(--ink);
+}
+
+.cf-yt-h {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 6px 0 0;
+  font: 800 14px/1 var(--cond);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.cf-yourturn > button {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  max-width: 520px;
+  padding: 6px 12px;
+  border: 2px solid var(--ink);
+  border-radius: 2px;
+  background: var(--paper);
+  color: var(--ink);
+  font: 600 14px/1.2 var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.cf-yourturn > button b {
+  flex: none;
+  font: 800 12px/1 var(--cond);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.cf-yourturn > button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cf-yourturn > button:hover,
+.cf-yourturn > button.on {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.cf-yt-done {
+  font-weight: 600;
+  font-size: 14px;
+}
+
+/* ---------- a card ---------- */
+
+.yt-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-right: 18px; /* room for the drawer's close button */
+}
+
+.yt-kind {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font: 800 13px/1 var(--cond);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--signal-ink);
+}
+
+.yt-due {
+  color: var(--ink-3);
+}
+
+.yt-card h3 {
+  margin: 0;
+  font: 700 22px/1.15 var(--cond);
+  text-wrap: balance;
+}
+
+.yt-lead {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.4;
+}
+
+.yt-meta {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.yt-why {
+  border-left: 3px solid var(--paper-3);
+  padding: 2px 0 2px 10px;
+}
+
+.yt-why summary {
+  cursor: pointer;
+  font: 700 13px/1.4 var(--cond);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+}
+
+.yt-why p {
+  margin: 6px 0 0;
+  font-size: 14px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+}
+
+.yt-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.yt-checks li {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 7px;
+  border-radius: 2px;
+  font: 700 12px/1 var(--cond);
+  letter-spacing: 0.04em;
+}
+
+.yt-checks .ok {
+  background: rgba(20, 115, 76, 0.12);
+  color: var(--good);
+}
+
+.yt-checks .bad {
+  background: rgba(240, 83, 45, 0.15);
+  color: var(--signal-ink);
+}
+
+.yt-checks .none {
+  color: var(--ink-3);
+}
+
+.yt-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.yt-field > span {
+  font: 700 12px/1 var(--cond);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+
+.yt-field em {
+  font-style: normal;
+  color: var(--signal-ink);
+}
+
+.yt-card input,
+.yt-card textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border: 2px solid var(--ink);
+  border-radius: 2px;
+  background: #fffdf6;
+  color: var(--ink);
+  font: 15px/1.45 var(--text);
+}
+
+.yt-card textarea {
+  resize: vertical;
+}
+
+.yt-card input:disabled,
+.yt-card textarea:disabled {
+  opacity: 0.7;
+}
+
+.yt-sig {
+  margin: -4px 0 0;
+  color: var(--ink-3);
+  font-size: 12.5px;
+}
+
+.yt-reasons {
+  margin: 0;
+  padding: 10px;
+  border: 2px dashed var(--signal-ink);
+  border-radius: 2px;
+}
+
+.yt-reasons legend {
+  padding: 0 4px;
+  font: 800 13px/1 var(--cond);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.yt-reasons > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.yt-reasons button {
+  padding: 5px 10px;
+  border: 2px solid var(--ink);
+  border-radius: 14px;
+  background: transparent;
+  font: 700 13px/1 var(--cond);
+  cursor: pointer;
+}
+
+.yt-reasons button.on {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.yt-actions {
+  flex-wrap: wrap;
+  margin-top: 2px;
+}
+
+/* ---------- decision options ---------- */
+
+.yt-options {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.yt-options button {
+  display: grid;
+  grid-template-columns: 30px 1fr;
+  gap: 2px 10px;
+  width: 100%;
+  padding: 9px 10px;
+  border: 2px solid var(--ink);
+  border-radius: 2px;
+  background: #fffdf6;
+  color: var(--ink);
+  text-align: left;
+  font: 15px/1.35 var(--text);
+  cursor: pointer;
+}
+
+.yt-options button.rec {
+  border-color: var(--decide, #6a3fa0);
+}
+
+.yt-options button.on {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.yt-options .k {
+  grid-row: span 3;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 2px solid currentColor;
+  border-radius: 50%;
+  font: 800 15px/1 var(--cond);
+}
+
+.yt-options .a {
+  font-weight: 700;
+}
+
+.yt-options .e,
+.yt-options .r {
+  font-size: 13.5px;
+  opacity: 0.85;
+}
+
+.yt-options .r {
+  font: 700 12px/1.3 var(--cond);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.yt-rec {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 2px 6px;
+  border-radius: 2px;
+  background: var(--decide, #6a3fa0);
+  color: #fff;
+  font: 700 11px/1.2 var(--cond);
+  font-style: normal;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  vertical-align: 2px;
+}
+
+.yt-ev {
+  margin: 6px 0 0;
+  padding-left: 16px;
+  font-size: 13.5px;
+  line-height: 1.4;
+}
+
+.yt-ev cite {
+  display: block;
+  color: var(--ink-3);
+  font-style: normal;
+  font-size: 12px;
+  word-break: break-all;
+}
+
+/* ---------- on the world ---------- */
+
+.needs-you .ny-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.needs-you .ny-row:hover .q {
+  text-decoration: underline;
+}
+
+.needs-you .ny-row .q {
+  font-weight: 600;
+  font-size: 15px;
+  line-height: 1.3;
+}
+
+.needs-you .ny-row .who {
+  color: var(--signal-ink);
+  font: 700 13px/1.2 var(--cond);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+/* ---------- the side panel ---------- */
+
+.ny-cases {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ny-cases > li {
+  padding: 10px 12px;
+  border: 2px solid var(--ink);
+  border-left: 6px solid var(--signal);
+  border-radius: 2px;
+}
+
+.ny-case {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ny-case .case-id {
+  font: 800 12px/1 var(--cond);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+
+.ny-case .case-title {
+  font-weight: 700;
+  font-size: 15px;
+}
+
+.ny-cases ul {
+  margin: 6px 0 0;
+  padding-left: 16px;
+  font-size: 14px;
+}
+
+.ny-policy {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13.5px;
+}
+
+.ny-policy th {
+  padding: 4px 6px 4px 0;
+  border-bottom: 2px solid var(--ink);
+  font: 700 12px/1.2 var(--cond);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  text-align: left;
+  color: var(--ink-3);
+}
+
+.ny-policy td {
+  padding: 7px 6px 7px 0;
+  border-bottom: 1px dashed var(--ink-3);
+  vertical-align: middle;
+}
+
+.ny-policy td small {
+  color: var(--ink-3);
+}
+
+.ny-policy .btn {
+  white-space: nowrap;
+  height: 26px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+
+.ny-lessons {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ny-lessons li {
+  padding: 8px 10px;
+  background: var(--paper-2);
+  border-radius: 2px;
+}
+
+.ny-lessons p {
+  margin: 0 0 4px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.ny-lessons small {
+  color: var(--ink-3);
+}
+
+/* ---------- the case list ---------- */
+
+.for-you {
+  margin-left: auto;
+  padding: 2px 7px;
+  border-radius: 2px;
+  background: var(--signal);
+  color: var(--ink);
+  font: 800 11.5px/1.2 var(--cond);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}

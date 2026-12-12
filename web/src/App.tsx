@@ -2,11 +2,12 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "
 import { API_URL } from "./api";
 import { SPEEDS, director, type Snapshot } from "./director";
 import { World, type WorldTarget } from "./scene/World";
-import { atStake, isOpen, money, nameOf, spend, type WorldState } from "./state";
+import { atStake, isOpen, money, spend, type WorldState } from "./state";
 import { Icon } from "./ui/Icon";
 import { Inspector } from "./ui/Inspector";
 import { CasesPanel, MailPanel, NowPanel, type PanelState } from "./ui/Panels";
 import { CaseFlowView } from "./ui/CaseFlow";
+import { NeedsYouOverlay, NeedsYouPanel, useNeedsYou } from "./ui/YourTurn";
 import "./ui/caseflow.css";
 import { Narrator } from "./ui/Narrator";
 import { clock, usd } from "./ui/describe";
@@ -77,6 +78,7 @@ export function App() {
 
   const close = useCallback(() => setPanel(null), []);
   const live = !snap.replay;
+  const needsYou = useNeedsYou();
 
   return (
     <div className={`app${panel ? " with-panel" : ""}`}>
@@ -84,17 +86,18 @@ export function App() {
       <div className="topleft">
         <Waybill s={snap.state} />
         <Intake s={snap.state} />
-        <Approvals s={snap.state} onPick={setSelected} onOpen={setPanel} />
+        {live && <NeedsYouOverlay data={needsYou} onOpen={setPanel} />}
       </div>
       {log && <Feed s={snap.state} onPick={setSelected} />}
       {panel?.kind === "story" && <CaseFlowView key={panel.caseId} caseId={panel.caseId} state={snap.state} onOpen={setPanel} onClose={close} />}
       {snap.ready && panel?.kind !== "story" && <Narrator state={snap.state} onOpen={openTarget} log={log} onLog={() => setLog((v) => !v)} />}
-      <Controls snap={snap} auto={auto} panel={panel} onPanel={setPanel} onRecenter={() => world.current?.recenter()} />
+      <Controls snap={snap} auto={auto} panel={panel} onPanel={setPanel} onRecenter={() => world.current?.recenter()} waiting={needsYou?.total ?? 0} />
       <Quiet snap={snap} />
       {panel?.kind === "agent" && <Inspector key={panel.id} id={panel.id} state={snap.state} live={live} onClose={close} onOpen={setPanel} />}
       {panel?.kind === "mail" && <MailPanel state={snap.state} live={live} view={panel} onOpen={setPanel} onClose={close} />}
       {panel?.kind === "now" && <NowPanel state={snap.state} onOpen={setPanel} onClose={close} />}
-      {panel?.kind === "cases" && <CasesPanel state={snap.state} view={panel} onOpen={setPanel} onClose={close} />}
+      {panel?.kind === "cases" && <CasesPanel state={snap.state} view={panel} onOpen={setPanel} onClose={close} waiting={needsYou} />}
+      {panel?.kind === "inbox" && <NeedsYouPanel onOpen={setPanel} onClose={close} />}
     </div>
   );
 }
@@ -198,73 +201,6 @@ function Intake({ s }: { s: WorldState }) {
   );
 }
 
-function dueText(iso: string | null): string {
-  if (!iso) return "";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
-  return d.toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
-}
-
-function Approvals({ s, onPick, onOpen }: { s: WorldState; onPick: (id: string) => void; onOpen: (p: PanelState) => void }) {
-  const list = Object.values(s.approvals);
-  const drafts = Object.values(s.drafts).filter((d) => d.reviewer === "human");
-  if (!list.length && !drafts.length) return null;
-  return (
-    <section className="label approvals" aria-label="Decision requests and drafts that wait on a person">
-      <h2>
-        <span className="pulse" aria-hidden="true" />
-        Waiting on the customer
-      </h2>
-      {list.map((a) => (
-        <article key={a.id}>
-          <p className="q">
-            Decision request to {a.approver}: {a.question}
-          </p>
-          <p className="who">
-            Sent by email by{" "}
-            {a.agentId && s.agents[a.agentId] ? (
-              <button className="linkish" onClick={() => onPick(a.agentId!)}>
-                {nameOf(s, a.agentId)}
-              </button>
-            ) : (
-              nameOf(s, a.agentId)
-            )}
-            {a.recommended ? `, recommends ${a.recommended}` : ""}. Waiting for {a.approver}'s reply
-            {a.dueAt ? ` (due ${dueText(a.dueAt)})` : ""}; it is recorded from that mail.
-          </p>
-          {a.caseId != null && (
-            <div className="row">
-              <button className="btn" onClick={() => onOpen({ kind: "story", caseId: a.caseId! })}>
-                Open case {a.caseId}
-              </button>
-            </div>
-          )}
-        </article>
-      ))}
-      {drafts.map((d) => (
-        <article key={`d${d.id}`}>
-          <p className="q">Mail to {d.toName || "someone"}: {d.subject}</p>
-          <p className="who">
-            {d.authorId && s.agents[d.authorId] ? (
-              <button className="linkish" onClick={() => onPick(d.authorId!)}>
-                {nameOf(s, d.authorId)}
-              </button>
-            ) : (
-              nameOf(s, d.authorId)
-            )}{" "}
-            wrote it; you review it before it goes out
-          </p>
-          <div className="row">
-            <button className="btn solid" onClick={() => onOpen({ kind: "mail", draftId: d.id })}>
-              Read the draft
-            </button>
-          </div>
-        </article>
-      ))}
-    </section>
-  );
-}
-
 function Feed({ s, onPick }: { s: WorldState; onPick: (id: string) => void }) {
   const items = s.feed.slice(-7).reverse();
   if (!items.length) return null;
@@ -295,13 +231,13 @@ function Feed({ s, onPick }: { s: WorldState; onPick: (id: string) => void }) {
   );
 }
 
-function Controls({ snap, auto, panel, onPanel, onRecenter }: { snap: Snapshot; auto: boolean; panel: PanelState | null; onPanel: (p: PanelState | null) => void; onRecenter: () => void }) {
+function Controls({ snap, auto, panel, onPanel, onRecenter, waiting }: { snap: Snapshot; auto: boolean; panel: PanelState | null; onPanel: (p: PanelState | null) => void; onRecenter: () => void; waiting: number }) {
   const r = snap.replay;
   const running = snap.state.running;
   const [confirmRun, setConfirmRun] = useState(false);
   const openCases = Object.values(snap.state.cases).filter(isOpen).length;
   const drafts = Object.keys(snap.state.drafts).length;
-  const toggle = (kind: "now" | "cases" | "mail") => onPanel(panel?.kind === kind ? null : { kind });
+  const toggle = (kind: "now" | "cases" | "mail" | "inbox") => onPanel(panel?.kind === kind ? null : { kind });
   const objectives = Object.values(snap.state.objectives);
   const underWay = objectives.filter((o) => o.status === "active" || o.status === "waiting" || o.status === "proposed").length;
   const waitingObj = objectives.filter((o) => o.status === "waiting").length;
@@ -354,6 +290,11 @@ function Controls({ snap, auto, panel, onPanel, onRecenter }: { snap: Snapshot; 
               Customer view
             </a>
           )}
+          <button className={`label chipbtn${panel?.kind === "inbox" ? " on" : ""}`} onClick={() => toggle("inbox")} disabled={!snap.ready} aria-pressed={panel?.kind === "inbox"} title="Mail, decisions and stuck cases that wait for you, case by case; what the team may send alone; what it learned from you">
+            <Icon name="inbox" />
+            For you
+            {waiting > 0 && <b className="count hot">{waiting}</b>}
+          </button>
           <button className={`label chipbtn${panel?.kind === "now" ? " on" : ""}`} onClick={() => toggle("now")} disabled={!snap.ready} aria-pressed={panel?.kind === "now"} title="What the company is trying to do, and what it waits for">
             <Icon name="frame" />
             Now

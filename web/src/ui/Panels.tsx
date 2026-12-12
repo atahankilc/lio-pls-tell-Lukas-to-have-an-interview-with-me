@@ -1,6 +1,6 @@
 /* The right-hand panels besides the agent inspector: now (objectives), mail and cases. */
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { api, type CaseRow, type Funnel, type MailDraft, type MailMessage, type MailThread } from "../api";
+import { api, type CaseRow, type Funnel, type MailDraft, type MailMessage, type MailThread, type NeedsYouSummary } from "../api";
 import { director } from "../director";
 import { resolveLook } from "../scene/character";
 import { OBJECTIVE_ORDER, isLiveObjective, isOpenStatus, jurorName, money, nameOf, outIn, placeFallbackName, rates, shortages, type ObjectiveState, type WorldState } from "../state";
@@ -13,7 +13,8 @@ export type PanelState =
   | { kind: "story"; caseId: number }
   | { kind: "agent"; id: string }
   | { kind: "cases"; caseId?: number }
-  | { kind: "mail"; tab?: "drafts" | "threads"; threadId?: number; draftId?: number };
+  | { kind: "mail"; tab?: "drafts" | "threads"; threadId?: number; draftId?: number }
+  | { kind: "inbox" };
 
 export type Open = (p: PanelState) => void;
 
@@ -75,6 +76,8 @@ function Who({ id, s, onOpen }: { id: string | null | undefined; s: WorldState; 
 }
 
 const statusWord = (st: string) => st.replace(/_/g, " ");
+const waitLine = (c: { draft: number; decision: number; stuck: number }) =>
+  [c.decision && "decide", c.draft && `${c.draft} mail${c.draft > 1 ? "s" : ""} to OK`, c.stuck && "hint"].filter(Boolean).join(" · ") + " · you";
 
 /* ---------------- mail ---------------- */
 
@@ -373,7 +376,8 @@ function ThreadView({ id, state, onOpen, onBack, onClose }: { id: number; state:
 
 /* ---------------- cases ---------------- */
 
-export function CasesPanel({ state, view, onOpen, onClose }: { state: WorldState; view: Extract<PanelState, { kind: "cases" }>; onOpen: Open; onClose: () => void }) {
+export function CasesPanel({ state, view, onOpen, onClose, waiting }: { state: WorldState; view: Extract<PanelState, { kind: "cases" }>; onOpen: Open; onClose: () => void; waiting?: NeedsYouSummary | null }) {
+  const forYou = new Map((waiting?.cases ?? []).map((c) => [c.case_id, c]));
   const [cases, setCases] = useState<CaseRow[] | null>(null);
   const [threads, setThreads] = useState<MailThread[]>([]);
   const [failed, setFailed] = useState(false);
@@ -398,7 +402,7 @@ export function CasesPanel({ state, view, onOpen, onClose }: { state: WorldState
     if (view.caseId != null && cases) focus.current?.scrollIntoView({ block: "start" });
   }, [cases === null, view.caseId]);
 
-  const list = [...(cases ?? [])].sort((a, b) => Number(isOpenStatus(b.status)) - Number(isOpenStatus(a.status)) || (b.value_amount ?? 0) - (a.value_amount ?? 0));
+  const list = [...(cases ?? [])].sort((a, b) => Number(forYou.has(b.id)) - Number(forYou.has(a.id)) || Number(isOpenStatus(b.status)) - Number(isOpenStatus(a.status)) || (b.value_amount ?? 0) - (a.value_amount ?? 0));
   const totals: Record<string, number> = {};
   for (const c of list) if (isOpenStatus(c.status) && c.value_amount != null) totals[c.value_currency || ""] = (totals[c.value_currency || ""] || 0) + c.value_amount;
   const openCount = list.filter((c) => isOpenStatus(c.status)).length;
@@ -432,6 +436,11 @@ export function CasesPanel({ state, view, onOpen, onClose }: { state: WorldState
                   <span className={`st st-${c.status}`}>{statusWord(c.status)}</span>
                   <span className="case-id">Case {c.id}</span>
                   <span className="case-type">{statusWord(c.type)}</span>
+                  {forYou.has(c.id) && (
+                    <span className="for-you" title="Waiting for you: open the case to act">
+                      {waitLine(forYou.get(c.id)!)}
+                    </span>
+                  )}
                 </span>
                 <span className="case-title">{c.title}</span>
                 <span className="case-value">{c.value_amount != null ? money(c.value_amount, c.value_currency) : "No value"}</span>
@@ -441,9 +450,9 @@ export function CasesPanel({ state, view, onOpen, onClose }: { state: WorldState
                   <p className="row-sub">
                     Owner <Who id={c.owner_agent_id} s={state} onOpen={onOpen} /> · opened {clock(c.created_at)} · updated {clock(c.updated_at)}
                   </p>
-                  <button className="btn solid follow" onClick={() => onOpen({ kind: "story", caseId: c.id })}>
-                    <Icon name="play" />
-                    Follow this case, step by step
+                  <button className={`btn solid follow${forYou.has(c.id) ? " signal" : ""}`} onClick={() => onOpen({ kind: "story", caseId: c.id })}>
+                    <Icon name={forYou.has(c.id) ? "decide" : "play"} />
+                    {forYou.has(c.id) ? "Open the case: it waits for you" : "Follow this case, step by step"}
                   </button>
                   {c.summary && <p className="case-summary">{c.summary}</p>}
                   {linked.length > 0 && (

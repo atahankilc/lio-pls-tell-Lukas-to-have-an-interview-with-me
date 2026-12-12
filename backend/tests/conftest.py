@@ -14,6 +14,10 @@ os.environ.setdefault("INGEST_AUTO", "0")
 os.environ.setdefault("DETECT_AUTO", "0")
 # Decision requests go out at once unless a test turns the list (D-038) on.
 os.environ.setdefault("DECISION_BATCH_MINUTES", "0")
+# D-054: tests written before the hold policy send directly and decide by mail; the HITL tests turn these on.
+os.environ.setdefault("MAIL_HOLD_BY_POLICY", "0")
+os.environ.setdefault("DECISION_CHANNEL", "mail")
+os.environ.setdefault("LESSONS_AUTO", "0")
 # Tests never send traces to the real Langfuse project (the live evaluators would score them).
 os.environ["LANGFUSE_PUBLIC_KEY"] = ""
 os.environ["LANGFUSE_SECRET_KEY"] = ""

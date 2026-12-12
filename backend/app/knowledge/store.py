@@ -15,7 +15,8 @@ from app.core.models import now
 from app.knowledge.models import AuthorityRule, Claim, Person, Position
 
 TRUST = ("system", "customer_staff", "supplier", "agent_inference")
-CRITICALITY = {"authority": 5, "safety": 5, "contract_term": 4, "cost": 3, "availability": 3, "behaviour": 2, "note": 1}
+CRITICALITY = {"authority": 5, "safety": 5, "contract_term": 4, "cost": 3, "availability": 3, "behaviour": 2, "note": 1,
+               "guidance": 4}  # guidance: a rule a person at the customer set by correcting our work (D-054)
 MASTER_TRUST = ("system", "customer_staff")
 
 

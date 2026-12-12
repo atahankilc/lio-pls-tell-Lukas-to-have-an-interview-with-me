@@ -1,12 +1,36 @@
 {
-  "version": 1,
-  "note": "Autonomy tier per mail intent (D-023). 0 = hard checks only; 1 = hard checks plus the clean-context checker; 2 = needs a recorded decision on the case, plus the checker. Tiers move down only through the overseer.",
+  "version": 2,
+  "note": "Autonomy tier per mail intent (D-023). 0 = hard checks only; 1 = hard checks plus the clean-context checker; 2 = needs a recorded decision on the case, plus the checker. Tiers move down only through the overseer. hold (D-054): after every check passes, the mail waits for a person in the case panel; a person can let an intent go without asking and take it back (set_by human).",
   "policies": [
-    {"intent": "status_request", "tier": 0},
-    {"intent": "reply", "tier": 0},
-    {"intent": "info_request", "tier": 1},
-    {"intent": "question", "tier": 1},
-    {"intent": "decision_request", "tier": 1},
-    {"intent": "commitment", "tier": 2}
+    {
+      "intent": "status_request",
+      "tier": 0,
+      "hold": false
+    },
+    {
+      "intent": "reply",
+      "tier": 0,
+      "hold": false
+    },
+    {
+      "intent": "info_request",
+      "tier": 1,
+      "hold": true
+    },
+    {
+      "intent": "question",
+      "tier": 1,
+      "hold": true
+    },
+    {
+      "intent": "decision_request",
+      "tier": 1,
+      "hold": true
+    },
+    {
+      "intent": "commitment",
+      "tier": 2,
+      "hold": true
+    }
   ]
 }
