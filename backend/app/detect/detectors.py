@@ -132,6 +132,15 @@ def run_detector(customer_id: str, d: Detector, today: date) -> list[dict]:
 
 
 LATE_TYPES = ("late_or_unconfirmed_order",)
+NO_AMOUNT_TYPES = ("terms_mismatch",)  # a terms mismatch puts no sum at risk by itself; the order value is not one
+
+
+def drop_order_value(findings: list[dict]) -> None:
+    for f in findings:
+        if f.get("case_type") in NO_AMOUNT_TYPES and f.get("amount") is not None:
+            f["summary"] = f"{f.get('summary') or ''} (order value {f['amount']:,.2f} {f.get('currency') or ''}".rstrip() \
+                + "; no money counted at risk)"
+            f["amount"] = None
 SHORTAGE_TYPE = "stock_shortage"
 
 
@@ -176,6 +185,83 @@ def value_late_orders(findings: list[dict], shortage_ran: bool) -> None:
         f["summary"] = f"{f.get('summary') or ''} ({note})".strip()
 
 
+SHIPMENTS = "cv_inbound_shipment"
+
+
+def handed_over(customer_id: str, orders: list[str], today: date) -> dict[str, dict]:
+    """Orders whose goods have all left the supplier: every part of the order is on a shipment that departed (ETD on
+    or before today) and no shipment of the order is still to depart. When the data gives the shipped quantity of a
+    part, it must cover the order's open quantity of that part (a partial shipment leaves the rest with the supplier).
+    The supplier can no longer speed those up; the case is one to watch. Read from the shipment data only (status
+    words differ between sources; the ETD does not)."""
+    from app.workspace import tables
+    if not orders or _usable(customer_id, [SHIPMENTS]):
+        return {}
+    rows = tables.fetch_dicts(customer_id, f"SELECT shipment, etd, eta, part, order_refs FROM {SHIPMENTS}")
+    parts_of: dict[str, set] = {}
+    shipped: dict[tuple, float] = {}  # (shipment, part) -> largest quantity any source states
+    for r in rows:
+        if r.get("shipment") and r.get("part"):
+            parts_of.setdefault(str(r["shipment"]), set()).add(_nk(r["part"]))
+            if r.get("quantity") is not None:
+                k = (str(r["shipment"]), _nk(r["part"]))
+                shipped[k] = max(shipped.get(k, 0.0), float(r["quantity"]))
+    ordered: dict[tuple, float] = {}
+    if not _usable(customer_id, ["cv_purchase_order_line"]):
+        for r in tables.fetch_dicts(customer_id, "SELECT order_no, part, quantity FROM cv_purchase_order_line "
+                                                 "WHERE coalesce(status, 'open') = 'open'"):
+            if r.get("quantity") is not None:
+                k = (_nk(r.get("order_no")), _nk(r.get("part")))
+                ordered[k] = ordered.get(k, 0.0) + float(r["quantity"])
+    out: dict[str, dict] = {}
+    wanted = {_nk(o): o for o in orders}
+    by_order: dict[str, list[dict]] = {}
+    for r in rows:
+        for ref in re.split(r"[^0-9A-Za-z]+", str(r.get("order_refs") or "")):
+            if _nk(ref) in wanted:
+                by_order.setdefault(_nk(ref), []).append(r)
+    for k, rs in by_order.items():
+        def day(v):
+            try:
+                return date.fromisoformat(str(v)[:10])
+            except ValueError:
+                return None
+        gone = [r for r in rs if day(r.get("etd")) and day(r["etd"]) <= today]
+        pending = [r for r in rs if day(r.get("etd")) and day(r["etd"]) > today]
+        if not gone or pending:
+            continue
+        ships = sorted({str(r["shipment"]) for r in gone if r.get("shipment")})
+        covered = set()
+        for part in set().union(*(parts_of.get(sh, set()) for sh in ships)) if ships else set():
+            qty = [shipped[(sh, part)] for sh in ships if (sh, part) in shipped]
+            need = ordered.get((k, part))
+            if qty and need and sum(qty) + 0.5 < need:
+                continue  # part of it is still at the supplier
+            covered.add(part)
+        out[wanted[k]] = {"shipments": ships, "covered": covered,
+                          "eta": max((str(r.get("eta"))[:10] for r in gone if r.get("eta")), default=None)}
+    return out
+
+
+def mark_handed_over(customer_id: str, findings: list[dict], today: date) -> None:
+    """A late order whose goods all left the supplier is to be watched, not chased."""
+    late = [f for f in findings if f.get("case_type") in LATE_TYPES and f.get("order_no")]
+    info = handed_over(customer_id, [str(f["order_no"]) for f in late], today)
+    for f in late:
+        h = info.get(str(f["order_no"]))
+        parts = {_nk(p) for p in str(f.get("part") or "").split(", ") if p.strip()}
+        if not h or not parts or not parts <= h["covered"]:
+            continue
+        f["handed_over"] = {"shipments": h["shipments"], "eta": h["eta"]}
+        f["summary"] = (f"{f.get('summary') or ''} (already left the supplier on {', '.join(h['shipments'])}"
+                        f"{', arriving ' + h['eta'] if h['eta'] else ''}: the supplier cannot speed this up; watch the "
+                        "arrival and plan around it)").strip()
+
+
+WATCH_NEXT = ("Watch: the goods already left the supplier, so there is nothing to expedite there. On the arrival date "
+              "check the receipt and the stock-out risk; if the arrival slips or a stock-out comes closer, act on that.")
+
+
 def _evidence(f: dict) -> list[dict]:
     items = []
     for part in str(f.get("evidence") or "").split(" || "):
@@ -192,16 +278,38 @@ def _subject(f: dict) -> dict:
     return {k: f[k] for k in ("supplier", "order_no", "part") if f.get(k)}
 
 
+def watch_until(f: dict):
+    """When a watched case next needs a look: the arrival date, else the need date, else tomorrow."""
+    from datetime import timedelta
+
+    from app.core.tools import ToolError
+    from app.runtime import cases
+    eta = (f.get("handed_over") or {}).get("eta")
+    for v in (eta, f.get("due_at")):
+        if not v:
+            continue
+        try:
+            return cases.parse_when(str(v))
+        except ToolError:
+            continue
+    return now() + timedelta(days=1)
+
+
 def _open(customer_id: str, owner: str, f: dict, run_id: str) -> int:
     from app.runtime import cases
+    watch = bool(f.get("handed_over"))
     with session() as s:
         c = Case(customer_id=customer_id, type=f["case_type"], title=str(f["title"])[:300], summary=f.get("summary") or "",
                  evidence=_evidence(f), value_amount=f.get("amount"), value_currency=f.get("currency") or None,
-                 subject=_subject(f), stage="detected", owner_agent_id=owner, created_by=f"detector:{f['detector']}",
-                 next_action="Review the detector's finding: confirm it against the data and documents, then act, or "
-                             "close it as invalid with the reason",
-                 next_action_at=now(), deadline_at=cases.parse_when(f.get("due_at")) if f.get("due_at") else None,
-                 detector_key=f["dedupe_key"], status="open")
+                 subject=_subject(f), stage="awaiting" if watch else "detected", owner_agent_id=owner,
+                 created_by=f"detector:{f['detector']}",
+                 next_action=WATCH_NEXT if watch else (
+                     "Review the detector's finding: confirm it against the data and documents, then act, or close it "
+                     "as invalid with the reason"),
+                 next_action_at=watch_until(f) if watch else now(),
+                 waiting_on="watch" if watch else "", wait_reason=WATCH_NEXT if watch else "",
+                 deadline_at=cases.parse_when(f.get("due_at")) if f.get("due_at") else None,
+                 detector_key=f["dedupe_key"], status="watch" if watch else "open")
         s.add(c)
         s.flush()
         cid = c.id
@@ -235,6 +343,8 @@ async def run(customer_id: str, today: date | None = None) -> dict:
             errors[d.key] = str(e).split("\n")[0][:300]
     value_late_orders(findings, any(d.case_type == SHORTAGE_TYPE and d.key not in skipped and d.key not in errors
                                     for d in dets))
+    drop_order_value(findings)
+    await asyncio.to_thread(mark_handed_over, customer_id, findings, today)
     with session() as s:
         by_key = {c.detector_key: c for c in s.scalars(select(Case).where(
             Case.customer_id == customer_id, Case.detector_key.is_not(None)).order_by(Case.id))}
@@ -281,6 +391,8 @@ def _update(case_id: int, f: dict) -> str:
     "Changed" and "grew" compare with what this detector last reported, not with the case's amount: an owner who
     corrects the amount and closes must not be reopened by the same unchanged finding (D-045)."""
     from app.runtime import cases
+    if f.get("handed_over") and to_watch(case_id, f):
+        return "updated"
     with session() as s:
         c = s.get(Case, case_id)
         reported = [e.get("amount") for e in (c.evidence or [])
@@ -288,7 +400,7 @@ def _update(case_id: int, f: dict) -> str:
         known = bool(reported)
         old = reported[-1] if known else (c.value_amount or 0)
         amount = f.get("amount") or 0
-        none = f.get("amount") is None and f.get("case_type") in LATE_TYPES  # no exposure: no amount (D-060)
+        none = f.get("amount") is None and f.get("case_type") in LATE_TYPES + NO_AMOUNT_TYPES  # no amount (D-060)
         new_deadline = cases.parse_when(f.get("due_at")) if f.get("due_at") else None
         moved = new_deadline is not None and c.deadline_at != new_deadline and c.status not in ("resolved", "dropped")
         if moved:  # e.g. a stock-out day that moved with the plan or a shipment
@@ -327,6 +439,36 @@ def _update(case_id: int, f: dict) -> str:
     return "updated"
 
 
+def to_watch(case_id: int, f: dict) -> bool:
+    """Move an open late-order case to watch once its goods have all left the supplier. False if nothing changed."""
+    from app.runtime import cases
+    from app.runtime.decisions import emit_case
+    with session() as s:
+        c = s.get(Case, case_id)
+        if c is None or c.stage == "closed" or c.waiting_on == "watch":
+            return False
+        h = f["handed_over"]
+        quote = (f"Shipments {', '.join(h['shipments'])} left the supplier"
+                 + (f", arriving {h['eta']}" if h.get("eta") else "") + "; every part of the order is on them.")
+        if any(quote == e.get("quote") for e in (c.evidence or [])):
+            return False
+        c.evidence = list(c.evidence or []) + [{
+            "source": f"detector:{f.get('detector') or 'shipments'}", "at": now().isoformat(), "quote": quote}]
+        if c.waiting_on in ("customer", "decision"):
+            # A person on the customer's side is doing something on it: do not pull the case from under them; tell
+            # the owner, who can set waiting_on "watch" once that is settled.
+            c.next_action = (f"{quote} The supplier can no longer speed this up. Once the open point with the "
+                             f"customer is settled, set waiting_on \"watch\" until the arrival. Before: {c.next_action}")[:2000]
+            c.next_action_at = now()
+        else:
+            c.stage, c.waiting_on, c.wait_reason = "awaiting", "watch", WATCH_NEXT
+            c.next_action, c.next_action_at = WATCH_NEXT, watch_until(f)
+        c.status = cases.derive_status(c.stage, c.waiting_on, c.resolution)
+        owner = c.owner_agent_id
+    emit_case(case_id, owner)
+    return True
+
+
 def _mark_gone(customer_id: str, seen: set[str], ran: dict[str, str]) -> tuple[int, int]:
     """Open detector cases whose finding no longer appears get a note; the owner decides.
 
@@ -362,3 +504,24 @@ def _mark_gone(customer_id: str, seen: set[str], ran: dict[str, str]) -> tuple[i
                                                         f"{REDEFINED_NOTE[0].upper()}{REDEFINED_NOTE[1:]}."}]
                 withdrawn += 1
     return n, withdrawn
+
+
+
+def watch_open(customer_id: str, *, apply: bool = False, today: date | None = None) -> list[dict]:
+    """Open late-order cases opened under an older detector definition are never matched by today's findings, so the
+    run does not check them for departed goods. Check them once. Dry run unless `apply`."""
+    today = today or datetime.now(UTC).date()
+    with session() as s:
+        late = [{"case_id": c.id, "case_type": c.type, "order_no": (c.subject or {}).get("order_no"),
+                 "part": (c.subject or {}).get("part"), "summary": "", "detector": "shipments",
+                 "due_at": c.deadline_at.isoformat() if c.deadline_at else None}
+                for c in s.scalars(select(Case).where(Case.customer_id == customer_id, Case.stage != "closed",
+                                                      Case.type.in_(LATE_TYPES)).order_by(Case.id))
+                if (c.subject or {}).get("order_no")]
+    mark_handed_over(customer_id, late, today)
+    out = [{"case_id": f["case_id"], **f["handed_over"]} for f in late if f.get("handed_over")]
+    if apply:
+        for f in late:
+            if f.get("handed_over"):
+                to_watch(f["case_id"], f)
+    return out

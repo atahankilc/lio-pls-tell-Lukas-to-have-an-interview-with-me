@@ -19,7 +19,7 @@ from app.runtime.models import ActionPolicy, CaseType
 SEEDS = Path(__file__).parent / "seeds"
 
 STAGES = ("detected", "evidenced", "routed", "action_out", "awaiting", "decided", "executing", "verified", "closed")
-WAITING_ON = ("", "supplier", "decision", "customer", "data")
+WAITING_ON = ("", "supplier", "decision", "customer", "data", "watch")  # watch: nothing to do now but see it arrive
 GENERIC_RESOLUTIONS = [
     {"code": "invalid", "label": "The finding was wrong", "proof": "evidence"},
     {"code": "duplicate", "label": "Duplicate of another case", "proof": "case"},
@@ -114,7 +114,7 @@ def derive_status(stage: str, waiting_on: str, resolution: str) -> str:
         return "dropped" if resolution in ("invalid", "duplicate") else "resolved"
     if stage == "awaiting" or waiting_on:
         return {"supplier": "waiting_supplier", "decision": "waiting_approval",
-                "customer": "waiting_customer", "data": "waiting_data"}.get(waiting_on, "open")
+                "customer": "waiting_customer", "data": "waiting_data", "watch": "watch"}.get(waiting_on, "open")
     return "open"
 
 
@@ -132,9 +132,12 @@ def parse_when(value: str | None) -> datetime | None:
     return d
 
 
-def cap_schedule(next_action_at: datetime | None) -> tuple[datetime | None, bool]:
-    """Bring a wake time to at most MAX_WAIT from now. Returns the time and whether it was moved."""
+def cap_schedule(next_action_at: datetime | None, waiting_on: str | None = None) -> tuple[datetime | None, bool]:
+    """Bring a wake time to at most MAX_WAIT from now. Returns the time and whether it was moved. A case only being
+    watched (the goods already left the supplier) sleeps until its own date; mail about it still wakes the owner."""
     limit = now() + MAX_WAIT
+    if waiting_on == "watch":
+        return next_action_at, False
     if next_action_at and next_action_at > limit:
         return limit, True
     return next_action_at, False

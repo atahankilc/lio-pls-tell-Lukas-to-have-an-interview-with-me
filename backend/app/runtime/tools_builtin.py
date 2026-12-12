@@ -130,7 +130,9 @@ class UpdateCaseArgs(BaseModel):
                               "executing | verified. Closing is close_case")
     next_action: str | None = Field(default=None, description="What you do next")
     next_action_at: str | None = Field(default=None, description="ISO time when; this wakes you. At most 30 minutes ahead; later times are brought forward")
-    waiting_on: str | None = Field(default=None, description='"" | supplier | decision | customer | data')
+    waiting_on: str | None = Field(default=None, description='"" | supplier | decision | customer | data | watch '
+                                   '(watch: nothing can be done now, e.g. the goods already left the supplier; the '
+                                   'case sleeps until next_action_at, such as the arrival date)')
     wait_reason: str | None = Field(default=None, description="Why you wait: the date or condition a counterpart gave, in their words")
     deadline_at: str | None = None
     summary: str | None = Field(default=None, description="New summary of the finding (replaces the old one)")
@@ -159,9 +161,9 @@ async def update_case(ctx: ToolContext, args: UpdateCaseArgs) -> str:
             raise ToolError(f"case #{c.id} is owned by {c.owner_agent_id}; only the owner writes to it")
         nxt = cases.parse_when(args.next_action_at) if args.next_action_at else None
         reason = args.wait_reason if args.wait_reason is not None else (c.wait_reason if nxt is None else "")
-        nxt, capped = cases.cap_schedule(nxt)
         stage = args.stage or c.stage
         waiting = args.waiting_on if args.waiting_on is not None else c.waiting_on
+        nxt, capped = cases.cap_schedule(nxt, waiting)
         if stage == "awaiting" and (not waiting or not (nxt or c.next_action_at)):
             raise ToolError("awaiting needs waiting_on and next_action_at (when you follow up)")
         if stage != "awaiting" and args.waiting_on is None and args.stage:

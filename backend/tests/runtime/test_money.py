@@ -65,3 +65,32 @@ async def test_cases_closed_on_our_notice_alone_are_reopened(world):  # noqa: F8
         assert c.evidence[-1]["source"] == "reopened:D-060" and "mail #9" in c.evidence[-1]["quote"]
         assert held.stage == "closed"  # rejecting an increase brings nothing back; it stays closed
     assert money.reopen_unrecovered("testco") == []
+
+
+async def test_open_cases_are_revalued_from_the_latest_shortages(world):  # noqa: F811
+    from app.core.db import session
+    from app.detect.models import DetectorFinding
+    from app.detect.revalue import revalue_open
+    agent, _ = world
+    with session() as s:
+        late = [Case(customer_id="testco", type="late_or_unconfirmed_order", title=f"Order {o} late", summary="s",
+                     stage="awaiting", status="open", owner_agent_id=agent.id, value_amount=v, value_currency="CNY",
+                     subject={"order_no": o, "part": p}) for o, p, v in (("A", "P-1", 900.0), ("B", "P-1", 100.0))]
+        terms = Case(customer_id="testco", type="terms_mismatch", title="Incoterm", summary="s", stage="awaiting",
+                     status="open", owner_agent_id=agent.id, value_amount=5000.0, value_currency="USD")
+        s.add_all([*late, terms, DetectorFinding(
+            customer_id="testco", run_id="r1", detector="stockout_projection", dedupe_key="stockout:p1",
+            amount=300.0, currency="EUR",
+            data={"case_type": "stock_shortage", "part": "P-1", "amount": 300.0, "currency": "EUR",
+                  "title": "P-1 runs out"})])
+        s.flush()
+        ids = [c.id for c in late] + [terms.id]
+    assert len(revalue_open("testco")) == 3
+    with session() as s:
+        assert s.get(Case, ids[0]).value_amount == 900.0  # dry run
+    revalue_open("testco", apply=True)
+    with session() as s:
+        a, b, t = (s.get(Case, i) for i in ids)
+        assert (a.value_amount, a.value_currency) == (300.0, "EUR") and b.value_amount is None and t.value_amount is None
+        assert a.evidence[-1]["source"] == "revalued:D-060" and "900.00 CNY" in a.evidence[-1]["quote"]
+    assert revalue_open("testco") == []  # done once

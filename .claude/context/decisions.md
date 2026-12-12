@@ -626,3 +626,16 @@ committed by the main session:
 - A late order's amount is its exposure (the projected stock-out shortfall of its parts), not the order value.
 - Plan panel: cases by state (being worked; waiting on customer, supplier or data; to watch; closed by supplier
   evidence, our position, decision, do nothing, dropped). "Recovered, supplier confirmed" shows only when above zero.
+
+## D-061: A late order whose goods already left the supplier is watched, not chased
+
+User, Sat 12 Dec ~20:20 ("1, 2 ve 3 ü yap"; item 3: ask "can this still be recovered?" before chasing), and
+"bir şeye bağlı yada izlenmesi gereken caselar" for the plan. The detector run now reads the shipment data: an order
+whose every part is on shipments that departed (ETD on or before today), with none still to depart and the shipped
+quantity covering the open quantity where the data states it, is marked handed over. Such a finding opens as a case
+in the new waiting state `watch`, sleeping until the arrival date (the 10-minute wait cap does not apply to it); an
+open case moves to `watch` too, except while it waits on a person at the customer (then the owner is told, and sets
+`watch` once that is settled). Shipments that name no part do not count as covering one (no guessing). New
+terms-mismatch findings carry no amount (a difference in terms is not money at risk until someone prices it). The
+one-off revaluation of open cases from D-060 lives in `detect/revalue.py` ("Uygulamada kalan işler", applied
+20:4x on 12 cases).

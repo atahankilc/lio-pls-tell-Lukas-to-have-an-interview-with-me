@@ -26,6 +26,7 @@ const STATUS_LABEL: Record<string, string> = {
   waiting_approval: "Waiting on a decision",
   waiting_decision: "Waiting on a decision",
   waiting_data: "Waiting on data",
+  watch: "To watch",
   resolved: "Resolved",
   dropped: "Dropped",
 };
