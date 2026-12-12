@@ -73,7 +73,7 @@ class ReplyEmailArgs(BaseModel):
     body: str = Field(description="Plain text reply. No signature: it is added for you")
     intent: str = Field(default="reply", description="reply when you only answer what they asked; otherwise what the "
                         "mail does: " + autonomy.INTENT_HELP)
-    case_id: int | None = Field(default=None, description="The case this is about, if the thread is not linked yet")
+    case_id: int | None = Field(default=None, description="The case this is about, if the thread is not linked yet, or if the thread's own case is closed and this open case carries the matter on")
     offer: OfferArg | None = Field(default=None, description=OFFER_HELP)
 
 

@@ -675,3 +675,15 @@ def test_a_late_delivery_penalty_can_end_with_rights_reserved():
         (cases.SEEDS / "case_types.json").read_text())["types"]}
     codes = {r["code"]: r["proof"] for r in types["late_delivery_penalty"]["resolutions"]}
     assert codes.get("rights_reserved") == "decision"
+
+
+async def test_an_open_case_carries_on_a_thread_whose_case_is_closed(world):
+    """A supplier thread opened under a case later closed as a duplicate belongs to the surviving case when its
+    owner names it; an open thread case is never taken over."""
+    agent, _ = world
+    old, new = await open_case(agent), await open_case(agent, title="Same caps, surviving case")
+    assert service.thread_case(old, new) == old  # both open: the thread's own case wins
+    with session() as s:
+        s.get(Case, old).stage = "closed"
+    assert service.thread_case(old, new) == new
+    assert service.thread_case(None, new) == new and service.thread_case(old, None) == old

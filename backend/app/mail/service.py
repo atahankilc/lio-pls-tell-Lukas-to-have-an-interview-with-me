@@ -568,6 +568,17 @@ async def send_email(*, agent_id: str, customer_id: str | None, to: str, subject
     return t, m
 
 
+def thread_case(thread_case_id: int | None, named: int | None) -> int | None:
+    """The case a reply belongs to: the thread's own, unless it is closed and the agent names an open case."""
+    if not thread_case_id or not named or named == thread_case_id:
+        return thread_case_id or named
+    with session() as s:
+        own, other = s.get(Case, thread_case_id), s.get(Case, named)
+        if own is not None and own.stage == "closed" and other is not None and other.stage != "closed":
+            return named
+    return thread_case_id
+
+
 async def reply_email(*, agent_id: str, thread_id: int, body: str, intent: str = "reply", case_id: int | None = None,
                       approved: bool = False, offer: dict | None = None) -> tuple[MailThread, MailMessage] | MailDraft:
     if not body.strip():
@@ -589,19 +600,21 @@ async def reply_email(*, agent_id: str, thread_id: int, body: str, intent: str =
     customer, agent = _customer_and_agent(t.customer_id, agent_id)
     text = compose(body, agent, customer)
     subject = t.subject if norm_subject(t.subject) != t.subject.lower() else f"Re: {t.subject}"
+    # the thread's own case wins: a reply belongs to what the thread is about, not to the case at hand; unless that
+    # case is closed and an open one carries the matter on (a duplicate closed, the work moved to the surviving case)
+    case = thread_case(t.case_id, case_id)
     if not approved:
-        # the thread's own case wins: a reply belongs to what the thread is about, not to the case at hand
-        await _gate(agent_id=agent_id, customer_id=t.customer_id, case_id=t.case_id or case_id, thread_id=t.id,
+        await _gate(agent_id=agent_id, customer_id=t.customer_id, case_id=case, thread_id=t.id,
                     intent=intent, party_kind=t.kind, to_address=t.counterpart_address, to_name=t.counterpart_name,
                     subject=subject, body=body, thread_intent=t.intent if intent == "reply" else "",
                     thread_text=_thread_text(t.id), **({"offer": offer} if offer else {}))
     if not approved and held(intent, t.customer_id, thread_intent=t.intent, offer=bool(offer),
-                             case_id=t.case_id or case_id, party_kind=t.kind, party_key=(t.party_key or "").lower(),
+                             case_id=case, party_kind=t.kind, party_key=(t.party_key or "").lower(),
                              to_address=t.counterpart_address, agent_id=agent_id):
         check_no_pending_draft(t.counterpart_address, thread_id=t.id)
         return _draft(MailDraft(op="reply", intent=intent, agent_id=agent_id, customer_id=t.customer_id, thread_id=t.id,
                                 to_address=t.counterpart_address, to_name=t.counterpart_name, party_kind=t.kind,
-                                party_key=t.party_key, case_id=t.case_id, subject=subject, body=body.rstrip(),
+                                party_key=t.party_key, case_id=case, subject=subject, body=body.rstrip(),
                                 text=text, offer=bool(offer)), t.place_id)
 
     ref = None
@@ -617,8 +630,8 @@ async def reply_email(*, agent_id: str, thread_id: int, body: str, intent: str =
         t.updated_at = now()
         if intent != "reply":
             t.intent = intent
-        if case_id and not t.case_id:
-            t.case_id = case_id
+        if case and t.case_id != case:
+            t.case_id = case
         if ref and not t.provider_thread_id:
             t.provider_thread_id = ref.thread_id
         if not t.owner_agent_id:
