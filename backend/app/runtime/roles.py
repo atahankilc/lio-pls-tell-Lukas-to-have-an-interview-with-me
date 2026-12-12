@@ -107,6 +107,27 @@ def sync_account_leads() -> list[str]:
     return changed
 
 
+def sync_case_owners() -> list[str]:
+    """Bring hired supplier case owners in line with their role template, as sync_account_leads does for leads."""
+    meta, body = load(CASE_OWNER)
+    changed = []
+    with session() as s:
+        owners = [(a.id, (a.scope or {}).get("customer"), (a.scope or {}).get("supplier")) for a in s.scalars(
+            select(Agent).where(Agent.role == CASE_OWNER, Agent.status == "active"))]
+        names = {c.id: c.name for c in s.scalars(select(Customer))}
+    for aid, cid, sup in owners:
+        if cid not in names or not sup:
+            continue
+        want = {"system_prompt": body.format(customer_name=names[cid], customer_id=cid, supplier=str(sup).upper()),
+                "tools": list(meta.get("tools", [])), "tier": meta.get("tier", "mid"), "max_steps": meta.get("max_steps")}
+        try:
+            registry.update_agent(aid, want, by="system", reason=f"role template {CASE_OWNER}@{template_version(CASE_OWNER)}")
+            changed.append(aid)
+        except ValueError:
+            continue
+    return changed
+
+
 def ensure_account_leads() -> list[str]:
     with session() as s:
         ids = list(s.scalars(select(Customer.id)))

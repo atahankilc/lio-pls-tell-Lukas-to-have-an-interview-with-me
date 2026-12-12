@@ -30,6 +30,7 @@ def startup() -> None:
     if not settings.mock_world:
         roles.ensure_account_leads()
         roles.sync_account_leads()
+        roles.sync_case_owners()
     scheduler.startup()
     if not settings.mock_world:
         import asyncio
