@@ -440,3 +440,7 @@ risk is not billed per event; (3) time is pitched as capacity ("the next buyer y
 hire"), not as a cost cut; (4) tiers carry a supplier limit (25 / 75 / 250), whichever limit is reached
 first sets the tier; (5) a 12-month contract follows the pilot; the scan runs on read-only exports.
 Industry figures are presented as estimates. User: "evet dokümana işle ve pushla".
+
+## D-047: No sourcing of new suppliers in the offer (Sat 12 Dec; user)
+The product does not scout or source new suppliers. The Scale tier is everything in Growth for larger
+plants (higher spend and supplier limits), not Growth plus sourcing. Corrects D-046's tier table.

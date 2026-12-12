@@ -102,7 +102,7 @@ back.**
    |---|---|---|---|---|---|
    | Starter | up to EUR 20M | up to 25 | EUR 2,000 | EUR 24k | Contract Guard: contracts, prices, receipts, penalties, renewals |
    | Growth | EUR 20–75M | up to 75 | EUR 4,500 | EUR 54k | Starter plus Negotiator and **Shortage Radar** (line risk) |
-   | Scale | EUR 75–200M | up to 250 | EUR 8,000 | EUR 96k | Growth plus sourcing of new suppliers |
+   | Scale | EUR 75–200M | up to 250 | EUR 8,000 | EUR 96k | Everything in Growth, for larger plants |
    | Enterprise | above EUR 200M | more than 250 | custom | custom | |
 
    Covers continuous monitoring and the case work: contract and price checks, supplier
