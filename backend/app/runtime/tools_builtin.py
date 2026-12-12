@@ -209,6 +209,8 @@ class CloseCaseArgs(BaseModel):
     summary: str = Field(description="The outcome in one or two sentences the customer understands")
     evidence: list[ProofItem] = Field(default_factory=list, description="What shows the outcome")
     duplicate_of: int | None = None
+    agreed_unit_price: float | None = Field(default=None, description="Price cases closed as negotiated: the unit price "
+                                            "the supplier agreed to, in the notice's currency and price unit")
 
 
 @tool("close_case", "Close a case with a resolution of its type. Resolutions that close by decision need a decision "
@@ -225,6 +227,10 @@ async def close_case(ctx: ToolContext, args: CloseCaseArgs) -> str:
         raise ToolError(f"case #{c.id} is owned by {c.owner_agent_id}; only the owner closes it")
     proof = cases.check_proof(c, args.resolution.strip(), {"evidence": [e.model_dump() for e in args.evidence],
                                                           "duplicate_of": args.duplicate_of})
+    from app.detect.negotiation import close_saving
+    saving = close_saving(c, args.resolution.strip(), args.agreed_unit_price)
+    if saving:
+        proof = {**proof, "saving": saving}
     with session() as s:
         c = s.get(Case, args.case_id)
         c.stage, c.resolution, c.closing_proof, c.closed_at = "closed", args.resolution.strip(), proof, now()
@@ -328,9 +334,18 @@ async def propose_case_type(ctx: ToolContext, args: ProposeCaseTypeArgs) -> str:
 
 # ---------- decisions: asked by mail, recorded from the reply ----------
 
+class PriceArg(BaseModel):
+    part: str = Field(description="The part, as in the case")
+    unit_price: float = Field(description="The price per price unit")
+    currency: str
+    price_unit: float = Field(default=1, description="Units the price is for (1, 100, 1000)")
+
+
 class OptionArg(BaseModel):
     action: str = Field(description="Something our agents can carry out after the reply, e.g. 'Reject the increase citing clause 7'")
     effect: str = Field(description="What it means in money, days or risk")
+    price_ceiling: PriceArg | None = Field(default=None, description="For a price negotiation: the highest price this "
+                                           "option lets us agree to. Offers to the supplier are checked against it")
 
 
 class RequestDecisionArgs(BaseModel):
@@ -357,7 +372,7 @@ class RequestDecisionArgs(BaseModel):
 async def request_decision(ctx: ToolContext, args: RequestDecisionArgs) -> str:
     return await decisions.request(agent_id=ctx.agent_id, case_id=args.case_id, decider_name=args.decider_name,
                                    decider_address=args.decider_address, basis=args.basis, topic=args.topic,
-                                   options=[o.model_dump() for o in args.options],
+                                   options=[o.model_dump(exclude_none=True) for o in args.options],
                                    do_nothing_effect=args.do_nothing_effect, recommended=args.recommended,
                                    why_now=args.why_now, after_reply=args.after_reply,
                                    evidence=[e.model_dump() for e in args.evidence], due_at=args.due_at)
@@ -368,13 +383,16 @@ class RecordDecisionArgs(BaseModel):
     option: str = Field(description="The letter they chose, or 'redirect' if they named someone else who decides")
     email_id: int = Field(description="The id of their reply email (given in the wake message)")
     quote: str = Field(description="Their words, copied exactly from that email")
+    price_ceiling: PriceArg | None = Field(default=None, description="Only when the decider named their own highest "
+                                           "price in the reply: that figure, which then binds our offers")
 
 
 @tool("record_decision", "Record the decision a person at the customer made in their reply to a decision request. "
       "Only what they wrote counts: the quote must be in their email.", RecordDecisionArgs, mutating=True)
 async def record_decision(ctx: ToolContext, args: RecordDecisionArgs) -> str:
     return decisions.record(agent_id=ctx.agent_id, approval_id=args.approval_id, option=args.option,
-                            email_id=args.email_id, quote=args.quote)
+                            email_id=args.email_id, quote=args.quote,
+                            price_ceiling=args.price_ceiling.model_dump() if args.price_ceiling else None)
 
 
 # ---------- own schedule ----------

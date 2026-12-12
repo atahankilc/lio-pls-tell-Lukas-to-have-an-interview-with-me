@@ -105,7 +105,8 @@ async def request(*, agent_id: str, case_id: int, decider_name: str, decider_add
     due = cases.parse_when(due_at)
     if due is None or due <= now():
         raise ToolError("due_at must be a future date or time")
-    opts = [{"key": KEYS[i], "action": o["action"].strip(), "effect": o["effect"].strip()} for i, o in enumerate(options)]
+    opts = [{"key": KEYS[i], "action": o["action"].strip(), "effect": o["effect"].strip(),
+             **({"price_ceiling": o["price_ceiling"]} if o.get("price_ceiling") else {})} for i, o in enumerate(options)]
     opts.append({"key": KEYS[len(opts)], "action": "Do nothing", "effect": do_nothing_effect.strip()})
     recommended = recommended.strip().upper()
     if recommended not in [o["key"] for o in opts]:
@@ -302,7 +303,33 @@ def _norm(t: str) -> str:
     return re.sub(r"\s+", " ", t or "").strip().lower()
 
 
-def record(*, agent_id: str, approval_id: int, option: str, email_id: int, quote: str) -> str:
+def price_figures(v) -> set[str]:
+    """The ways a price can be written in a mail: 2.4, 2.40, 2,40 (D-043)."""
+    try:
+        v = float(v)
+    except (TypeError, ValueError):
+        return set()
+    out = {f"{v:g}", f"{v:.2f}", f"{v:.3f}".rstrip("0")}
+    return out | {s.replace(".", ",") for s in out}
+
+
+def figure_in(text: str, v) -> bool:
+    """The price is written in the text as a number of its own (2.40 does not match inside 12.40)."""
+    return any(re.search(rf"(?<![0-9.,]){re.escape(f)}(?![0-9])", text or "") for f in price_figures(v))
+
+
+def mandate(case_id: int | None) -> dict | None:
+    """The price ceiling of the decided option on a case: {part, unit_price, currency, price_unit}, or None."""
+    from app.runtime.autonomy import decided_decision
+    a = decided_decision(case_id)
+    if a is None:
+        return None
+    opt = next((o for o in a.options or [] if o.get("key") == a.chosen), None)
+    return (opt or {}).get("price_ceiling") or None
+
+
+def record(*, agent_id: str, approval_id: int, option: str, email_id: int, quote: str,
+           price_ceiling: dict | None = None) -> str:
     from app.mail.models import MailMessage
     with session() as s:
         a = s.get(Approval, approval_id)
@@ -325,8 +352,14 @@ def record(*, agent_id: str, approval_id: int, option: str, email_id: int, quote
         status, chosen = "decided", option.upper()
     else:
         raise ToolError(f"option must be one of {keys} or 'redirect'")
+    if price_ceiling and status == "decided":  # the decider's own figure must be in their reply (D-043)
+        figure = price_ceiling.get("unit_price")
+        if not figure_in(_norm(m.text), figure):
+            raise ToolError(f"price_ceiling {figure} is not in the decider's reply. Record only a figure they wrote.")
     with session() as s:
         a = s.get(Approval, approval_id)
+        if price_ceiling and status == "decided":
+            a.options = [{**o, "price_ceiling": price_ceiling} if o["key"] == chosen else o for o in a.options]
         a.status, a.chosen, a.answer = status, chosen, quote.strip()
         a.decided_by, a.decision_email_id, a.decided_at = m.from_address, email_id, now()
         c = s.get(Case, a.case_id)

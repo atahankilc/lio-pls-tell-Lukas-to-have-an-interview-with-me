@@ -5,7 +5,7 @@ import asyncio
 import logging
 import os
 
-from app.detect import models, workers  # noqa: F401  (tables, the spawn_workers tool)
+from app.detect import models, negotiation, workers  # noqa: F401  (tables; the spawn_workers and price_position tools)
 from app.detect.api import router  # noqa: F401
 
 log = logging.getLogger("detect")

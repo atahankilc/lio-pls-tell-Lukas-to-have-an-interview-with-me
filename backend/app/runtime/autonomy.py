@@ -61,6 +61,33 @@ def decided_decision(case_id: int | None) -> Approval | None:
                          .order_by(Approval.id.desc())).first()
 
 
+def mandate_problem(case_id: int | None, offer: dict, body: str) -> str | None:
+    """Why an offer to a supplier is outside the decider's mandate, or None when it is within it (D-043)."""
+    import re
+
+    from app.runtime.decisions import figure_in, mandate
+    ceiling = mandate(case_id)
+    if ceiling is None:
+        return ("An offer needs the price ceiling the customer's decider approved. This case has no decided option "
+                "with a price_ceiling: send request_decision with price_ceiling on the options, and record the reply "
+                "with record_decision first.")
+    norm = lambda v: re.sub(r"[^0-9a-z]", "", str(v or "").lower())  # noqa: E731
+    quoted = (f"{ceiling.get('unit_price')} {ceiling.get('currency')} per {ceiling.get('price_unit') or 1} for "
+              f"{ceiling.get('part')}")
+    if norm(offer.get("part")) != norm(ceiling.get("part")):
+        return f"The mandate covers {ceiling.get('part')}, not {offer.get('part')}. The mandate: {quoted}."
+    if norm(offer.get("currency")) != norm(ceiling.get("currency")):
+        return f"The offer is in {offer.get('currency')}, the mandate in {ceiling.get('currency')}. The mandate: {quoted}."
+    per = lambda x: float(x.get("unit_price")) / float(x.get("price_unit") or 1)  # noqa: E731
+    if per(offer) > per(ceiling) + 1e-9:
+        return (f"The offer {offer.get('unit_price')} {offer.get('currency')} per {offer.get('price_unit') or 1} is above "
+                f"the mandate. The mandate: {quoted}. Offer at or below it, or ask the decider again.")
+    text = re.sub(r"\s+", " ", body or "").lower()
+    if not figure_in(text, offer.get("unit_price")):
+        return f"The body does not state the offered price {offer.get('unit_price')}. Write the figure you declare."
+    return None
+
+
 def _record(**kw) -> None:
     with session() as s:
         s.add(MailCheck(**kw))
@@ -82,7 +109,8 @@ def _record(**kw) -> None:
 
 async def gate(*, agent_id: str, customer_id: str | None, case_id: int | None, thread_id: int | None, intent: str,
                party_kind: str, to_address: str, to_name: str, subject: str, body: str,
-               thread_intent: str = "", thread_text: str = "", via_decision_request: bool = False) -> int:
+               thread_intent: str = "", thread_text: str = "", via_decision_request: bool = False,
+               offer: dict | None = None) -> int:
     """Raise Refused or return the tier the mail was cleared at."""
     intent = (intent or "").strip().lower()
     base = dict(agent_id=agent_id, customer_id=customer_id, case_id=case_id, thread_id=thread_id, intent=intent or "?",
@@ -110,6 +138,10 @@ async def gate(*, agent_id: str, customer_id: str | None, case_id: int | None, t
         if decision is None:
             refuse("A commitment carries out a decision of the customer's decider. This case has no recorded decision: "
                    "send request_decision, and record the reply with record_decision first.", 2)
+    if offer:  # a price offer goes out only within the decider's mandate (D-043), before any other check
+        problem = mandate_problem(case_id, offer, body)
+        if problem:
+            refuse(problem, tier)
     if tier == 0:
         _record(**base, tier=0, stage="hard", verdict="pass", reasons="")
         return 0

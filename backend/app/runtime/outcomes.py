@@ -17,6 +17,17 @@ def _by_currency(cases) -> dict[str, float]:
             out[cur] = round(out.get(cur, 0.0) + float(c.value_amount), 2)
     return out
 
+def _savings(cases) -> dict[str, float]:
+    """Negotiation savings a year of closed price cases, per currency (D-043)."""
+    out: dict[str, float] = {}
+    for c in cases:
+        sv = (c.closing_proof or {}).get("saving") if c.stage == "closed" else None
+        if sv and sv.get("amount") is not None:
+            cur = sv.get("currency") or "?"
+            out[cur] = round(out.get(cur, 0.0) + float(sv["amount"]), 2)
+    return out
+
+
 def _minutes(a, b) -> float:
     return round((b - a).total_seconds() / 60, 1)
 
@@ -100,6 +111,7 @@ def report(customer_id: str | None = None, since: str | None = None) -> dict:
             "money_at_stake_open": _by_currency(c for c in cs if c.stage != "closed"),
             "money_closed": _by_currency(c for c in cs if c.stage == "closed"
                                          and c.resolution not in ("invalid", "duplicate")),
+            "negotiation_saving_per_year": _savings(cs),
         },
         "decision_requests": {
             "created": len(aps), "sent": len(sent), "answered": sum(1 for a in sent if answered(a)),

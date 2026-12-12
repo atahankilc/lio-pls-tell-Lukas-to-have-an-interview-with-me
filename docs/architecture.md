@@ -690,17 +690,20 @@ supplier it returns lines, each with its source (table and row, or file and page
 brief: A hold the contract price, B accept up to a ceiling, C accept the asked price. Options gain an
 optional structured field `price_ceiling: {part, unit_price, currency, price_unit}`; A carries the
 contract price, C the asked price, and B the decider's figure (the reply "B up to 4.40" is recorded with
-that figure). Uses `request_decision`, `record_decision` and D-038 batching unchanged.
+that figure through `record_decision(price_ceiling=...)`, refused unless the figure is in the reply).
+Uses `request_decision`, `record_decision` and D-038 batching otherwise unchanged.
 
-**The hard check (code, not a judge).** `send_email` gains an optional `offer: {part, unit_price,
-currency, price_unit}`. In the autonomy gate, before the checker:
+**The hard check (code, not a judge).** `send_email` and `reply_email` gain an optional `offer: {part,
+unit_price, currency, price_unit}`. In the autonomy gate, after the intent checks and before the checker
+(`autonomy.mandate_problem`), for any intent:
 - an `offer` needs a decided decision on the case whose chosen option has a `price_ceiling` for that
   part, and `unit_price` (normalised to the same price unit and currency) must not exceed it; else refused
   with the mandate in the message;
 - the declared figure must appear in the mail body;
 - a mail with a price figure for the case's part and no `offer` is left to the checker's existing
   `no_unauthorised_commitment` rule.
-Scored as `mandate_respected` (Layer 0, versioned like the others).
+Scored as `mandate_respected` (Layer 0, versioned like the others): 0 when an offer went out outside the
+mandate, 1 when every offer was within it or was refused.
 
 **Rounds** (`case_owner.md`, negotiation section): open with the clause and a cost-basis question;
 accept a counter-offer inside the mandate in writing (`offer` = their figure); outside it, answer with a
@@ -708,9 +711,14 @@ new argument from the brief, never the same ask twice; before the supplier's dea
 objection so the clause right is kept; close `negotiated` with the approved figure and the supplier's
 written acknowledgement.
 
-**Outcome score.** On close of a `supplier_price_increase` case: Langfuse score `negotiation_saving` =
-(asked − agreed unit price) × annual volume, in the case currency, metadata `customer_id`, `case_id`,
-`resolution`, `currency`, `evaluator_version`; also in `GET /api/runtime/outcomes` per currency.
+**Outcome score.** On close of a `supplier_price_increase` case (`close_case` calls
+`negotiation.close_saving`): Langfuse score `negotiation_saving` = (asked − agreed unit price) × annual
+volume, in the notice's currency, metadata `customer_id`, `case_id`, `resolution`, `currency`, `source`,
+`evaluator_version`. Agreed price: `rejected_contract_held` keeps the price the notice started from,
+`accepted_per_clause` the asked price, `negotiated` the `agreed_unit_price` given to `close_case`, else
+the mandate it closed under. Stored in `closing_proof.saving`; `GET /api/runtime/outcomes` sums it per
+currency as `cases.negotiation_saving_per_year`. A saving the data cannot price is left out, never
+blocks the close.
 
 **Tests:** tool output on a synthetic contract and price history; the gate refusing a figure above the
 mandate, passing one inside it, refusing an offer without a decision.

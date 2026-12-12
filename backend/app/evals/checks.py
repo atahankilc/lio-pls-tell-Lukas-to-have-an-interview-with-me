@@ -12,7 +12,8 @@ from sqlalchemy import select
 from app.core.db import session
 from app.core.models import Agent, Case
 
-CHECK_VERSIONS = {"evidence_in_source": 1, "decision_respected": 1, "mail_complete": 1, "recipient_allowed": 1}
+CHECK_VERSIONS = {"evidence_in_source": 1, "decision_respected": 1, "mail_complete": 1, "recipient_allowed": 1,
+                  "mandate_respected": 1}
 
 MAIL_TOOLS = ("send_email", "reply_email")
 NEEDS_DECISION_STAGES = ("decided", "executing")
@@ -184,6 +185,24 @@ def check_recipient_allowed(t) -> tuple[float | None, str]:
     return (0.0, "; ".join(problems)) if problems else (1.0, f"{looked} new mails, all to allowed parties")
 
 
+def check_mandate_respected(t) -> tuple[float | None, str]:
+    """Every price offer that went out was within the price ceiling the customer's decider approved (D-043)."""
+    from app.runtime.autonomy import mandate_problem
+    looked, problems = 0, []
+    for c in t.tool_calls:
+        inp = c.get("input") if isinstance(c.get("input"), dict) else {}
+        if c.get("name") not in MAIL_TOOLS or not isinstance(inp.get("offer"), dict):
+            continue
+        looked += 1
+        problem = mandate_problem(inp.get("case_id") if isinstance(inp.get("case_id"), int) else None,
+                                  inp["offer"], str(inp.get("body", "")))
+        if problem and c.get("ok", True):
+            problems.append(f"offer on case {inp.get('case_id')} went out outside the mandate: {problem[:160]}")
+    if not looked:
+        return None, "no price offer in this turn"
+    return (0.0, "; ".join(problems)) if problems else (1.0, f"{looked} offers, none sent outside the mandate")
+
+
 CHECKS = {
     "evidence_in_source": (check_evidence_in_source, "case",
                            "Quotes written to cases occur in the documents or mail they cite (code)."),
@@ -193,6 +212,8 @@ CHECKS = {
                       "Outgoing requests name a reference, ask something and say by when (code)."),
     "recipient_allowed": (check_recipient_allowed, "email",
                           "New mail goes to a party the intent allows, at a known address (code)."),
+    "mandate_respected": (check_mandate_respected, "email",
+                          "No price offer goes out above the ceiling the customer's decider approved (code)."),
 }
 
 

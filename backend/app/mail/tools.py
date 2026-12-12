@@ -19,6 +19,18 @@ def _queued(d: MailDraft) -> str:
 
 
 
+class OfferArg(BaseModel):
+    part: str = Field(description="The part, as in the case")
+    unit_price: float = Field(description="The price we offer or accept, per price unit; write the same figure in the body")
+    currency: str
+    price_unit: float = Field(default=1, description="Units the price is for (1, 100, 1000)")
+
+
+OFFER_HELP = ("Only in a price negotiation: the price this mail offers or accepts. It must be within the price ceiling "
+              "the customer's decider approved on the case (request_decision with price_ceiling); a mail that names "
+              "a price without declaring it here is a mail without an offer")
+
+
 class SendEmailArgs(BaseModel):
     to: str = Field(description="Recipient address, exactly as it appears in the customer's data. Never guess one")
     subject: str = Field(description="Specific subject line; name the order, contract or part it is about")
@@ -30,6 +42,7 @@ class SendEmailArgs(BaseModel):
                                        "customer's data. Use the same key every time")
     intent: str = Field(description="What this mail does: " + autonomy.INTENT_HELP)
     case_id: int | None = Field(default=None, description="The case this is about, if any")
+    offer: OfferArg | None = Field(default=None, description=OFFER_HELP)
 
 
 @tool("send_email", "Start a new email conversation with a person at a supplier or on the customer's staff. You write "
@@ -43,7 +56,8 @@ async def send_email(ctx: ToolContext, args: SendEmailArgs) -> str:
         res = await service.send_email(
             agent_id=ctx.agent_id, customer_id=ctx.customer_id, to=args.to, subject=args.subject, body=args.body,
             to_name=args.to_name, party_kind=args.party_kind, party_key=args.party_key, intent=args.intent,
-            case_id=args.case_id if args.case_id is not None else ctx.case_id)
+            case_id=args.case_id if args.case_id is not None else ctx.case_id,
+            **({"offer": args.offer.model_dump()} if args.offer else {}))
     except (service.MailRefused, MailProviderError) as e:
         raise ToolError(str(e)) from e
     if isinstance(res, MailDraft):
@@ -59,6 +73,7 @@ class ReplyEmailArgs(BaseModel):
     intent: str = Field(default="reply", description="reply when you only answer what they asked; otherwise what the "
                         "mail does: " + autonomy.INTENT_HELP)
     case_id: int | None = Field(default=None, description="The case this is about, if the thread is not linked yet")
+    offer: OfferArg | None = Field(default=None, description=OFFER_HELP)
 
 
 @tool("reply_email", "Reply inside an existing email thread. The other side sees it as part of the same conversation.",
@@ -66,7 +81,8 @@ class ReplyEmailArgs(BaseModel):
 async def reply_email(ctx: ToolContext, args: ReplyEmailArgs) -> str:
     try:
         res = await service.reply_email(agent_id=ctx.agent_id, thread_id=args.thread_id, body=args.body,
-                                        intent=args.intent, case_id=args.case_id or ctx.case_id)
+                                        intent=args.intent, case_id=args.case_id or ctx.case_id,
+                                        **({"offer": args.offer.model_dump()} if args.offer else {}))
     except (service.MailRefused, MailProviderError) as e:
         raise ToolError(str(e)) from e
     if isinstance(res, MailDraft):

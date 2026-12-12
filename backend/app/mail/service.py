@@ -498,7 +498,7 @@ async def send_email(*, agent_id: str, customer_id: str | None, to: str, subject
                      party_kind: str, party_key: str, case_id: int | None = None,
                      signature_text: str | None = None, intent: str = "info_request",
                      via_decision_request: bool = False, prechecked: bool = False,
-                     approved: bool = False) -> tuple[MailThread, MailMessage] | MailDraft:
+                     approved: bool = False, offer: dict | None = None) -> tuple[MailThread, MailMessage] | MailDraft:
     """Start a thread. Raises MailRefused when a guard rail says no.
 
     When real sends need a human's approval and `approved` is not set, the mail is
@@ -523,7 +523,7 @@ async def send_email(*, agent_id: str, customer_id: str | None, to: str, subject
     if not approved and not prechecked:  # prechecked: a decision list whose items each passed the check (D-038)
         await _gate(agent_id=agent_id, customer_id=customer_id, case_id=case_id, thread_id=None, intent=intent,
                     party_kind=party_kind, to_address=addr, to_name=to_name, subject=subject, body=body,
-                    via_decision_request=via_decision_request)
+                    via_decision_request=via_decision_request, **({"offer": offer} if offer else {}))
     if needs_review(agent) and not approved:
         check_no_pending_draft(addr)
         return _draft(MailDraft(op="send", intent=intent, agent_id=agent_id, customer_id=customer_id, to_address=addr,
@@ -556,7 +556,7 @@ async def send_email(*, agent_id: str, customer_id: str | None, to: str, subject
 
 
 async def reply_email(*, agent_id: str, thread_id: int, body: str, intent: str = "reply", case_id: int | None = None,
-                      approved: bool = False) -> tuple[MailThread, MailMessage] | MailDraft:
+                      approved: bool = False, offer: dict | None = None) -> tuple[MailThread, MailMessage] | MailDraft:
     if not body.strip():
         raise MailRefused("The body is empty.")
     with session() as s:
@@ -581,7 +581,7 @@ async def reply_email(*, agent_id: str, thread_id: int, body: str, intent: str =
         await _gate(agent_id=agent_id, customer_id=t.customer_id, case_id=t.case_id or case_id, thread_id=t.id,
                     intent=intent, party_kind=t.kind, to_address=t.counterpart_address, to_name=t.counterpart_name,
                     subject=subject, body=body, thread_intent=t.intent if intent == "reply" else "",
-                    thread_text=_thread_text(t.id))
+                    thread_text=_thread_text(t.id), **({"offer": offer} if offer else {}))
     if needs_review(agent) and not approved:
         check_no_pending_draft(t.counterpart_address, thread_id=t.id)
         return _draft(MailDraft(op="reply", intent=intent, agent_id=agent_id, customer_id=t.customer_id, thread_id=t.id,
