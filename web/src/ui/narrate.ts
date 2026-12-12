@@ -51,6 +51,7 @@ export function narrate(e: WorldEvent, s: WorldState): Line | null {
       const st = String(p.status || "");
       const c = s.cases[p.case_id];
       const title = c ? clip(c.title, 80) : `case ${p.case_id}`;
+      if (!st && typeof p.owner === "string" && c && p.by === "overseer") return line(`${who(p.by)} handed ${title} to ${who(p.owner)}`, 3, "ceo", { kind: "cases", caseId: p.case_id });
       if (/resolv|done|closed/.test(st)) return line(`${who(id)} closed ${title}`, 5, "good", { kind: "cases", caseId: p.case_id });
       if (/drop/.test(st)) return line(`${who(id)} dropped ${title}: ${clip(p.summary, 80)}`, 4, "plain", { kind: "cases", caseId: p.case_id });
       return line(`${title}: ${st.replace(/_/g, " ")}`, 2, "plain", { kind: "cases", caseId: p.case_id });
@@ -88,6 +89,17 @@ export function narrate(e: WorldEvent, s: WorldState): Line | null {
       return p.new_cases
         ? line(`The checks found ${p.findings} issue${p.findings === 1 ? "" : "s"} in the data and opened ${p.new_cases} new case${p.new_cases === 1 ? "" : "s"}`, 5, "plain", null)
         : null;
+    case "mail.checked":
+      return p.verdict === "pass" ? null
+        : line(`The mail desk sent ${who(id)}'s ${String(p.intent || "mail").replace(/_/g, " ")} back: ${clip(p.reasons, 90)}`, 3, "signal");
+    case "eval.calibrated":
+      return line(`${clip(String(p.judge || "A judge").replace(/_/g, " "), 40)} ${p.version}: ${p.calibrated ? "now trusted" : "still in training"}`, 4, p.calibrated ? "good" : "plain", null);
+    case "overseer.woke": {
+      const r = Array.isArray(p.reasons) ? p.reasons.map((x: unknown) => String(x).split(":")[0]).join(", ") : "";
+      return line(`${who(id)} is looking at the company${r ? `: ${r}` : ""}`, 3, "ceo");
+    }
+    case "overseer.note":
+      return line(`${who(id)} to you: “${clip(p.text, 110)}”`, 5, "signal");
     case "mapping.updated":
       return line("The customer's tables were mapped onto the common data model", 3, "plain", null);
     case "worker.started":

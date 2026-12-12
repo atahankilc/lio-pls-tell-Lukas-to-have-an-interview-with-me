@@ -2,7 +2,7 @@
 
    `reduce(state, event)` never mutates its input, so the same code runs live, folds
    history after a reload, and replays the company's past at any speed. */
-import type { AgentPublic, ApprovalRow, CaseRow, Coverage, KnowledgeCoverage, MailDraft, Objective, PlaceRow, WorldEvent } from "./api";
+import type { AgentPublic, ApprovalRow, CaseRow, Coverage, EvaluatorRow, KnowledgeCoverage, MailDraft, Objective, PlaceRow, WorldEvent } from "./api";
 
 export interface AgentState {
   id: string;
@@ -111,6 +111,28 @@ export interface IntakeState {
   clerk: { name: string; title: string };
 }
 
+/** One evaluator in the jury room (D-033): code checks are always trusted, judges only once calibrated. */
+export interface JurorState {
+  name: string;
+  kind: "code" | "judge";
+  /** The pre-send mail checker: it also works the mail desk. */
+  mailDesk: boolean;
+  version: string;
+  calibrated: boolean | null; // null: never calibrated
+  tpr: number | null; // share of bad items it catches
+  tnr: number | null; // share of good items it passes
+  used: boolean;
+}
+
+/** The detectors' last run, from detector.ran. */
+export interface AuditState {
+  runs: number;
+  findings: number;
+  newCases: number;
+  gone: number;
+  at: string | null;
+}
+
 export interface WorldState {
   agents: Record<string, AgentState>;
   places: Record<string, PlaceState>;
@@ -132,6 +154,9 @@ export interface WorldState {
   limit: Record<string, number> | null;
   spentByKind: Record<string, number> | null; // agents, intake, detection, workers, mail checks, evals
   turnSpend: number; // sum of turn costs, used until a budget event arrives
+  jury: Record<string, JurorState>; // evaluator name -> juror (live view: seeded from /api/evals/status)
+  audit: AuditState;
+  mailDesk: { passed: number; stopped: number };
   feed: FeedItem[];
   lastId: number;
   running: boolean | null;
@@ -146,6 +171,7 @@ export function emptyState(): WorldState {
     agents: {},
     places: {
       hq: { id: "hq", kind: "hq", name: "Headquarters", order: 0 },
+      jury: { id: "jury", kind: "jury", name: "Jury room", order: 1 },
     },
     cases: {},
     approvals: {},
@@ -164,16 +190,19 @@ export function emptyState(): WorldState {
     limit: null,
     spentByKind: null,
     turnSpend: 0,
+    jury: {},
+    audit: { runs: 0, findings: 0, newCases: 0, gone: 0, at: null },
+    mailDesk: { passed: 0, stopped: 0 },
     feed: [],
     lastId: 0,
     running: null,
     epoch: 0,
-    placeCount: 1,
+    placeCount: 2,
   };
 }
 
 export function placeKind(id: string): string {
-  if (id === "hq" || id === "archive" || id === "sky" || id === "road") return id;
+  if (id === "hq" || id === "archive" || id === "jury" || id === "sky" || id === "road") return id;
   const i = id.indexOf(":");
   const prefix = i > 0 ? id.slice(0, i) : "";
   return prefix === "customer" || prefix === "supplier" ? prefix : "other";
@@ -185,7 +214,13 @@ export function placeFallbackName(id: string): string {
   return key.replace(/[-_]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()) || id;
 }
 
-const BUILT = new Set(["hq", "archive", "customer", "supplier", "other"]);
+const BUILT = new Set(["hq", "archive", "jury", "customer", "supplier", "other"]);
+
+/** Places that stand from the start and are not counted among suppliers. */
+export const FIXED_KINDS = new Set(["hq", "archive", "jury", "customer"]);
+
+/** The overseer works from the balcony above the office (D-037); everyone else where they say they are. */
+const homeOf = (role: string, location: string) => (role === "overseer" ? "sky" : location);
 
 function addDesk(s: WorldState, a: AgentState): WorldState {
   if (a.location === "sky") return s; // the boss works from above
@@ -247,7 +282,7 @@ export function agentFromPublic(a: AgentPublic, hiredBy = "system"): AgentState 
     accessory: a.appearance?.accessory || null,
     color: a.appearance?.color || null,
     version: a.version ?? 1,
-    location: a.location || "hq",
+    location: homeOf(a.role || "", a.location || "hq"),
     activity: a.activity || "",
     thinking: false,
     tool: null,
@@ -326,6 +361,7 @@ function wiped(s: WorldState): WorldState {
     lastId: s.lastId,
     running: s.running,
     epoch: s.epoch + 1,
+    jury: s.jury, // the evaluators belong to the code, not to the world that was wiped
   };
 }
 
@@ -390,7 +426,8 @@ export function reduce(s: WorldState, e: WorldEvent): WorldState {
     }
     case "agent.moved": {
       s = withPlace(s, p.to);
-      return patchAgent(s, id, { location: typeof p.to === "string" ? p.to : "hq" });
+      const role = id ? s.agents[id]?.role ?? "" : "";
+      return patchAgent(s, id, { location: homeOf(role, typeof p.to === "string" ? p.to : "hq") });
     }
     case "agent.activity": {
       const patch: Partial<AgentState> = { activity: typeof p.activity === "string" ? p.activity : "" };
@@ -494,11 +531,14 @@ export function reduce(s: WorldState, e: WorldEvent): WorldState {
     case "case.updated": {
       const c = s.cases[p.case_id];
       const status = typeof p.status === "string" ? p.status : c?.status || "open";
+      const owner = typeof p.owner === "string" && p.owner ? p.owner : null;
       const next: CaseState = c
-        ? { ...c, status }
-        : { id: p.case_id, title: `Case ${p.case_id}`, type: "", status, amount: null, currency: null, ownerId: id, customerId: e.customer_id ?? null, subject: null };
+        ? { ...c, status, ownerId: owner ?? c.ownerId }
+        : { id: p.case_id, title: `Case ${p.case_id}`, type: "", status, amount: null, currency: null, ownerId: owner ?? id, customerId: e.customer_id ?? null, subject: null };
       if (typeof p.case_id !== "number") return s;
       s = { ...s, cases: { ...s.cases, [next.id]: next } };
+      if (owner && !p.status && c && c.ownerId !== owner)
+        return feed(s, e, "Handed over", `${clip(next.title, 80)} now belongs to ${nameOf(s, owner)}`, "ceo");
       return feed(s, e, status.replace(/_/g, " "), `${clip(next.title, 80)}. ${clip(p.summary, 120)}`.trim(), "money");
     }
     case "approval.requested": {
@@ -558,6 +598,43 @@ export function reduce(s: WorldState, e: WorldEvent): WorldState {
     case "eval.scored":
       // scores arrive after every turn; they show on the agent in the world, not in the feed
       return s;
+    case "eval.calibrated": {
+      const name = String(p.judge ?? "");
+      if (!name) return s;
+      const prev = s.jury[name];
+      const j: JurorState = {
+        name, kind: "judge", mailDesk: prev?.mailDesk ?? false, version: String(p.version ?? prev?.version ?? ""),
+        calibrated: !!p.calibrated, tpr: num(p.tpr), tnr: num(p.tnr), used: !!p.calibrated,
+      };
+      s = { ...s, jury: { ...s.jury, [name]: j } };
+      return feed(s, e, "Calibrated", `${jurorName(name)} ${j.version}: ${j.calibrated ? "now trusted" : "still in training"}, ${rates(j)}`, "ceo");
+    }
+    case "detector.ran": {
+      const audit: AuditState = {
+        runs: s.audit.runs + 1, findings: Number(p.findings) || 0, newCases: Number(p.new_cases) || 0,
+        gone: Number(p.gone) || 0, at: e.ts,
+      };
+      s = { ...s, audit };
+      if (!audit.newCases && !audit.gone) return s;
+      const parts = [`${audit.findings} finding${audit.findings === 1 ? "" : "s"}`];
+      if (audit.newCases) parts.push(`${audit.newCases} new case${audit.newCases === 1 ? "" : "s"}`);
+      if (audit.gone) parts.push(`${audit.gone} no longer in the data`);
+      return feed(s, e, "Audit", `The checks ran over the data: ${parts.join(", ")}`, "money");
+    }
+    case "mail.checked": {
+      const pass = p.verdict === "pass";
+      if (p.stage !== "checker" && pass) return s; // the code rules pass every mail; only the checker's verdict is news
+      s = { ...s, mailDesk: { passed: s.mailDesk.passed + (pass ? 1 : 0), stopped: s.mailDesk.stopped + (pass ? 0 : 1) } };
+      if (pass) return s;
+      const what = String(p.intent || "mail").replace(/_/g, " ");
+      return feed(s, e, "Stopped", `The mail desk sent ${nameOf(s, id)}'s ${what} back: ${clip(p.reasons, 120)}`, "quiet");
+    }
+    case "overseer.woke": {
+      const reasons = Array.isArray(p.reasons) ? p.reasons.map(String) : [];
+      return feed(s, e, "Overseer", `${nameOf(s, id)} looked at the company: ${clip(reasons.join("; "), 140)}`, "ceo");
+    }
+    case "overseer.note":
+      return feed(s, e, "Note", `${nameOf(s, id)} to you: ${clip(p.text, 150)}`, "human");
     case "budget.updated":
       return {
         ...s,
@@ -604,6 +681,21 @@ export function reduce(s: WorldState, e: WorldEvent): WorldState {
     default:
       return s;
   }
+}
+
+const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+
+/** "finding_supported" -> "Finding supported". */
+export function jurorName(name: string): string {
+  const t = name.replace(/_/g, " ");
+  return t.charAt(0).toUpperCase() + t.slice(1);
+}
+
+const pct = (v: number | null) => (v == null ? "?" : `${Math.round(v * 100)}%`);
+
+/** "catches bad 89% · passes good 47%" in plain words. */
+export function rates(j: JurorState): string {
+  return `catches bad ${pct(j.tpr)} · passes good ${pct(j.tnr)}`;
 }
 
 export function fold(s: WorldState, events: WorldEvent[]): WorldState {
@@ -687,6 +779,21 @@ export function seedThreads(s: WorldState, rows: { id: number; owner_agent_id: s
   let threadOwner = s.threadOwner;
   for (const r of rows) if (r.owner_agent_id) threadOwner = { ...threadOwner, [String(r.id)]: r.owner_agent_id };
   return { ...s, threadOwner };
+}
+
+/** The jury from GET /api/evals/status: active evaluators only, their latest calibration. */
+export function seedJury(s: WorldState, rows: EvaluatorRow[]): WorldState {
+  const jury: Record<string, JurorState> = {};
+  for (const r of rows) {
+    if (!r.active) continue;
+    const judge = r.kind !== "code";
+    const c = r.calibration;
+    jury[r.name] = {
+      name: r.name, kind: judge ? "judge" : "code", mailDesk: /mail checker/.test(r.kind), version: String(r.version),
+      calibrated: judge ? (c ? c.calibrated : null) : true, tpr: c?.tpr ?? null, tnr: c?.tnr ?? null, used: r.used,
+    };
+  }
+  return { ...s, jury };
 }
 
 export function seedApprovals(s: WorldState, rows: ApprovalRow[]): WorldState {

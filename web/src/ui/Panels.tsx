@@ -1,9 +1,9 @@
 /* The right-hand panels besides the agent inspector: now (objectives), mail and cases. */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { api, type CaseRow, type MailDraft, type MailMessage, type MailThread } from "../api";
+import { api, type CaseRow, type Funnel, type MailDraft, type MailMessage, type MailThread } from "../api";
 import { director } from "../director";
 import { resolveLook } from "../scene/character";
-import { OBJECTIVE_ORDER, isLiveObjective, isOpenStatus, money, nameOf, placeFallbackName, type ObjectiveState, type WorldState } from "../state";
+import { OBJECTIVE_ORDER, isLiveObjective, isOpenStatus, jurorName, money, nameOf, placeFallbackName, rates, type ObjectiveState, type WorldState } from "../state";
 import { Icon } from "./Icon";
 import { clock } from "./describe";
 
@@ -535,6 +535,84 @@ function ObjectiveRow({ o, s, onOpen }: { o: ObjectiveState; s: WorldState; onOp
   );
 }
 
+const FUNNEL_STEPS: [string, string][] = [
+  ["detected", "Detected"],
+  ["owned", "Owned"],
+  ["first_question", "First question"],
+  ["decision_requested", "Decision requested"],
+  ["decided", "Decided"],
+  ["resolved", "Resolved"],
+];
+
+/** The company plan: where a customer's cases stand, from detection to an outcome (GET /api/evals/outcomes). */
+function CompanyPlan({ customerId, name }: { customerId: string; name: string }) {
+  const [f, setF] = useState<Funnel | null>(null);
+  const load = useCallback(
+    (signal: AbortSignal) => {
+      api.outcomes(customerId).then(
+        (r) => !signal.aborted && setF(r?.now ?? null),
+        () => {},
+      );
+    },
+    [customerId],
+  );
+  useLive(load, (t) => t.startsWith("case.") || t.startsWith("approval.") || t === "email.sent");
+  if (!f || !f.cases) return null;
+  const top = Math.max(1, f.reached.detected ?? f.cases);
+  const won = Object.entries(f.money_resolved || {}).map(([c, a]) => money(a, c)).join(" · ");
+  return (
+    <section className="now-group">
+      <h3>Company plan · {name}</h3>
+      <ul className="funnel">
+        {FUNNEL_STEPS.map(([k, label], i) => {
+          const n = f.reached[k] ?? 0;
+          return (
+            <li key={k} className={i === FUNNEL_STEPS.length - 1 ? "last" : ""}>
+              <span>{label}</span>
+              <span className="bar"><i style={{ width: `${(n / top) * 100}%` }} /></span>
+              <b>{n}</b>
+            </li>
+          );
+        })}
+      </ul>
+      <p className="row-sub">
+        {f.open} open · {f.dropped} dropped{won ? ` · resolved ${won}` : ""}
+      </p>
+    </section>
+  );
+}
+
+/** The jury: who scores the company's work, and whether that score counts yet (D-033). */
+function JuryTable({ state }: { state: WorldState }) {
+  const judges = Object.values(state.jury).filter((j) => j.kind === "judge");
+  const codes = Object.values(state.jury).filter((j) => j.kind === "code");
+  if (!judges.length && !codes.length) return null;
+  return (
+    <section className="now-group">
+      <h3>The jury</h3>
+      <p className="row-sub">Judges count only once they catch bad work and pass good work often enough. Nobody they judge can change them.</p>
+      <table className="jury-table">
+        <tbody>
+          {judges.map((j) => (
+            <tr key={j.name}>
+              <td>{jurorName(j.name)} {j.version}</td>
+              <td>{j.calibrated === null ? "not calibrated yet" : rates(j)}</td>
+              <td><span className={`pill${j.calibrated ? " ok" : ""}`}>{j.calibrated ? "trusted" : "in training"}</span></td>
+            </tr>
+          ))}
+          {codes.length > 0 && (
+            <tr>
+              <td>{codes.length} code check{codes.length === 1 ? "" : "s"}</td>
+              <td>{codes.map((c) => jurorName(c.name)).join(", ")}</td>
+              <td><span className="pill ok">trusted</span></td>
+            </tr>
+          )}
+        </tbody>
+      </table>
+    </section>
+  );
+}
+
 export function NowPanel({ state, onOpen, onClose }: { state: WorldState; onOpen: Open; onClose: () => void }) {
   const [showClosed, setShowClosed] = useState(false);
   const all = Object.values(state.objectives);
@@ -552,6 +630,11 @@ export function NowPanel({ state, onOpen, onClose }: { state: WorldState; onOpen
     : `${live.length} under way${waiting ? ` · ${waiting} waiting` : ""}${closed.length ? ` · ${closed.length} closed` : ""}`;
   return (
     <Shell title="Now" sub={sub} onClose={onClose}>
+      {Object.values(state.places)
+        .filter((p) => p.kind === "customer")
+        .map((p) => (
+          <CompanyPlan key={p.id} customerId={p.id.slice("customer:".length)} name={p.name} />
+        ))}
       {!all.length ? (
         <section className="empty-now">
           <p>The CEO has not set objectives yet.</p>
@@ -579,6 +662,7 @@ export function NowPanel({ state, onOpen, onClose }: { state: WorldState; onOpen
           )}
         </>
       )}
+      <JuryTable state={state} />
     </Shell>
   );
 }

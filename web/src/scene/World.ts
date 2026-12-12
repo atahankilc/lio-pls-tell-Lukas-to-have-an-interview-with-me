@@ -8,11 +8,11 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type { WorldEvent } from "../api";
 import { iconSvg } from "../icons";
-import { caseFamily, isLiveObjective, isOpen, mailAgent, money, objectiveOf, placeOfCase, tierRank, toolFamily, type AgentState, type WorldState } from "../state";
+import { FIXED_KINDS, caseFamily, isLiveObjective, isOpen, jurorName, mailAgent, money, objectiveOf, placeOfCase, rates, tierRank, toolFamily, type AgentState, type JurorState, type WorldState } from "../state";
 import { BEAT_COLOR, type Beat } from "../ui/caseStory";
 import { BODY_R, Character, type Waypoint } from "./character";
 import { C, Spring, carton, clamp, easeInOut, easeOut, lerp, matte, overshoot, rng } from "./kit";
-import { HQ_BACK, HUB, JUNCTION, SKY_Y, buildJunction, buildSite, roadSlot, routeBetween, skySlot, type Site } from "./places";
+import { HQ_BACK, HUB, JUNCTION, POST_DOOR, SKY_Y, buildJunction, buildSite, roadSlot, routeBetween, skySlot, type Site } from "./places";
 
 export type WorldTarget = { kind: "agent"; id: string } | { kind: "mail"; threadId?: number } | { kind: "cases"; caseId?: number } | { kind: "story"; caseId: number };
 
@@ -181,6 +181,18 @@ function roundedRect(w: number, h: number, r: number): THREE.Shape {
 }
 
 const INTAKE_ID = "intake";
+/* Stand-ins: parts of the company that are code, not agents, drawn as figures so the viewer sees who does what.
+   Their ids start with "~" so they can never be taken for an agent. */
+const AUDITOR_ID = "~auditor";
+const MAILDESK_ID = "~mail-desk";
+const JUROR = (name: string) => `~juror:${name}`;
+
+function standIn(id: string, name: string, title: string, role: string, accessory: string, color: string, location: string, activity = ""): AgentState {
+  return { id, name, title, role, tier: "junior", model: null, managerId: null, accessory, color, version: 1, location, activity,
+    thinking: false, tool: null, hiredBy: "", costUsd: 0, turns: 0, traceUrl: null };
+}
+
+const pct = (v: number | null) => (v == null ? "?" : `${Math.round(v * 100)}%`);
 
 export class World {
   private renderer: THREE.WebGLRenderer;
@@ -305,8 +317,8 @@ export class World {
 
   private siteIndex(state: WorldState, id: string): number {
     const p = state.places[id];
-    const fixed = p.kind === "hq" || p.kind === "archive" || p.kind === "customer";
-    return Object.values(state.places).filter((q) => (fixed ? q.kind === p.kind : q.kind !== "hq" && q.kind !== "archive" && q.kind !== "customer") && q.order < p.order).length;
+    const fixed = FIXED_KINDS.has(p.kind);
+    return Object.values(state.places).filter((q) => (fixed ? q.kind === p.kind : !FIXED_KINDS.has(q.kind)) && q.order < p.order).length;
   }
 
   private ensureSites(state: WorldState, instant: boolean) {
@@ -358,13 +370,14 @@ export class World {
   /* ---------- where agents stand ---------- */
 
   private placeOf(location: string): string {
-    if (location === "sky" || location === "road") return location;
+    if (location === "sky" || location === "road" || location === "post") return location;
     return this.sites.has(location) ? location : "hq";
   }
 
   private spot(place: string, index: number): THREE.Vector3 {
     if (place === "sky") return skySlot(index);
     if (place === "road") return roadSlot(index);
+    if (place === "post") return POST_DOOR.clone().add(new THREE.Vector3(index * 1.3, 0, 0));
     return this.sites.get(place)?.slot(index) ?? HUB.clone();
   }
 
@@ -422,6 +435,7 @@ export class World {
 
   private sizeOf(a: AgentState, state: WorldState): number {
     if (a.role === "worker") return BODY_R * 0.55;
+    if (a.role === "juror") return BODY_R * 0.72;
     const boss = /ceo|chief exec/.test(a.role.toLowerCase()) || (!a.managerId && Object.values(state.agents).some((o) => o.managerId === a.id));
     return BODY_R * (TIER_SIZE[a.tier] ?? 1) * (boss ? 1.5 : 1);
   }
@@ -568,6 +582,116 @@ export class World {
     }
   }
 
+  /* ---------- stand-ins: the auditor, the mail desk, the jury ---------- */
+
+  private standIns(state: WorldState): AgentState[] {
+    const out: AgentState[] = [];
+    // the detectors run once a customer's data is in
+    const a = state.audit;
+    const hasData = a.runs > 0 || Object.values(state.intake).some((i) => i.indexed > 0);
+    if (hasData)
+      out.push(standIn(AUDITOR_ID, "Auditor", a.runs ? `Data checks · last run: ${a.findings} findings` : "Data checks · run on every sync",
+        "auditor", "monocle", "#c9a227", "archive"));
+    const checker = Object.values(state.jury).find((j) => j.mailDesk);
+    const d = state.mailDesk;
+    if (checker || d.passed + d.stopped > 0) {
+      const how = checker ? ` · ${checker.version} · ${checker.calibrated ? "trusted" : "in training"}` : "";
+      const tally = d.passed + d.stopped ? `${d.passed} passed · ${d.stopped} sent back` : "";
+      out.push(standIn(MAILDESK_ID, "Mail desk", `Reads every request before it leaves${how}`, "mail desk", "visor", "#e4572e", "post", tally));
+    }
+    const jurors = Object.values(state.jury).sort((x, y) => (x.kind === y.kind ? x.name.localeCompare(y.name) : x.kind === "judge" ? -1 : 1));
+    for (const j of jurors) out.push(this.jurorOf(j));
+    return out;
+  }
+
+  private jurorOf(j: JurorState): AgentState {
+    const title = j.kind === "code" ? "Code check · always trusted" : `${j.version} · ${j.calibrated ? "trusted" : "still in training"}`;
+    const color = j.kind === "code" ? "#e9b213" : j.calibrated ? "#1f9d6b" : "#9aa3ad";
+    return standIn(JUROR(j.name), jurorName(j.name), title, "juror", j.kind === "code" ? "glasses" : "tophat", color, "jury");
+  }
+
+  private syncStandIns(state: WorldState, instant: boolean) {
+    const want = this.standIns(state);
+    const ids = new Set(want.map((a) => a.id));
+    for (const id of [...this.chars.keys()]) if (id.startsWith("~") && !ids.has(id)) this.removeChar(id, instant ? "now" : "fade");
+    for (const a of want) {
+      if (!this.chars.has(a.id)) {
+        this.addChar(a, state).appear(instant);
+        const el = this.tags.get(a.id)?.el;
+        el?.classList.add("stand-in");
+        if (a.role === "juror") el?.classList.add("juror");
+      } else this.syncTag(a, state);
+    }
+    this.syncScoreboard(state);
+  }
+
+  /** The jury room's label is its scoreboard: per judge, how often it catches bad work and passes good work. */
+  private syncScoreboard(state: WorldState) {
+    const tag = this.siteTags.get("jury");
+    if (!tag) return;
+    const judges = Object.values(state.jury).filter((j) => j.kind === "judge");
+    const codes = Object.values(state.jury).filter((j) => j.kind === "code").length;
+    const key = JSON.stringify([judges, codes]);
+    if (tag.sub.dataset.key === key) return;
+    tag.sub.dataset.key = key;
+    tag.sub.replaceChildren();
+    tag.sub.classList.add("on", "scoreboard");
+    for (const j of judges) {
+      const row = el("div", `score-row ${j.calibrated ? "ok" : "training"}`, tag.sub);
+      el("b", "", row).textContent = `${jurorName(j.name)} ${j.version}`;
+      el("span", "", row).textContent = j.calibrated === null ? "not calibrated yet" : rates(j);
+      el("em", "", row).textContent = j.calibrated ? "trusted" : "in training";
+      row.title = `Catches bad work ${pct(j.tpr)} of the time and passes good work ${pct(j.tnr)}; counts only once both are reliably above the bar (the lower end of their range, not the point estimate).`;
+    }
+    if (codes) el("div", "score-row code", tag.sub).textContent = `${codes} code check${codes === 1 ? "" : "s"} · always trusted`;
+  }
+
+  /** A case card travels from one figure to another (or a point), after a delay so bursts read one by one. */
+  private cardAt = 0;
+  private flyCard(from: () => THREE.Vector3 | null, to: () => THREE.Vector3 | null, color: number, done?: () => void) {
+    const delay = Math.max(0, this.cardAt - this.now);
+    this.cardAt = this.now + delay + 0.22;
+    this.after(delay, () => {
+      const a0 = from(), b0 = to();
+      if (!a0 || !b0) return;
+      const a = a0.clone(), b = b0.clone();
+      const card = new THREE.Group();
+      const sheet = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.04, 0.8), matte(C.paper, 0.8));
+      const band = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.05, 0.2), matte(color, 0.6));
+      band.position.z = -0.28;
+      sheet.castShadow = true;
+      card.add(sheet, band);
+      const fa = new THREE.Vector3(), fb = new THREE.Vector3();
+      this.flight(card, () => fa.copy(from() ?? a), () => fb.copy(to() ?? b), 1.15, 2.6, () => done?.());
+    });
+  }
+
+  private charAt(id: string | null | undefined): (() => THREE.Vector3 | null) {
+    const v = new THREE.Vector3();
+    return () => {
+      const ch = id ? this.chars.get(id) : undefined;
+      return ch ? ch.centre(v) : null;
+    };
+  }
+
+  /** An envelope from the writer to the mail desk; a stopped one goes back to its writer. */
+  private toMailDesk(writer: string | null, pass: boolean, onBack?: () => void) {
+    const desk = this.chars.get(MAILDESK_ID);
+    if (!desk || !writer || !this.chars.has(writer)) return;
+    const env = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.05, 0.48), matte(C.paper, 0.8));
+    env.castShadow = true;
+    const fa = new THREE.Vector3(), fb = new THREE.Vector3();
+    this.flight(env, () => this.chars.get(writer)?.centre(fa) ?? fa, () => desk.centre(fb), 1.0, 2.4, () => {
+      desk.hop();
+      this.stamp(MAILDESK_ID, pass ? "Passed" : "Sent back", pass ? "good" : "signal", 2.6);
+      if (pass) return;
+      const back = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.05, 0.48), matte(C.signal, 0.7));
+      back.castShadow = true;
+      const ba = new THREE.Vector3(), bb = new THREE.Vector3();
+      this.flight(back, () => desk.centre(ba), () => this.chars.get(writer)?.centre(bb) ?? bb, 1.0, 2.4, () => onBack?.());
+    });
+  }
+
   private removeChar(id: string, how: "now" | "fade") {
     const ch = this.chars.get(id);
     if (!ch) return;
@@ -699,13 +823,85 @@ export class World {
       }
       case "case.opened": {
         const worth = typeof p.value_amount === "number" ? money(p.value_amount, p.value_currency) : "";
-        if (id) this.stamp(id, worth ? `Case · ${worth}` : "Case opened", "money", 4.2);
-        if (id) this.chars.get(id)?.hop();
+        const owner = typeof p.owner === "string" && p.owner ? p.owner : id;
+        const byCheck = typeof p.by === "string" && p.by.startsWith("detector:");
+        if (byCheck && this.chars.has(AUDITOR_ID) && owner && this.chars.has(owner)) {
+          // the auditor drops the card on its owner's desk
+          this.chars.get(AUDITOR_ID)!.talk(0.6);
+          this.stamp(AUDITOR_ID, clip(p.by.slice("detector:".length).replace(/_/g, " "), 34), "money", 2.6);
+          this.flyCard(this.charAt(AUDITOR_ID), this.charAt(owner), FAMILY_COLOR[caseFamily(String(p.case_type ?? ""))] ?? FAMILY_COLOR.other, () => {
+            this.chars.get(owner)?.hop();
+            this.stamp(owner, worth ? `Case · ${worth}` : "New case", "money", 3.6);
+          });
+        } else if (owner) {
+          this.stamp(owner, worth ? `Case · ${worth}` : "Case opened", "money", 4.2);
+          this.chars.get(owner)?.hop();
+        }
         break;
       }
       case "case.updated": {
         const status = String(p.status || "").replace(/_/g, " ");
+        const was = before.cases[p.case_id]?.ownerId ?? null;
+        const now = after.cases[p.case_id]?.ownerId ?? null;
+        if (!p.status && now && was && now !== was) {
+          // a case changes hands (the overseer staffed its supplier, or released an owner): its card moves desks
+          const c = after.cases[p.case_id];
+          this.flyCard(this.charAt(was), this.charAt(now), FAMILY_COLOR[caseFamily(c?.type ?? "")] ?? FAMILY_COLOR.other, () => this.chars.get(now)?.hop());
+          if (typeof p.by === "string" && this.chars.has(p.by)) this.beam(p.by, now, 1.4, false);
+          break;
+        }
         if (id && status) this.stamp(id, status, /resolv|done|closed/.test(status) ? "good" : "plain", 3.4);
+        break;
+      }
+      case "detector.ran": {
+        const aud = this.chars.get(AUDITOR_ID);
+        if (!aud) break;
+        aud.hop();
+        aud.talk(1.2);
+        const found = Number(p.findings) || 0, fresh = Number(p.new_cases) || 0, gone = Number(p.gone) || 0;
+        this.stamp(AUDITOR_ID, `${found} finding${found === 1 ? "" : "s"}${fresh ? ` · ${fresh} new` : ""}`, fresh ? "money" : "plain", 4);
+        if (gone) {
+          // findings no longer in the data: their cards come back to the auditor
+          this.after(0.6, () => this.stamp(AUDITOR_ID, `${gone} gone from the data`, "good", 3.6));
+          const hq = this.sites.get("hq");
+          for (let i = 0; i < Math.min(gone, 4); i++)
+            this.flyCard(() => (hq ? hq.centre.clone().setY(1.4) : null), this.charAt(AUDITOR_ID), FAMILY_COLOR.other);
+        }
+        break;
+      }
+      case "mail.checked": {
+        const pass = p.verdict === "pass";
+        if (p.stage !== "checker" && pass) break;
+        const writer = id && this.chars.has(id) ? id : null;
+        const reasons = clip(p.reasons, 140);
+        this.toMailDesk(writer, pass, () => {
+          if (!writer) return;
+          this.chars.get(writer)?.hop();
+          this.say(this.tags.get(writer), { text: reasons || "Sent back without a reason", head: p.stage === "hard" ? "a rule stopped it" : "the mail desk sent it back", cls: "to-you", seconds: clamp(3 + reasons.length * 0.03, 3.5, 6.5), target: writer ? { kind: "agent", id: writer } : null });
+        });
+        if (!writer && this.chars.has(MAILDESK_ID)) this.stamp(MAILDESK_ID, pass ? "Passed" : "Sent back", pass ? "good" : "signal", 2.6);
+        break;
+      }
+      case "eval.calibrated": {
+        const jid = JUROR(String(p.judge ?? ""));
+        if (!this.chars.has(jid)) break;
+        this.chars.get(jid)!.hop();
+        this.stamp(jid, p.calibrated ? "Calibrated · trusted" : `In training · ${pct(typeof p.tpr === "number" ? p.tpr : null)} / ${pct(typeof p.tnr === "number" ? p.tnr : null)}`, p.calibrated ? "good" : "plain", 4.4);
+        break;
+      }
+      case "overseer.woke": {
+        if (!id || !this.chars.has(id)) break;
+        const reasons = Array.isArray(p.reasons) ? p.reasons.map((r: unknown) => String(r).split(":")[0]) : [];
+        this.chars.get(id)!.hop();
+        this.stamp(id, "Woke up", "ceo", 3.2);
+        this.say(this.tags.get(id), { text: clip(reasons.join(" · "), 110) || "A look at the company", head: "looking at", cls: "", seconds: 4.5, target: { kind: "agent", id } });
+        break;
+      }
+      case "overseer.note": {
+        if (!id || !this.chars.has(id)) break;
+        const text = clip(p.text, 140);
+        this.chars.get(id)!.talk(1.5);
+        this.say(this.tags.get(id), { text, head: "note to you", cls: "to-you", seconds: clamp(3 + text.length * 0.03, 4, 7), target: { kind: "agent", id } });
         break;
       }
       case "approval.requested":
@@ -766,6 +962,7 @@ export class World {
         const v = typeof p.value === "number" ? (Math.abs(p.value) <= 1 ? p.value.toFixed(2) : String(p.value)) : "";
         this.beam(id, subject, 1.8, false);
         if (this.chars.has(subject)) this.stamp(subject, `${clip(String(p.name || "score").replace(/_/g, " "), 22)} ${v}`, "ceo", 3.8);
+        this.chars.get(JUROR(String(p.name ?? "")))?.hop(); // the juror who scored it
         break;
       }
       case "memory.added":
@@ -818,6 +1015,10 @@ export class World {
         break;
       case "agent.hired":
         this.lookAt(this.agentSpot(p.agent?.id), 4, 5);
+        break;
+      case "overseer.woke":
+      case "overseer.note":
+        this.lookAt(this.agentSpot(id), 4, 4);
         break;
       case "place.discovered":
         if (after.places[p.place] && !before.places[p.place]) this.lookAt(this.siteSpot(p.place), 4, 5);
@@ -1090,6 +1291,7 @@ export class World {
     );
     this.syncKnowledge(state, instant);
     this.syncIntake(state);
+    this.syncStandIns(state, instant);
 
     // open cases: pins over the place each one is about, and a count on its label
     const want = new Map<number, string>();
@@ -1118,7 +1320,7 @@ export class World {
     for (const [id, tag] of this.siteTags) {
       const n = perPlace.get(id)?.length ?? 0;
       const covered = Object.values(state.coverage).some((c) => c.places.some((p) => p.id === id));
-      if (id !== "archive" && !covered) {
+      if (id !== "archive" && id !== "jury" && !covered) {
         const country = state.places_meta[id]?.country ?? "";
         if (tag.sub.textContent !== country) tag.sub.textContent = country;
         tag.sub.classList.toggle("on", !!country);
@@ -1703,7 +1905,7 @@ export class World {
       const caseId = mark.object.userData.caseId;
       if (typeof caseId === "number") return this.hooks.onOpen?.({ kind: "story", caseId });
     }
-    if (id === INTAKE_ID || id?.startsWith("worker-")) this.chars.get(id)?.hop(); // not agents: nothing to open
+    if (id === INTAKE_ID || id?.startsWith("worker-") || id?.startsWith("~")) this.chars.get(id)?.hop(); // not agents: nothing to open
     else if (id) {
       this.chars.get(id)?.hop();
       this.hooks.onSelect(id);

@@ -16,6 +16,9 @@ const HQ_LEFT = V(-5.7, 0.2);
 const HQ_RIGHT = V(5.7, 0.2);
 const ARCHIVE = V(-10.9, 0.2);
 const ARCHIVE_DOOR = V(-7.9, 0.2);
+const JURY = V(-8.6, 9.0);
+/** Where the mail desk's clerk stands: just outside the office's right door, where mail leaves. */
+export const POST_DOOR = V(7.2, 2.3);
 
 // the middle of the far edge stays free: that is where the sky hangs
 const SUPPLIER_ANGLES = [-24, 24, -50, 50, -73, 73, -92, 92];
@@ -382,6 +385,43 @@ function buildArchive(): Partial<Site> & { group: THREE.Group } {
   };
 }
 
+/** The jury room: a closed tray with a bench. No door and no road: nobody who is judged walks in (D-033). */
+function buildJury(): Partial<Site> & { group: THREE.Group } {
+  const W = 7.4, D = 4.6;
+  const g = tray(W, D, []);
+  const bench = carton(W - 1.0, 0.7, 0.9, kraft(C.kraftDark));
+  bench.position.set(0, 0.45, -1.45);
+  g.add(bench);
+  // the front of the bench: a strip of paper like a court's nameboard
+  const board = new THREE.Mesh(new THREE.BoxGeometry(W - 1.4, 0.3, 0.02), matte(C.paper));
+  board.position.set(0, 0.55, -0.99);
+  g.add(board);
+  // a ruler on the floor: the code checks measure, they do not judge
+  const ruler = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.03, 0.32), matte(0xe9b213, 0.7));
+  ruler.position.set(-1.6, 0.12, 1.55);
+  ruler.rotation.y = 0.12;
+  ruler.castShadow = true;
+  g.add(ruler);
+  for (let i = 0; i < 12; i++) {
+    const tick = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.035, i % 4 === 0 ? 0.18 : 0.1), matte(C.ink));
+    tick.position.set(-2.7 + i * 0.2, 0.135, 1.44);
+    tick.rotation.y = 0.12;
+    g.add(tick);
+  }
+  // a gavel block
+  const block = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.24, 0.1, 18), matte(0x7a4b2a));
+  block.position.set(W / 2 - 1.1, 0.85, -1.45);
+  g.add(block);
+  return {
+    group: g,
+    route: [], // no road: see above
+    slot: grid(JURY, [0, -1.3, 1.3, -2.6, 2.6], [-0.55, 0.9]),
+    labelAt: V(JURY.x, JURY.z - 2.0, 1.1),
+    mailAt: V(JURY.x, JURY.z, 1.4),
+    radius: 4.8,
+  };
+}
+
 function buildCustomer(centre: THREE.Vector3, seed: number): Partial<Site> & { group: THREE.Group } {
   const g = new THREE.Group();
   const pad = carton(7.4, 0.1, 4.2, kraft(C.kraftLight));
@@ -582,6 +622,9 @@ export function buildSite(id: string, kind: string, indexOfKind: number, now: nu
     centre = ARCHIVE.clone();
     part = buildArchive();
     road = tapeRoad(HQ_LEFT, ARCHIVE_DOOR);
+  } else if (kind === "jury") {
+    centre = JURY.clone();
+    part = buildJury();
   } else if (kind === "customer") {
     centre = customerSpot(indexOfKind);
     part = buildCustomer(centre, hash(id));

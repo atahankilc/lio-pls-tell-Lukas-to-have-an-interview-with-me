@@ -49,6 +49,29 @@ export interface CaseRow {
   updated_at: string;
 }
 
+/** One evaluator and its latest calibration, from GET /api/evals/status. */
+export interface EvaluatorRow {
+  name: string;
+  kind: string; // "code", "judge", "judge (pre-send mail checker)"
+  version: number | string;
+  active: boolean;
+  used: boolean;
+  calibration: { calibrated: boolean; tpr: number | null; tnr: number | null; n_fail: number; n_pass: number; at: string } | null;
+  alarm?: string | null;
+}
+
+/** The outcome funnel of one customer, from GET /api/evals/outcomes. */
+export interface Funnel {
+  customer_id: string;
+  cases: number;
+  reached: Record<string, number>;
+  median_hours_from_previous_step: Record<string, number | null>;
+  money_resolved: Record<string, number>;
+  resolved_by?: Record<string, number>;
+  dropped: number;
+  open: number;
+}
+
 export interface ApprovalRow {
   id: number;
   case_id: number | null;
@@ -340,6 +363,8 @@ export const api = {
   knowledgeCoverage: (customerId: string) =>
     get<KnowledgeCoverage>(`/api/knowledge/${encodeURIComponent(customerId)}/coverage`),
   coverage: (customerId: string) => get<Coverage>(`/api/workspace/${encodeURIComponent(customerId)}/coverage`),
+  evalStatus: () => get<{ evaluators: EvaluatorRow[]; bar: { tpr: number; tnr: number; min_per_label: number } }>("/api/evals/status"),
+  outcomes: (customerId: string) => get<{ now: Funnel }>(`/api/evals/outcomes?customer_id=${encodeURIComponent(customerId)}`),
   caseTimeline: (id: number) => get<CaseTimeline>(`/api/runtime/cases/${id}/timeline`),
   objectives: (includeClosed = true) => get<Objective[]>(`/api/runtime/objectives?include_closed=${includeClosed}`),
   mailThreads: () => get<MailThread[]>("/api/mail/threads"),

@@ -5,7 +5,7 @@
    first event at 1x to 60x through the same reducer and the same scene. */
 import { API_URL, allEvents, api, type WorldEvent } from "./api";
 import type { World } from "./scene/World";
-import { emptyState, fold, reduce, seedAgents, seedApprovals, seedCases, seedCoverage, seedDrafts, seedIntake, seedFiles, seedObjectives, seedPlaces, seedThreads, type WorldState } from "./state";
+import { emptyState, fold, reduce, seedAgents, seedApprovals, seedCases, seedCoverage, seedDrafts, seedIntake, seedFiles, seedJury, seedObjectives, seedPlaces, seedThreads, type WorldState } from "./state";
 
 export type Link = "connecting" | "open" | "lost";
 
@@ -148,6 +148,7 @@ class Director {
         },
         () => {},
       );
+      this.loadJury();
       this.customers = world.customers.map((c) => c.id);
       this.countFiles(this.customers);
       for (const c of this.customers) this.loadCoverage(c);
@@ -221,6 +222,23 @@ class Director {
     );
   }
 
+  /** The evaluators and their calibration; eval.calibrated events keep it current after that. */
+  private loadJury() {
+    api.evalStatus().then(
+      (r) => {
+        if (!Array.isArray(r?.evaluators)) return;
+        this.live = seedJury(this.live, r.evaluators);
+        if (this.rp) this.rp.base = seedJury(this.rp.base, r.evaluators);
+        else {
+          this.view = this.live;
+          this.world?.snap(this.live);
+        }
+        this.publish();
+      },
+      () => {},
+    );
+  }
+
   /** How many files each customer has given us: the data room measures what we read against it. */
   private countFiles(customers: string[]) {
     for (const cid of customers)
@@ -265,8 +283,8 @@ class Director {
   async startReplay() {
     if (this.rp) return;
     const base = (() => {
-      const keep = Object.values(this.live.places).filter((p) => p.kind === "hq"); // a replay grows the company from its first office
-      return seedFiles(seedPlaces(emptyState(), keep), this.live.files);
+      const keep = Object.values(this.live.places).filter((p) => p.kind === "hq" || p.kind === "jury"); // a replay grows the company from its first office
+      return { ...seedFiles(seedPlaces(emptyState(), keep), this.live.files), jury: this.live.jury };
     })();
     this.rp = { events: [], at: [], base, index: 0, clock: 0, speed: 16, playing: false, loading: true };
     this.view = base;
