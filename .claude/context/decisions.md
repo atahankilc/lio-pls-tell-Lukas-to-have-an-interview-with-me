@@ -600,3 +600,12 @@ A review of the 28 open cases found waits that came from the system itself:
   the agents to ask the Head of Procurement for it (an ordinary question; no code change).
 - Pace: `CASE_MAX_WAIT_MINUTES` 30 -> 10 (decision follow-ups follow it), since the customer's people answer in about
   five minutes and the hackathon ends tonight. Costs about USD 1–2 an hour more in wakes of waiting cases.
+
+## D-059: Decision-request mail waits for a person's approval in the panel
+
+User, Sat 12 Dec ~20:15 ("evet, kararlar panelde onay beklesin"). The `decision_request` autonomy policy stays on
+hold (set in the panel at 18:55): every decision request an agent writes is recorded and shows in the case panel,
+and its mail goes to the decider only after a person on the customer's side approves the draft; the request can also
+be decided right there. `DECISION_CHANNEL=mail` stays (an approved request still goes by mail). Code follow-ups the
+hold needed: a held request leaves the batch queue without crashing it (e77a6ce), and an approved held mail links
+every request it carries to its thread, so a reply by mail is recorded against them (8b12b4b).
