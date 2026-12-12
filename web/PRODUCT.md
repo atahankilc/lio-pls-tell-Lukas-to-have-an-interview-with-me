@@ -17,15 +17,13 @@ Pinned by the brief: Vite, React, TypeScript, plain three.js. No react-three-fib
 - The hackathon jury and pitch-video viewers: they watch without narration and must
   understand what the agents are doing.
 - The founders (operators): they watch the company run, inspect an agent, talk to it.
-- (Assumption) later: a procurement lead at a manufacturer who wants to see what the
-  agent company is doing for them.
 
 ## Product Purpose
 
 A live window into a company made of AI agents that runs procurement for a
 manufacturer. Agents are small characters that walk between places, talk, visit the
-customer and travel to suppliers. A CEO agent above the world hires, promotes, demotes
-and fires them based on measured performance.
+customer and travel to suppliers. An overseer agent in her own office watches the team,
+reassigns work that stalls, and hires or retunes agents based on measured performance.
 
 ## Positioning
 

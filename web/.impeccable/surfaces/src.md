@@ -1,5 +1,5 @@
 ---
-version: 1
+version: 2
 slug: "src"
 primary_target: "src"
 related_targets: []
@@ -9,18 +9,20 @@ related_targets: []
 
 Mode: Experience. Audience: jury and pitch-video viewers, founders operating the company.
 Job: watch a company of agents work, understand cause and effect without narration, inspect and talk to any agent.
-Constraints: plain three.js, view is a pure function of the event stream, nothing invented.
+Constraints: plain three.js, view is a pure function of the event stream, nothing invented. Money is never summed across currencies.
 
 ## Direction contract
 
-THESIS: The company is a cardboard model on a cutting mat, built by hand and alive. Refuses the dark dashboard with a 3D widget in a card.
+THESIS: The company is a clean architectural model on a pale table: white rooms, one colour per building, small round characters at work. Refuses the dark dashboard with a 3D widget in a card, and refuses craft props (no cardboard, tape or cutting mat).
 
-OWN-WORLD: Cutting-mat green ground with a measured grid; kraft cartons as buildings; masking-tape roads; white round characters; every UI surface is a paper shipping label in ink, condensed caps, rubber-stamp verbs; one signal orange for anything waiting on a human.
+OWN-WORLD: Warm off-white sky and floor (#f4f3ef), no ground plane or horizon. Buildings are open-topped rectangular rooms with white walls and one strip of the building's colour along the top: our company in violet, the customer in coral, each supplier in its own colour. White round characters with two vertical eyes and one role accessory. Every world label is a white rounded card (10px radius, soft shadow) with a colour square for its building, condensed caps for names, plain text below. One signal orange (#f0532d) for anything waiting on a person; green for good, gold for money.
 
-STORY: The viewer sees who works where, who talks to whom, what the CEO decides, and what it is worth.
+STORY: The viewer sees who works where, who talks to whom, what the overseer decides, what the checks let through, and what is at stake.
 
-FIRST VIEWPORT: Full-bleed world, HQ carton centre, data room left, customer factory right, suppliers on the far edge, CEO on a hanging paper cloud. Waybill strip top left, feed bottom left, clock and replay top right.
+FIRST VIEWPORT: Full-bleed world shifted right of the HUD. Our company on the left as one building (the overseer's dark office, the data room, the team's desks, the post office at its front, the jury room raised above on a column); the customer's building in the middle; suppliers in a two-column grid on the right, joined by grey roads. Floor words under each group ("OUR COMPANY", "CUSTOMER", "SUPPLIERS"). Waybill card top right.
 
-FORM: Packing-table diorama, candidate 5 of 7, seed 12518032. Raises: cyclorama (light is the CEO's verb: a spotlight marks every act); oscilloscope (everything sits on the mat's graticule).
+HUD: A narrow dock on the left edge (For you, Now, Cases, Mail, Jury; Recenter, Replay, Pause and link status at its foot). Panels open beside the dock at full height (440px; the case story wider), and the camera's view offset follows so the world stays centred in what is left. Panels are white with hairline borders, no side-tab stripes, no eyebrow kickers; text never below 12px outside the world. Replay bar and narrator caption sit at the bottom of the visible world.
 
-FINISH: unreviewed and undocumented is unfinished; this build ends with the finish review, the verdict, DESIGN.md, and every shipping raster carrying its provenance
+FIXTURES: Background work is shown by objects, not by more labels: the post office (checker's stamp, tray of drafts held for a person, decision box emptied by batches), a rulebook chip on each decider's desk, the vault with one coin stack per currency in three compartments (at risk, claimed, recovered; an empty compartment stays visible), a ship per watched order on its supplier's road, an alarm lamp on the jury bench.
+
+FINISH: unreviewed and undocumented is unfinished; a build ends with the finish review and an updated DESIGN.md.
