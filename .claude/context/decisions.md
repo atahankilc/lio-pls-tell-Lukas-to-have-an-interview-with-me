@@ -389,16 +389,6 @@ the periodic review to pick the role whose spend or failures stand out and run o
 Judge gold labels are produced by a `gold-labeler` subagent (`.claude/agents/gold-labeler.md`), stored
 as `dev-review`, never as human.
 
-## D-042: Shortage Radar and Negotiator, step 6 (Sat 12 Dec; user)
-Contract in `docs/architecture.md`, "Shortage Radar and Negotiator: step 6" (workstream I). The user
-approved its four choices: (1) a separate `product` entity carries the standing build rate and the
-standard cost, beside `production_plan`, `bom` and `inbound_shipment`; (2) a shipment that matches open
-order lines moves their arrival to its ETA instead of adding quantity, so nothing counts twice; (3) the
-negotiation mandate is a structured price ceiling on the chosen decision option, the offer is declared
-on the mail, and a hard check in code refuses an offer above the ceiling; (4) Shortage Radar
-(`stockout_projection`) first, then Negotiator. Part 2 touches `runtime/autonomy.py` and
-`runtime/decisions.py` only after the main session's checker-v6 work, by agreement.
-
 ## D-042: Calibrate only on faithful inputs; two blind labels settle hard items (Sat 12 Dec)
 checker-v5 looked too strict (held-out TNR 0.61, 0.27 on human-approved drafts). Splitting by input showed
 why: on inputs the checker really read in production it passed 88-91 % of good mails; on inputs rebuilt
@@ -409,3 +399,13 @@ disagreements) differed from the first (8 of 13 human-labelled drafts, 3 of 4 st
 faithful items: checker-v5 held-out TPR 0.835, TNR 0.879 (dev 0.846 / 0.925); not calibrated because only
 7 real bad mails have faithful inputs (the bar needs 20 on real labels, D-041 rule). No checker-v6: tuning
 on this would fit noise. Next: keep adding production checks to the gold set and label them blind.
+
+## D-043: Shortage Radar and Negotiator, step 6 (Sat 12 Dec; user)
+Contract in `docs/architecture.md`, "Shortage Radar and Negotiator: step 6" (workstream I). The user
+approved its four choices: (1) a separate `product` entity carries the standing build rate and the
+standard cost, beside `production_plan`, `bom` and `inbound_shipment`; (2) a shipment that matches open
+order lines moves their arrival to its ETA instead of adding quantity, so nothing counts twice; (3) the
+negotiation mandate is a structured price ceiling on the chosen decision option, the offer is declared
+on the mail, and a hard check in code refuses an offer above the ceiling; (4) Shortage Radar
+(`stockout_projection`) first, then Negotiator. Part 2 touches `runtime/autonomy.py` and
+`runtime/decisions.py` only after the main session's checker-v6 work, by agreement.

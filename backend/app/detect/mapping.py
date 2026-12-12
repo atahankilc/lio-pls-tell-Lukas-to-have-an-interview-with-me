@@ -68,7 +68,9 @@ example values). Write DuckDB SQL.
 - sources: one entry per table that holds rows of this entity (several exports of the same thing, e.g. an old \
 and a new system, are all sources). For each, select_sql is one SELECT over that table that returns exactly the \
 entity's column names (alias every column; use NULL AS <name> for columns the table does not have). Leave a \
-table out if it does not hold this entity's rows (a summary, a plan or a copy of another source).
+table out if it does not hold this entity's rows (a summary, a copy of another source, or a plan when the entity is \
+not a plan). A value the table has no column for but its name or source file states (the week a plan covers, the \
+supplier a file belongs to) may be written as a literal in that table's SELECT.
 - Normalise in the SELECT so that all sources agree: identifiers in one form (if one export pads or prefixes \
 order numbers and the other does not, make them equal; line numbers without leading zeros), status words or \
 codes mapped to open, closed or cancelled, yes/no flags as 'yes'/'no'. Numbers: plain columns as they are; text \

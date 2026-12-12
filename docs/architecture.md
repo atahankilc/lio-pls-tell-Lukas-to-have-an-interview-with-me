@@ -624,6 +624,106 @@ the company. Shown in `GET /api/evals/status` under `overseer`.
    in the last 48 h. Not yet enforced: that the experiment moved the metric beyond its noise (the
    overseer must say so in its reason).
 
+## Shortage Radar and Negotiator: step 6 (workstream I, D-043)
+
+Status: **accepted (D-043).** Brings two of the brief's six directions to full
+strength: Shortage Radar ("out in 6 days", the challenge's own title) and Negotiator (a money outcome
+Langfuse can score). Nothing here knows a customer: inputs are canonical entities and `doc_*` tables.
+
+### Part 1: Shortage Radar
+
+**What the data offers (pattern, Acme).** Intake already loads every source as a table: a weekly plan
+workbook (a sheet with the week's units per product, one with part cover, one with inbound shipments),
+a product master with a standing weekly rate and a standard cost, a one-level BOM, an ERP shipment
+export and a logistics tracker. Shipment sources carry ETA and order references (several orders in one
+text field) but no quantity; only the tracker has a status. A doc type for the plan is not needed.
+
+**Entities** (`entities.json` version 2; help text for any manufacturer):
+
+| Entity | Columns (required in bold) | Notes |
+|---|---|---|
+| `product` | **product**, name, weekly_units, std_cost, currency | The standing build rate and the value of one finished unit. |
+| `production_plan` | **product**, **quantity**, period_start, period_end, revision | Units to build in the period. `revision` sorts (date or week of the plan file); the newest revision covering a day wins. A row without a period is not used; the product's `weekly_units` is the fallback rate. |
+| `bom` | **parent**, **child**, **quantity_per**, valid_from, valid_to | Multi-level allowed: a child may be a parent. |
+| `inbound_shipment` | **shipment**, **eta**, supplier, part, quantity, mode, order_refs, etd, status, updated_at | `order_refs`: order numbers, comma-separated. `status` mapped onto `booked`, `in_transit`, `arrived`, `delivered`, `cancelled`. Several sources become one `UNION ALL`; per shipment the row with the newer `updated_at` (else the source with a status) wins. |
+
+**Detector `stockout_projection`** (case type `stock_shortage`; `stock_below_safety` stays):
+
+1. Daily build per product: the newest plan revision covering the day, divided over `working_days` per
+   week (Monday to Friday unless a plan period says otherwise), else `weekly_units / working_days`.
+2. Daily use per part: build × BOM quantity, exploded over all levels (recursive), BOM rows valid that day.
+3. Walk day by day from the stock snapshot date over `horizon_days`: on-hand (`cv_stock`) minus use, plus
+   - open order lines at the later of planned and confirmed date (as `stock_below_safety`), and
+   - shipments not `delivered`/`cancelled`: a shipment that matches open order lines through
+     `order_refs` (and part, when given) **moves those lines' arrival to its ETA** and adds nothing of its
+     own, so nothing counts twice; an unmatched shipment adds its `quantity` at ETA, and one without a
+     quantity adds nothing. Parts the customer never stocks, orders or receives itself (on hand 0, no
+     safety stock, no order line or receipt: e.g. fitted by a supplier into another part) are left out.
+4. A finding when the projection runs out inside the horizon, or falls below safety stock from above
+   (a part already below safety is `stock_below_safety`'s finding). `due_at`: the first day below zero,
+   else the first day below safety. Summary: "below safety on X, out on Y, short by N" (or "not out within
+   N days"), the products affected and the open supply. Amount when out: the deepest shortfall × the
+   value of finished products per unit of the part (Σ planned units × `std_cost` / Σ part use), in the
+   product's currency; without a cost, or when only below safety, the gap × the order price. Dedupe key:
+   the part, so a slipping date updates the same case.
+5. Params: `horizon_days` (28), `working_days` (5), `max_snapshot_age_days` (7). A snapshot older than
+   that: no findings, the reason in `skipped`.
+
+**Case flow:** unchanged. The owner asks the supplier for the earliest date. An expedite that costs
+money (air freight, premium) goes to the buyer as a decision request; the customer's own policy decides
+who approves unplanned air freight (`doc_policy`, `who_decides`), the Acme data has such a rule.
+
+**Tests** (synthetic, invented names): two-level BOM, a shipment matching an order line (no double
+count), a plan revision replacing an older one, a part used by several products, a stale snapshot.
+
+### Part 2: Negotiator
+
+**`price_position(case_id)`**, a read-only tool built in code, no model call. For the case's part and
+supplier it returns lines, each with its source (table and row, or file and page):
+- the contract terms: price clause, adjustment or index rule, cap, notice period (`doc_contract`);
+- the price history (`cv_part_price`, `doc_supplier_notice`);
+- the annual volume and what the asked increase costs per year (`cv_purchase_order_line`, last 12 months);
+- other suppliers' prices for the same part or the same component category (`cv_part_price`, the
+  supplier part lists). These lines are also the Sourcing Scout input.
+
+**The mandate.** Before any counter-offer the owner sends the decider one decision request with the
+brief: A hold the contract price, B accept up to a ceiling, C accept the asked price. Options gain an
+optional structured field `price_ceiling: {part, unit_price, currency, price_unit}`; A carries the
+contract price, C the asked price, and B the decider's figure (the reply "B up to 4.40" is recorded with
+that figure). Uses `request_decision`, `record_decision` and D-038 batching unchanged.
+
+**The hard check (code, not a judge).** `send_email` gains an optional `offer: {part, unit_price,
+currency, price_unit}`. In the autonomy gate, before the checker:
+- an `offer` needs a decided decision on the case whose chosen option has a `price_ceiling` for that
+  part, and `unit_price` (normalised to the same price unit and currency) must not exceed it; else refused
+  with the mandate in the message;
+- the declared figure must appear in the mail body;
+- a mail with a price figure for the case's part and no `offer` is left to the checker's existing
+  `no_unauthorised_commitment` rule.
+Scored as `mandate_respected` (Layer 0, versioned like the others).
+
+**Rounds** (`case_owner.md`, negotiation section): open with the clause and a cost-basis question;
+accept a counter-offer inside the mandate in writing (`offer` = their figure); outside it, answer with a
+new argument from the brief, never the same ask twice; before the supplier's deadline, send our
+objection so the clause right is kept; close `negotiated` with the approved figure and the supplier's
+written acknowledgement.
+
+**Outcome score.** On close of a `supplier_price_increase` case: Langfuse score `negotiation_saving` =
+(asked − agreed unit price) × annual volume, in the case currency, metadata `customer_id`, `case_id`,
+`resolution`, `currency`, `evaluator_version`; also in `GET /api/runtime/outcomes` per currency.
+
+**Tests:** tool output on a synthetic contract and price history; the gate refusing a figure above the
+mandate, passing one inside it, refusing an offer without a decision.
+
+### Choices to approve
+
+1. A separate `product` entity (rate and standard cost) instead of columns on the plan.
+2. A matched shipment moves its order lines' date rather than adding quantity (no shipment quantity in
+   the data, and no double count by construction).
+3. The mandate is a structured ceiling on the decision option, and the offer is declared on the mail,
+   so the check is exact code; undeclared figures stay with the checker judge.
+4. Order: Part 1, then Part 2.
+
 ## Events added by step 1
 
 | Type | Payload | Emitted by |

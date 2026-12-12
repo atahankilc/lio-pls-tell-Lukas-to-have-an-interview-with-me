@@ -60,7 +60,7 @@ def _mapper(broken: bool = False):
             return "{}"
         calls["n"] += 1
         entity = kw["metadata"]["entity"]
-        srcs = [{"table": t, "select_sql": q} for t, q in SELECTS[entity]]
+        srcs = [{"table": t, "select_sql": q} for t, q in SELECTS.get(entity, [])]
         if broken and entity == "supplier" and "failed" not in kw["messages"][0]["content"]:
             srcs = [{"table": "suppliers", "select_sql": "SELECT no_such_column FROM suppliers"}]
         return json.dumps({"sources": srcs, "notes": []})

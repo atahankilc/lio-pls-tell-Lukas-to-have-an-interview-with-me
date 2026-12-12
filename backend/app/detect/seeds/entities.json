@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "note": "The common data model detectors read (D-032). Each customer's tables are mapped onto these by a model, checked in code. Types: text, number, date. required: the view is unusable without it.",
   "entities": [
     {"key": "purchase_order_line", "description": "One line of a purchase order the customer placed with a supplier. All order exports together (old and new systems, every layout).",
@@ -54,6 +54,43 @@
        {"name": "valid_from", "type": "date", "required": false, "help": ""},
        {"name": "valid_to", "type": "date", "required": false, "help": ""},
        {"name": "kind", "type": "text", "required": false, "help": "master, price_list or announced (a new price a supplier announced, not yet agreed)"}
+     ]},
+    {"key": "product", "description": "A finished product the customer builds, with its standing build rate and the value of one unit. From a product or item master, not from a plan revision.",
+     "columns": [
+       {"name": "product", "type": "text", "required": true, "help": "the product or finished-good number, in the form the bill of materials uses as parent"},
+       {"name": "name", "type": "text", "required": false, "help": "product name"},
+       {"name": "weekly_units", "type": "number", "required": false, "help": "units built per week at the standing rate (the planned or nominal weekly output)"},
+       {"name": "std_cost", "type": "number", "required": false, "help": "standard cost or value of one finished unit"},
+       {"name": "currency", "type": "text", "required": false, "help": "currency of std_cost, ISO code (EUR, USD, ...)"}
+     ]},
+    {"key": "production_plan", "description": "How many units of a product are planned to be built in a period. Every plan revision is a source (weekly plan files, call-off schedules); the newest revision covering a day wins. A product master without periods is not a plan: it belongs to product.",
+     "columns": [
+       {"name": "product", "type": "text", "required": true, "help": "the product number, in the form the bill of materials uses as parent"},
+       {"name": "quantity", "type": "number", "required": true, "help": "units to build in the whole period (if the table gives units per day, multiply by the period's working days)"},
+       {"name": "period_start", "type": "date", "required": false, "help": "first day of the period; when the table or its file name names only a week (e.g. 2026 W51), that week's Monday"},
+       {"name": "period_end", "type": "date", "required": false, "help": "last day of the period; for a week, that week's Sunday"},
+       {"name": "revision", "type": "text", "required": false, "help": "what makes a newer plan win, sortable as text: the plan's date as YYYY-MM-DD, or its year and week as YYYY-Www, from a column or the file name"}
+     ]},
+    {"key": "bom", "description": "Bill of materials: how many of a child part go into one unit of a parent (a product or an assembly). Several levels are allowed.",
+     "columns": [
+       {"name": "parent", "type": "text", "required": true, "help": "the product or assembly number"},
+       {"name": "child", "type": "text", "required": true, "help": "the component or part number, in the form the stock and the orders use"},
+       {"name": "quantity_per", "type": "number", "required": true, "help": "quantity of the child in one unit of the parent"},
+       {"name": "valid_from", "type": "date", "required": false, "help": "first day this line is valid"},
+       {"name": "valid_to", "type": "date", "required": false, "help": "last day this line is valid"}
+     ]},
+    {"key": "inbound_shipment", "description": "A shipment on its way to the customer (booked, in transit, arrived at a port or the site), from ERP shipment exports, logistics trackers or the inbound sheet of a plan. Every source is a source; the same shipment may appear in several.",
+     "columns": [
+       {"name": "shipment", "type": "text", "required": true, "help": "shipment id; the same shipment must get the same id in every source (use the id the sources share, else the container or air waybill number)"},
+       {"name": "eta", "type": "date", "required": true, "help": "expected arrival at the customer's site, else at the destination given"},
+       {"name": "supplier", "type": "text", "required": false, "help": "supplier id as the supplier table uses it"},
+       {"name": "part", "type": "text", "required": false, "help": "the customer's part number when the shipment carries one part; leave empty when it carries several"},
+       {"name": "quantity", "type": "number", "required": false, "help": "quantity of that part on the shipment; leave empty when not given"},
+       {"name": "mode", "type": "text", "required": false, "help": "sea, air, road or rail"},
+       {"name": "order_refs", "type": "text", "required": false, "help": "purchase order numbers on the shipment, comma-separated, in the form the order table uses"},
+       {"name": "etd", "type": "date", "required": false, "help": "departure date"},
+       {"name": "status", "type": "text", "required": false, "help": "one of booked, in_transit, arrived, delivered, cancelled"},
+       {"name": "updated_at", "type": "date", "required": false, "help": "when this source last changed the row, if it says"}
      ]}
   ]
 }
