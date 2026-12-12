@@ -277,7 +277,8 @@ async def test_case_flow_puts_every_actor_in_its_lane(clean_db, monkeypatch):
     ask = by_kind["ask"]
     assert ask["to_lane"] == "customer" and [o["recommended"] for o in ask["items"]] == [True, False]
     assert [o["kind"] for o in f["open_items"]] == ["decision"]
-    assert {x["lane"] for x in f["actors"]} == {"team", "checks"}
+    assert {x["lane"] for x in f["actors"]} == {"team", "checks", "customer"}
+    assert next(x for x in f["actors"] if x["name"] == "Pat")["received"] == 1  # addressed, never acted
     assert caseflow.build(999) is None
 
 

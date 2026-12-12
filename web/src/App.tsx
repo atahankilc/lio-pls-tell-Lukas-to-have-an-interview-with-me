@@ -6,7 +6,8 @@ import { atStake, isOpen, money, nameOf, spend, type WorldState } from "./state"
 import { Icon } from "./ui/Icon";
 import { Inspector } from "./ui/Inspector";
 import { CasesPanel, MailPanel, NowPanel, type PanelState } from "./ui/Panels";
-import { CaseStory } from "./ui/StoryView";
+import { CaseFlowView } from "./ui/CaseFlow";
+import "./ui/caseflow.css";
 import { Narrator } from "./ui/Narrator";
 import { clock, usd } from "./ui/describe";
 
@@ -32,7 +33,6 @@ export function App() {
     else setPanel({ kind: "cases", caseId: t.caseId });
   }, []);
   const beatRef = useRef<((i: number) => void) | null>(null);
-  const [worldObj, setWorldObj] = useState<World | null>(null);
   const openRef = useRef(openTarget);
   openRef.current = openTarget;
   const panelOpen = useRef(panel !== null);
@@ -47,7 +47,6 @@ export function App() {
       if (dead || !host.current) return;
       w = new World(host.current, { onSelect: setSelected, onAuto: setAuto, onOpen: (t) => openRef.current(t), onBeat: (i) => beatRef.current?.(i) });
       world.current = w;
-      setWorldObj(w);
       w.setInset(panelOpen.current ? PANEL_W : 0); // the Now panel is open from the start
       director.attach(w);
       director.start();
@@ -88,7 +87,7 @@ export function App() {
         <Approvals s={snap.state} onPick={setSelected} onOpen={setPanel} />
       </div>
       {log && <Feed s={snap.state} onPick={setSelected} />}
-      {panel?.kind === "story" && <CaseStory key={panel.caseId} caseId={panel.caseId} state={snap.state} world={worldObj} onOpen={setPanel} onClose={close} beatHook={beatRef} />}
+      {panel?.kind === "story" && <CaseFlowView key={panel.caseId} caseId={panel.caseId} state={snap.state} onOpen={setPanel} onClose={close} />}
       {snap.ready && panel?.kind !== "story" && <Narrator state={snap.state} onOpen={openTarget} log={log} onLog={() => setLog((v) => !v)} />}
       <Controls snap={snap} auto={auto} panel={panel} onPanel={setPanel} onRecenter={() => world.current?.recenter()} />
       <Quiet snap={snap} />

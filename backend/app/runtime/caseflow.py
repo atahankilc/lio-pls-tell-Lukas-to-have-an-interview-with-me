@@ -139,10 +139,10 @@ def build(case_id: int) -> dict | None:
 
     nodes: list[dict] = []
 
-    def add(ts, kind, lane, actor, title, *, to_lane=None, to_name=None, text="", body="", items=None,
-            chips=None, **refs) -> dict:
+    def add(ts, kind, lane, actor, title, *, to_lane=None, to_name=None, to_actor=None, text="", body="",
+            items=None, chips=None, **refs) -> dict:
         n = {"id": f"n{len(nodes)}", "ts": _iso(ts), "kind": kind, "lane": lane, "actor": actor,
-             "actor_name": name(actor), "to_lane": to_lane, "to_name": to_name, "title": title,
+             "actor_name": name(actor), "to_lane": to_lane, "to_name": to_name, "to_actor": to_actor, "title": title,
              "text": text, "body": body[:6000], "items": items or [], "chips": chips or [],
              "refs": {k: v for k, v in refs.items() if v is not None}}
         nodes.append(n)
@@ -171,7 +171,9 @@ def build(case_id: int) -> dict | None:
         data = {k: v for k, v in (f.data or {}).items() if isinstance(v, (str, int, float)) and len(str(v)) < 80}
         items = [{"title": _human(k), "text": str(v)} for k, v in list(data.items())[:10]]
         if f.outcome == "opened" or (f is findings[0] and f.outcome != "unchanged"):
-            add(f.at, "detected", "data", actor, f"Found: {f.title}", to_lane="team", to_name=name(case.owner_agent_id),
+            at = min(f.at, opened.ts) if opened else f.at  # the finding comes before the case it opens
+            add(at, "detected", "data", actor, f"Found: {f.title}", to_lane="team", to_name=name(case.owner_agent_id),
+                to_actor=(opened.agent_id if opened and opened.agent_id in agents else case.owner_agent_id),
                 text=_money(f.amount, f.currency), items=items)
         elif f.outcome == "updated" and f.amount != prev_amount:
             add(f.at, "redetected", "data", actor, "Looked again after new data: the finding changed",
@@ -230,7 +232,7 @@ def build(case_id: int) -> dict | None:
         p = e.payload or {}
         if e.type == "case.updated" and p.get("owner") and p["owner"] != last_owner:
             add(e.ts, "assigned", "team", p.get("by") or e.agent_id or "system",
-                f"Gave the case to {name(p['owner'])}", to_name=name(p["owner"]),
+                f"Gave the case to {name(p['owner'])}", to_lane="team", to_name=name(p["owner"]), to_actor=p["owner"],
                 text=f"Before: {name(last_owner)}" if last_owner else "")
             last_owner = p["owner"]
     for e in loose_edits:
@@ -246,7 +248,7 @@ def build(case_id: int) -> dict | None:
         if not answer and res:
             answer = str(res)[:1200]
         add(w.started_at, "worker", "data", "worker", f"Checked for {name(w.parent_agent_id)}",
-            to_lane="team", to_name=name(w.parent_agent_id), text=_short(w.objective, 200),
+            to_lane="team", to_name=name(w.parent_agent_id), to_actor=w.parent_agent_id, text=_short(w.objective, 200),
             body=f"Asked: {w.objective}\n\nAnswer: {answer}" if answer else f"Asked: {w.objective}",
             chips=[{"label": w.status, "tone": "ok" if w.status == "done" else "bad"}]
             + ([{"label": f"{w.unverified} quote(s) not found in source", "tone": "warn"}] if w.unverified else []))
@@ -258,6 +260,7 @@ def build(case_id: int) -> dict | None:
         handoff = m.kind == "task" and m.from_id != "human"
         add(m.created_at, "note", "team", m.from_id,
             f"{'Handed work to' if handoff else 'Wrote to'} {name(m.to_id)}", to_name=name(m.to_id),
+            to_lane="team" if m.to_id in agents or m.to_id == "human" else None, to_actor=m.to_id,
             text=_short(m.body, 240), body=m.body or "", message_id=m.id)
 
     # Decision requests and the answers.
@@ -272,6 +275,7 @@ def build(case_id: int) -> dict | None:
         opts = [{"title": f"{o.get('key', '')}. {o.get('action', '')}", "text": o.get("effect", ""),
                  "recommended": bool(a.recommended) and o.get("key") == a.recommended} for o in (a.options or [])]
         add(a.created_at, "ask", "team", a.requested_by, f"Asked {decider} to decide", to_lane="customer",
+            to_actor=f"person:{decider}",
             to_name=decider, text=_short(a.topic or a.question, 220),
             body="\n\n".join(x for x in (a.question, f"Why now: {a.why_now}" if a.why_now else "",
                                          f"Why this person: {a.basis}" if a.basis else "",
@@ -290,7 +294,9 @@ def build(case_id: int) -> dict | None:
                 chosen = next((o for o in (a.options or []) if o.get("key") == a.chosen), None)
                 label = f"Chose {a.chosen}" if a.chosen else ("Sent it to someone else" if a.status == "redirected"
                                                               else "Answered")
-                add(a.decided_at, "decision", "customer", f"person:{decider}", label, to_lane="team",
+                reply = next((mm for mm in mail if mm.id == a.decision_email_id), None)
+                at = min(a.decided_at, reply.at) if reply else a.decided_at  # when the answer arrived
+                add(at, "decision", "customer", f"person:{decider}", label, to_lane="team", to_actor=a.requested_by,
                     to_name=name(a.requested_by),
                     text=_short(chosen.get("action") if chosen else a.answer, 220),
                     body=(f"Their words: “{a.answer}”" if a.answer else ""),
@@ -310,7 +316,7 @@ def build(case_id: int) -> dict | None:
         failed = [k for k, v in (c.checks or {}).items() if v is False]
         actor = "mail-desk" if c.stage == "hard" else "checker"
         add(c.created_at, "check", "checks", actor, f"Stopped a mail from {name(c.agent_id)}{who}",
-            to_lane="team", to_name=name(c.agent_id),
+            to_lane="team", to_name=name(c.agent_id), to_actor=c.agent_id,
             text=_short(f"“{c.subject}”: {c.reasons}" if c.subject else c.reasons, 260),
             body=f"Subject: {c.subject}\n\n{c.body}" if c.body else "",
             items=[{"title": _human(k), "text": "failed"} for k in failed],
@@ -323,7 +329,7 @@ def build(case_id: int) -> dict | None:
             ok = d.status == "approved"
             add(d.decided_at, "review", "checks", d.decided_by or "human",
                 f"{'Approved' if ok else 'Rejected'} {name(d.agent_id)}'s draft to {d.to_name or 'someone'}",
-                to_lane="team", to_name=name(d.agent_id), text=_short(d.note or d.subject, 220), body=d.body or "",
+                to_lane="team", to_name=name(d.agent_id), to_actor=d.agent_id, text=_short(d.note or d.subject, 220), body=d.body or "",
                 chips=[{"label": d.status, "tone": "ok" if ok else "bad"}], draft_id=d.id, thread_id=d.thread_id)
 
     # Mail out and in.
@@ -341,12 +347,13 @@ def build(case_id: int) -> dict | None:
                     chips.append({"label": "rules ✓" if c.stage == "hard" else f"{c.checker_version or 'checker'} ✓",
                                   "tone": "ok", "why": "; ".join(_human(k) for k, v in (c.checks or {}).items() if v)})
                     passed.remove(c)
-            add(mm.at, "mail_out", "team", sender, f"Wrote to {who}", to_lane=lane, to_name=who,
+            add(mm.at, "mail_out", "team", sender, f"Wrote to {who}", to_lane=lane, to_name=who, to_actor=f"person:{who}",
                 text=_short(mm.text, 240), body=f"Subject: {mm.subject}\n\n{mm.text}", chips=chips,
                 thread_id=mm.thread_id)
         else:
             add(mm.at, "mail_in", lane, f"person:{who}", f"{who} replied", to_lane="team",
                 to_name=name(thread[mm.thread_id].owner_agent_id) if mm.thread_id in thread else "",
+                to_actor=thread[mm.thread_id].owner_agent_id if mm.thread_id in thread else None,
                 text=_short(mm.text, 240), body=f"Subject: {mm.subject}\n\n{mm.text}",
                 chips=[{"label": "auto-reply", "tone": "warn"}] if mm.auto_reply else [], thread_id=mm.thread_id)
             nodes[-1]["actor_name"] = who
@@ -369,13 +376,18 @@ def build(case_id: int) -> dict | None:
     for i, n in enumerate(nodes):
         n["id"] = f"n{i}"
 
-    # Who took part, in order of first appearance.
-    actors: dict[tuple, dict] = {}
+    # Who took part, in order of first appearance: those who acted and those who were addressed.
+    actors: dict[str, dict] = {}
+
+    def cast(aid, nm, lane):
+        return actors.setdefault(aid, {"id": aid, "name": nm, "lane": lane, "count": 0, "received": 0,
+                                       "title": agents[aid].title if aid in agents else ""})
     for n in nodes:
-        key = (n["actor"], n["lane"])
-        a = actors.setdefault(key, {"id": n["actor"], "name": n["actor_name"], "lane": n["lane"], "count": 0,
-                                    "title": agents[n["actor"]].title if n["actor"] in agents else ""})
-        a["count"] += 1
+        cast(n["actor"], n["actor_name"], n["lane"])["count"] += 1
+        if n["to_actor"] and n["to_actor"] != n["actor"]:
+            cast(n["to_actor"], n["to_name"] or name(n["to_actor"]), n["to_lane"] or "team")["received"] += 1
+    order = ("data", "team", "checks", "customer", "supplier")
+    cast_list = sorted(actors.values(), key=lambda a: order.index(a["lane"]) if a["lane"] in order else 9)
 
     return {
         "case": {
@@ -394,7 +406,7 @@ def build(case_id: int) -> dict | None:
         },
         "objectives": [{"id": o.id, "title": o.title, "status": o.status} for o in objectives],
         "open_items": _open_items(case, approvals, threads, drafts, mail, name, who_of_thread),
-        "actors": list(actors.values()),
+        "actors": cast_list,
         "nodes": nodes,
     }
 
@@ -431,14 +443,17 @@ def _open_items(case, approvals, threads, drafts, mail, name, who_of_thread) -> 
     asked = {a.mail_thread_id for a in approvals if a.status == "pending"}
     last = {}
     for mm in mail:
-        last[mm.thread_id] = mm
+        if mm.direction == "out" or not mm.auto_reply:
+            last[mm.thread_id] = mm
+    auto = {mm.thread_id for mm in mail if mm.direction == "in" and mm.auto_reply and mm.at >= last.get(mm.thread_id, mm).at}
     for t in threads:
         if t.case_id != case.id or t.status == "closed" or t.id not in last or t.id in asked:
             continue
         m = last[t.id]
         if m.direction == "out":
             items.append({"kind": "reply", "title": f"Reply from {who_of_thread(t.id)}",
-                          "text": _short(t.subject, 160), "since": _iso(m.at), "thread_id": t.id})
+                          "text": ("Only an automatic reply so far (out of office or similar). " if t.id in auto else "")
+                          + _short(t.subject, 160), "since": _iso(m.at), "thread_id": t.id})
         else:
             items.append({"kind": "our_move", "title": f"{who_of_thread(t.id)} answered; our move",
                           "text": _short(m.text, 160), "since": _iso(m.at), "thread_id": t.id})

@@ -928,6 +928,20 @@ before discovery), `discovered`, `work` (a later turn that touched the case: doc
 read, queries run, mail threads checked), `update`, `handoff`, `message`, `draft`,
 `review`, `email_out`, `email_in`, `approval`, `objective`, `status`. Built from what is
 already recorded (`app/runtime/timeline.py`).
+`GET /api/runtime/cases/{id}/flow` is the same case as a flow chart in lanes, which the
+world UI shows when a case is opened (D-046): `{case (with found_by, waiting_on,
+wait_reason, next_action, resolution, closing_proof, subject, evidence), objectives,
+open_items, actors, nodes}`. Each node `{id, ts, end_ts?, kind, lane, actor, actor_name,
+to_lane, to_name, to_actor, title, text, body, items, chips, refs}` sits in the lane of whoever
+acted: `data` (Document Controller, detectors, workers), `team` (agents, founder),
+`checks` (mail desk hard rules, checker judge, draft reviews), `customer`, `supplier`.
+Kinds: `indexed`, `detected`, `redetected`, `opened`, `assigned`, `work` (back-to-back
+turns of one agent merged; each turn an item with its summary, what it wrote on the case
+and its sources), `worker`, `note`, `check` (a stopped mail), `review`, `mail_out`
+(passed checks as chips), `mail_in`, `ask` (options, recommendation), `decision`,
+`closed`. `open_items` (pending decisions, awaited replies, our moves, drafts) is empty
+once the case is closed. `actors` lists everyone who acted or was addressed (`count`,
+`received`), ordered by lane. Built read-only from what is recorded (`app/runtime/caseflow.py`).
 
 
 While the clock runs, the workspace syncs each portal customer every

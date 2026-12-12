@@ -19,6 +19,13 @@ const PATHS: Record<string, string> = {
   send: "M2.5 8 13.5 3 10 13.5 7.6 9.2 2.5 8Zm5.1 1.2L13.5 3",
   frame: "M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10",
   link: "M6.5 3.5h-3v9h9v-3M9 2.5h4.5V7M13.5 2.5 7.5 8.5",
+  alert: "M8 2.2 14 13H2L8 2.2Zm0 4.3v3.2m0 1.9v.1",
+  decide: "M8 2.5v4M8 6.5 3.5 10v3.5M8 6.5l4.5 3.5v3.5M2 13.5h3M11 13.5h3",
+  stop: "M5.5 2h5L14 5.5v5L10.5 14h-5L2 10.5v-5L5.5 2Zm-1 6h7",
+  check: "M3 8.5 6.5 12 13 4.5",
+  folder: "M2 4h4.5l1.5 1.5h6V13H2V4Z",
+  inbox: "M2 9.5 4 3h8l2 6.5V13H2V9.5Zm0 0h3.5L6.5 11h3l1-1.5H14",
+  person: "M8 2.5a2.6 2.6 0 1 1 0 5.2 2.6 2.6 0 0 1 0-5.2ZM3 13.5c.6-2.6 2.6-4 5-4s4.4 1.4 5 4",
 };
 
 export type IconName = keyof typeof PATHS;

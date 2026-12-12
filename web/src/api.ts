@@ -323,6 +323,73 @@ export interface CaseTimeline {
   steps: TimelineStep[];
 }
 
+export type FlowLane = "data" | "team" | "checks" | "customer" | "supplier";
+
+export interface FlowChip {
+  label: string;
+  tone: "ok" | "bad" | "warn" | "info";
+  why?: string;
+}
+
+export interface FlowItem {
+  ts?: string | null;
+  title: string;
+  text?: string;
+  sub?: string;
+  concluded?: string;
+  status?: string;
+  sources?: string[];
+  url?: string | null;
+  recommended?: boolean;
+}
+
+/** One act in a case's flow, in the lane of whoever acted (GET /api/runtime/cases/{id}/flow). */
+export interface FlowNode {
+  id: string;
+  ts: string | null;
+  end_ts?: string | null;
+  kind: "indexed" | "detected" | "redetected" | "opened" | "assigned" | "work" | "worker" | "note" | "check" | "review" | "mail_out" | "mail_in" | "ask" | "decision" | "closed";
+  lane: FlowLane;
+  actor: string | null;
+  actor_name: string;
+  to_lane: FlowLane | null;
+  to_name: string | null;
+  to_actor: string | null;
+  title: string;
+  text: string;
+  body: string;
+  items: FlowItem[];
+  chips: FlowChip[];
+  refs: { trace_url?: string; thread_id?: number; approval_id?: number; draft_id?: number; message_id?: number };
+}
+
+export interface FlowOpenItem {
+  kind: "decision" | "reply" | "our_move" | "draft";
+  title: string;
+  text: string;
+  since: string | null;
+  due?: string | null;
+  approval_id?: number;
+  thread_id?: number;
+  draft_id?: number;
+}
+
+export interface CaseFlow {
+  case: {
+    id: number; title: string; type: string; type_label: string; status: string; stage: string;
+    owner: string | null; owner_name: string; value_amount: number | null; value_currency: string | null;
+    summary: string; subject: Record<string, unknown>; evidence: { source: string; quote: string }[];
+    next_action: string; next_action_at: string | null; waiting_on: string; wait_reason: string;
+    deadline_at: string | null; resolution: string; closing_proof: Record<string, unknown>;
+    created_at: string; closed_at: string | null; updated_at: string;
+    found_by: { id: string; name: string; kind: "detector" | "agent" | "other" };
+  };
+  objectives: { id: number; title: string; status: string }[];
+  open_items: FlowOpenItem[];
+  actors: { id: string; name: string; lane: FlowLane; count: number; received: number; title: string }[];
+  nodes: FlowNode[];
+}
+
 async function get<T>(path: string, signal?: AbortSignal): Promise<T> {
   const r = await fetch(API_URL + path, { signal });
   if (!r.ok) throw new Error(`${path}: ${r.status}`);
@@ -367,6 +434,7 @@ export const api = {
   coverage: (customerId: string) => get<Coverage>(`/api/workspace/${encodeURIComponent(customerId)}/coverage`),
   evalStatus: () => get<{ evaluators: EvaluatorRow[]; bar: { tpr: number; tnr: number; min_per_label: number } }>("/api/evals/status"),
   outcomes: (customerId: string) => get<{ now: Funnel }>(`/api/evals/outcomes?customer_id=${encodeURIComponent(customerId)}`),
+  caseFlow: (id: number, signal?: AbortSignal) => get<CaseFlow>(`/api/runtime/cases/${id}/flow`, signal),
   caseTimeline: (id: number) => get<CaseTimeline>(`/api/runtime/cases/${id}/timeline`),
   objectives: (includeClosed = true) => get<Objective[]>(`/api/runtime/objectives?include_closed=${includeClosed}`),
   mailThreads: () => get<MailThread[]>("/api/mail/threads"),

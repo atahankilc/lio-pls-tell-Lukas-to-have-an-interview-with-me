@@ -17,7 +17,7 @@ export type PanelState =
 export type Open = (p: PanelState) => void;
 
 /** Reload `load` now and again (debounced) whenever an event of interest arrives. */
-function useLive(load: (signal: AbortSignal) => void, interested: (type: string) => boolean) {
+export function useLive(load: (signal: AbortSignal) => void, interested: (type: string) => boolean) {
   useEffect(() => {
     const ac = new AbortController();
     load(ac.signal);
