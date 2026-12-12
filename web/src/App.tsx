@@ -25,7 +25,7 @@ export function App() {
   const host = useRef<HTMLDivElement>(null);
   const world = useRef<World | null>(null);
   const [panel, setPanel] = useState<PanelState | null>(() => {
-    // /?story=<case id> opens straight into that case's story (the customer page links here)
+    // /?story=<case id> opens straight into that case's story
     const story = Number(new URLSearchParams(location.search).get("story"));
     return Number.isInteger(story) && story > 0 ? { kind: "story", caseId: story } : { kind: "now" };
   });
@@ -245,7 +245,6 @@ function Dock({ snap, auto, panel, onPanel, onRecenter, waiting }: { snap: Snaps
   const objectives = Object.values(snap.state.objectives);
   const underWay = objectives.filter((o) => o.status === "active" || o.status === "waiting" || o.status === "proposed").length;
   const waitingObj = objectives.filter((o) => o.status === "waiting").length;
-  const customerId = Object.keys(snap.state.places).find((p) => p.startsWith("customer:"))?.slice("customer:".length);
   const on = (kind: PanelState["kind"]) => panel?.kind === kind || (kind === "cases" && panel?.kind === "story");
   const toggle = (kind: "now" | "cases" | "mail" | "inbox" | "jury") => onPanel(panel?.kind === kind ? null : { kind });
   const item = (kind: "now" | "cases" | "mail" | "inbox" | "jury", icon: string, label: string, count: number, hot: boolean, title: string, extra = "") => (
@@ -269,12 +268,6 @@ function Dock({ snap, auto, panel, onPanel, onRecenter, waiting }: { snap: Snaps
             <Icon name="frame" size={18} />
             <span>Recenter</span>
           </button>
-        )}
-        {customerId && (
-          <a className="dock-item small" href={`/customer/${encodeURIComponent(customerId)}`} title="The page the customer sees">
-            <Icon name="link" size={18} />
-            <span>Customer</span>
-          </a>
         )}
         {!r && (
           <>
