@@ -4,25 +4,29 @@ import { director, type Snapshot } from "./director";
 import { Timeline } from "./ui/Timeline";
 import { WaitingStrip, waits } from "./ui/Waiting";
 import { World, type WorldTarget } from "./scene/World";
-import { isOpen } from "./state";
 import { Icon } from "./ui/Icon";
 import { Inspector } from "./ui/Inspector";
 import { JuryBody, juryCount, useJury } from "./ui/JuryPanel";
-import { CasesPanel, type PanelState } from "./ui/Panels";
-import { CaseFlowView } from "./ui/CaseFlow";
+import { type PanelState } from "./ui/Panels";
+import { CasesView } from "./ui/CasesView";
 import { ForYouBody, LearnedBody, useLessons, useNeedsYou } from "./ui/YourTurn";
-import "./ui/caseflow.css";
 import { NewsBar } from "./ui/NewsBar";
 import { HudCard } from "./ui/Hud";
 import { NowBody, nowCounts } from "./ui/NowCard";
 
-/* The HUD: a dock on the left edge opens the full-height panels (cases, an agent, a case's story), and the
-   world slides right to keep everything in view. Two cards float over the world: Now and the jury at top
-   left, what waits for you and what the team learned from you at top right. Each folds to its tabs. */
-const DOCK_W = 84;
+/* Two screens, switched at the top centre: the map (the company as a model, with its cards and the
+   timeline) and the cases (a list, the case, and your move; no 3D). On the map, two cards float over the
+   world: Now and the jury at top left, what waits for you and what the team learned from you at top right.
+   An agent opens in a panel on the left and the world slides right to keep it in view. */
 const PANEL_W = 440;
-/** The case story opens wide; the world keeps a strip on the right. */
-const storyWidth = (w: number) => Math.max(PANEL_W, w - DOCK_W - Math.min(760, Math.max(300, w * 0.26)));
+type View = "map" | "cases";
+
+/** The case in the address (?case=, or the older ?story=), if any. */
+function caseFromUrl(): number | null {
+  const q = new URLSearchParams(location.search);
+  const n = Number(q.get("case") ?? q.get("story"));
+  return Number.isInteger(n) && n > 0 ? n : null;
+}
 
 export function App() {
   const snap = useSyncExternalStore(director.subscribe, director.getSnapshot);
@@ -32,11 +36,23 @@ export function App() {
   const [threads, setThreads] = useState<MailThread[]>([]);
   // the bottom: the timeline, or the waiting chart (taller: one row per waiting case)
   const [bottomTab, setBottomTab] = useState<"timeline" | "waiting">("timeline");
-  const [panel, setPanel] = useState<PanelState | null>(() => {
-    // /?story=<case id> opens straight into that case's story
-    const story = Number(new URLSearchParams(location.search).get("story"));
-    return Number.isInteger(story) && story > 0 ? { kind: "story", caseId: story } : null;
-  });
+  const [view, setView] = useState<View>(() => (caseFromUrl() ? "cases" : "map"));
+  const [caseId, setCaseId] = useState<number | null>(caseFromUrl);
+  // only an agent opens as a panel now; the rest are places to go
+  const [agentPanel, setAgentPanel] = useState<Extract<PanelState, { kind: "agent" }> | null>(null);
+  const panel = agentPanel;
+  /** Go where a link points: a case opens in the cases view, an agent on the map. */
+  const open = useCallback((p: PanelState | null) => {
+    if (!p) return setAgentPanel(null);
+    if (p.kind === "agent") {
+      setAgentPanel(p);
+      setView("map");
+    } else {
+      if (p.caseId != null) setCaseId(p.caseId);
+      setView("cases");
+    }
+  }, []);
+  const setPanel = open;
   // the two cards over the world: which tab each shows, and whether it is unfolded
   const [left, setLeft] = useState<{ tab: "now" | "jury"; open: boolean }>({ tab: "now", open: true });
   const [right, setRight] = useState<{ tab: "for" | "learned"; open: boolean }>({ tab: "for", open: true });
@@ -59,14 +75,16 @@ export function App() {
   const beatRef = useRef<((i: number) => void) | null>(null);
   const openRef = useRef(openTarget);
   openRef.current = openTarget;
-  const [vw, setVw] = useState(() => window.innerWidth);
+  // the address follows the case you look at, so a reload or a shared link lands on it
   useEffect(() => {
-    const on = () => setVw(window.innerWidth);
-    window.addEventListener("resize", on);
-    return () => window.removeEventListener("resize", on);
-  }, []);
-  const storyW = storyWidth(vw);
-  const inset = DOCK_W + (panel ? (panel.kind === "story" ? storyW : PANEL_W) : 0);
+    const q = new URLSearchParams(location.search);
+    q.delete("story");
+    if (view === "cases" && caseId != null) q.set("case", String(caseId));
+    else q.delete("case");
+    const s = q.toString();
+    history.replaceState(null, "", `${location.pathname}${s ? `?${s}` : ""}${location.hash}`);
+  }, [view, caseId]);
+  const inset = panel ? PANEL_W : 0;
   const insetRef = useRef(inset);
   insetRef.current = inset;
 
@@ -158,7 +176,7 @@ export function App() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setPanel(null);
+      if (e.key === "Escape") setAgentPanel(null);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -170,16 +188,14 @@ export function App() {
   const jury = useJury();
   const [lessons, setLessons] = useLessons();
   threadsRef.current = threads;
-  const story = panel?.kind === "story";
+  const story = view === "cases";
   const now = nowCounts(snap.state);
   const jc = juryCount(jury);
 
   return (
-    <div className={`app${panel ? " with-panel" : ""}`} style={{ "--inset": `${inset}px`, "--dock-w": `${DOCK_W}px`, "--panel-w": `${PANEL_W}px`, "--story-w": `${storyW}px`, ...(bottomTab === "waiting" ? { "--tl-h": "min(380px, 46vh)" } : {}) } as CSSProperties}>
+    <div className={`app view-${view}${panel ? " with-panel" : ""}`} style={{ "--inset": `${view === "map" ? inset : 0}px`, "--dock-w": "0px", "--panel-w": `${PANEL_W}px`, ...(bottomTab === "waiting" ? { "--tl-h": "min(380px, 46vh)" } : {}) } as CSSProperties}>
       <div className="world" ref={host} />
-      {panel?.kind === "story" && <CaseFlowView key={panel.caseId} caseId={panel.caseId} state={snap.state} onOpen={setPanel} onClose={close} />}
-      {snap.ready && panel?.kind !== "story" && <NewsBar state={snap.state} onOpen={openTarget} />}
-      <Dock snap={snap} panel={panel} onPanel={setPanel} />
+      {snap.ready && <NewsBar state={snap.state} onOpen={openTarget} />}
       {snap.ready && !story && (
         <HudCard
           side="left"
@@ -210,39 +226,31 @@ export function App() {
           {right.tab === "for" ? <ForYouBody data={needsYou} onOpen={setPanel} /> : <LearnedBody lessons={lessons} setLessons={setLessons} />}
         </HudCard>
       )}
-      {!auto && (
-        <button className="recenter" onClick={() => world.current?.recenter()} title="Frame the whole world again">
-          <Icon name="frame" size={16} />
-          Recenter
-        </button>
-      )}
+      {view === "cases" && <CasesView state={snap.state} caseId={caseId} onSelect={setCaseId} needsYou={needsYou} onAgent={(id) => open({ kind: "agent", id })} />}
+      <div className="view-bar">
+        <nav className="view-switch" aria-label="Screens">
+          <button className={view === "map" ? "on" : ""} aria-pressed={view === "map"} onClick={() => setView("map")} title="The company as a model: who works on what, live">
+            <Icon name="frame" size={16} />
+            Map
+          </button>
+          <button className={view === "cases" ? "on" : ""} aria-pressed={view === "cases"} onClick={() => setView("cases")} title="Every case: where it stands, what happened, and your move">
+            <Icon name="case" size={16} />
+            Cases
+            {(needsYou?.cases.length ?? 0) > 0 && <b title="Cases with a move for you">{needsYou!.cases.length}</b>}
+          </button>
+        </nav>
+        {view === "map" && !auto && (
+          <button className="recenter" onClick={() => world.current?.recenter()} title="Frame the whole world again">
+            <Icon name="frame" size={16} />
+            Recenter
+          </button>
+        )}
+      </div>
       <Bottom snap={snap} people={people} threads={threads} onOpen={openTarget} tab={bottomTab} setTab={setBottomTab} />
       <Quiet snap={snap} />
       <Opening ready={snap.settled} lost={snap.link === "lost"} />
-      {panel?.kind === "agent" && <Inspector key={panel.id} id={panel.id} state={snap.state} live={live} onClose={close} onOpen={setPanel} />}
-      {panel?.kind === "cases" && <CasesPanel state={snap.state} view={panel} onOpen={setPanel} onClose={close} waiting={needsYou} />}
+      {view === "map" && panel && <Inspector key={panel.id} id={panel.id} state={snap.state} live={live} onClose={close} onOpen={setPanel} />}
     </div>
-  );
-}
-
-/* The dock: the case list, the way into every case. */
-function Dock({ snap, panel, onPanel }: { snap: Snapshot; panel: PanelState | null; onPanel: (p: PanelState | null) => void }) {
-  const openCases = Object.values(snap.state.cases).filter(isOpen).length;
-  const on = panel?.kind === "cases" || panel?.kind === "story";
-  return (
-    <nav className="dock" aria-label="Panels">
-      <button
-        className={`dock-item${on ? " on" : ""}`}
-        onClick={() => onPanel(panel?.kind === "cases" ? null : { kind: "cases" })}
-        disabled={!snap.ready || !!snap.replay}
-        aria-pressed={on}
-        title="Every case, open and closed"
-      >
-        <Icon name="case" size={20} />
-        <span>Cases</span>
-        {openCases > 0 && <b className="count">{openCases}</b>}
-      </button>
-    </nav>
   );
 }
 
