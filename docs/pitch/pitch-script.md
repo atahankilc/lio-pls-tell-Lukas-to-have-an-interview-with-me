@@ -1,201 +1,201 @@
-# Atem: pitch video script (v2)
+# Atem: pitch video script (v3, told on the product)
 
-_Branch `storyline`, Sat 12 Dec 2026. A general product film (D-068): a creative opening, a short visual tour,
-Acme as the example, the business case through Acme, then the pricing tiers. The voice is written for about
-4:30. Numbers in brackets `[…]` are measured values; refresh them before recording (table at the end)._
+_Sat 12 Dec 2026, main session, refactor of Melike's v2 (D-068, D-069). v2 is in git history (commit 0f0fb80).
+Length 5:00. Everything between the opening and the close is a screen recording of the running app on Acme's real
+data, with voice over it. The opening and the close are left open on purpose; Melike's coded opening
+(`docs/pitch/opening/`) is the candidate for the first one. Figures in brackets `[…]` are measured; refresh them
+before recording (table at the end). About 140 spoken words a minute._
 
-**One sentence:** Atem is a procurement team you hire, made of AI agents. It reads every contract, order and
-delivery note, chases suppliers, and asks your people only what needs a person.
+**One sentence:** Atem is a procurement team made of AI agents that starts from nothing at a new customer, grows
+into the work, and gets better every day: about the customer, about its suppliers, and about how to run itself.
 
-**The idea behind the opening:** *Atem* is German for *breath*. A procurement team never gets to breathe;
-Atem gives it that breath back. The team lead's one deep breath is the way into the product.
+**The thread through the film:** time. We do not show a finished dashboard. We show a company being born on the
+timeline and learning as the hours pass. Every scene is a moment on that timeline.
 
 ---
 
-## 1. Opening: just take a breath (0:00–0:30)
+## 0. Opening (0:00–0:25) — open, decide later
 
-Built as code: `docs/pitch/opening/` (README there). Light isometric style, the same look as the product's UI.
+Candidate: Melike's coded scene, cut to about 25 s (`docs/pitch/opening/`, README there): the office passes the
+problem around until the team lead slumps; "Just take a breath"; her laptop opens into Atem's world. Its last shot
+(the empty map) is the first shot of section 1, so the cut is seamless.
 
-**0:00–0:13, no narrator. Nobody's problem.** A procurement office full of people at their desks; the team
-lead sits in front with her back to us, at her laptop. A clock card runs from *Monday 09:00* to the evening.
+## 1. Day zero: one agent, one customer, a pile of files (0:25–0:45)
 
-*0:01–0:08, one problem goes round the department, out loud.* A card drops onto one person: *Invoice 4.65 € ·
-contract says 4.20 €*. Each person reads it, says their line and throws it to the next:
-> "Hm. Not mine." · "Isn't that logistics?" · "Where's the contract?" · "Not my supplier." · "Give it to the lead."
-
-It lands on her desk; she sighs. A label appears over her: *Team lead · 1 open problem*.
-
-*0:08–0:13, then everything goes to her.* New problems (*Delivery note 40 boxes · system says 400*, *Contract
-expires in 4 days*, *Confirmation 9 days late*, …) take one hop or none, faster and overlapping:
-> "Lead?" · "Not mine." · "For you, boss." · "Your call." · "Quick question!" · "Got a minute?" · "Boss?" ·
-> "Urgent!" · "Can you check?" · "Lead's problem." · "One more."
-
-The stack on her desk grows, the label counts up to *22 open problems*, a *Leaked this quarter* counter ticks
-up and coins drip off her desk. She sinks lower with every card; at 0:13 her head drops.
-
-**0:14:** everything freezes, the sound cuts.
-> Just take a breath.
-
-**0:15–0:19:** she lifts her head and breathes in. The camera moves over her shoulder into her laptop; the
-inbox on the screen (*200+ unread*) turns into Atem, and on the breath out the screen opens up to fill the
-frame.
-
-**0:19–0:24:** inside Atem's world, as in the product: *Our company* with its agents, the *Customer* room, the
-*Suppliers*. The same problems from the office hang over the customer's room and fly to the agents as cases;
-the customer's team stops frowning; mail flies to the suppliers and back.
-
-**0:24–0:30:** **A T E M**, breathing.
-> We're Atem. We give your team its breath back.
-
-## 2. What Atem is (0:30–0:45)
-
-**On screen:** Continues from the end of section 1: the whole world (our company, the customer, the suppliers),
-then into our company's rooms.
+**On screen:** Timeline at its very first event, Week scale, playhead at the left edge. The map is almost empty:
+our building, the jury bench. The first hire drops in (crate, "Joined"); the first message to it reads *"You are
+now the account lead for Acme Corporation."* It walks to the data room; "Syncing the customer's files": 408 files.
 
 **Voice:**
-> Atem is a procurement team you hire, made of AI agents. It is not software your buyers have to operate.
-> It is a team that does the work.
+> Day zero. Atem has one employee and one new customer: Acme, an automotive supplier in Hamburg. Twelve parts,
+> six suppliers, five countries, two years of records. We tell one agent who the customer is and where its files
+> are. That's the whole setup.
 
-## 3. The product, seen (0:45–1:55)
+## 2. Time-lapse: the company grows into the work (0:45–1:30)
 
-**On screen, in order, 4–6 s per shot:**
-1. Ida, the document controller, walks into the data room; the files counter runs up.
-2. The case board fills with pins: price, receipt, contract date, stock.
-3. One case opened as a flow in lanes: the source quoted next to the finding.
-4. A mail flies to a supplier building; minutes later a reply comes back from it.
-5. A decision card to a person on the customer's side: one question, a recommendation.
-6. The case panel: a draft waiting for approval, a person edits one line and approves; the edit shows up as a
-   learned rule. The "Stop asking me" button.
-7. Langfuse: a trace of one agent turn, then the overseer's experiment record (prediction vs result).
-
-**Voice:**
-> Point Atem at your data: an ERP export, a shared drive, a supplier portal. Ida reads every file, in any
-> format and language, and maps it onto one common model. Nothing is built for a single customer.
->
-> Every time new data lands, the checks run: prices against contracts, receipts against delivery notes,
-> confirmations against promises, contract deadlines, stock against the production plan. Each problem becomes
-> a case with an owner.
->
-> The owner quotes its sources, writes to the supplier from Atem's own inbox, and follows up until it has an
-> answer. When a step would commit your money, it asks the person who decides: one question, with a
-> recommendation.
->
-> Anything binding waits for you, with the whole case beside it. Change a mail, and Atem learns the rule. Trust
-> it with a supplier, and tell it: stop asking me.
->
-> And every agent is measured. Each step is traced and scored in Langfuse, and an overseer agent reads those
-> scores, tries cheaper models, and keeps only what holds quality.
-
-## 4. Our first customer: Acme (1:55–2:45)
-
-**On screen:** Title card: *Pilot customer: Acme Corporation, Hamburg. Electric coolant pumps.* Three facts
-appear: 12 bought parts · 6 suppliers · 5 countries. Then the replies from Acme's people, typed out as mail
-(addresses blurred).
+**On screen:** Press Play at 60x. In order, as they happen in the event log:
+1. Papers fly from the customer's building into the data room; the shelves fill; the reader shows
+   "<document type> · N records"; "Map redrawn · N kinds of record".
+2. Supplier buildings appear one by one as they are discovered, roads unroll to them.
+3. The auditor runs the checks: "N findings · M new"; case cards fly to desks; blocks rise in front of each company.
+4. "Hired" stamps: the overseer hires case owners, one per supplier; desks fill on the work floor.
+5. Letters start flying to suppliers and back; a portal sync drops a crate: "New data · N files".
+Hold for a beat on the full world.
 
 **Voice:**
-> Our first customer is Acme, an automotive supplier that builds electric coolant pumps in Hamburg. Twelve
-> parts, all bought in, from six suppliers in five countries.
+> Here is the first day, fast-forwarded. Every file is read once, in any format and language, and mapped onto one
+> common model of orders, receipts, contracts and stock. Nothing is built for Acme: the same checks run on every
+> customer. Each time new data lands, they run again, and every problem becomes a case with an owner.
 >
-> Before writing code, we asked their team how the work really runs. A contract renewal was four days from its
-> deadline. The Head of Procurement wrote back: *"I don't carry contract dates in my head."* The senior buyer
-> told us: *"Three people assumed somebody else had checked the date."*
->
-> On its first evening, Atem found order prices above the signed contract, a receipt booked at ten times the
-> quantity on the delivery note, and that renewal, with a full book of open orders behind it. Then it wrote to
-> the suppliers and put each decision on the right desk.
+> Nobody designed this org chart. As the work grew, the overseer hired: one owner for each supplier. By the
+> evening Atem had opened [73] cases and written [362] emails.
 
-## 5. What Atem did for Acme, and what that is worth (2:45–3:45)
+## 3. One case, with a human in the loop (1:30–2:20)
 
-**On screen:** Atem's scorecard panel for Acme; each figure animates in as it is spoken.
+**On screen:** Switch to **Cases**. Open one case with a clear arc (pick on the day; a price above contract or a
+late confirmation). Show "What happened" with the Mail and Decisions filters: the finding with its quoted source,
+the mail to the supplier, the supplier's reply minutes later. Then **Your move**: a draft "Mail waiting for your
+OK". Edit one line, choose a reason, type a line in "A line for the team", **Send my version**. Then a
+"Decision for you" card: options, "Recommended by …", evidence. Hover the **Stop asking me** chips. Last: back on
+the map, click an agent, type in the chat "What are you waiting on?" and let the answer come.
 
 **Voice:**
-> In its first [day and a half] at Acme, Atem opened [73] cases and closed [41] of them, each with proof. It
-> flagged problems a median of [17] days before the part was needed. Acme's people answered its questions in
-> about [five] minutes, with about [two] emails per closed case. Atem enforced the contract price in [six]
-> cases, and each case cost about [thirty-four] cents of model time.
+> Zoom into one case. The owner quotes its source, writes to the supplier from Atem's own inbox and chases until
+> it has an answer. Suppliers answered [84] percent of our asks, in a median of [three] minutes.
 >
-> That is what we sell: money that stops leaking, and buyer time back. Acme spends about eighteen million euros
-> a year on bought parts. We expect Atem to stop about ninety thousand euros a year from leaking, and to give
-> back a third of the buyers' time, worth about ninety thousand more. Acme is on our Starter plan: two thousand
-> euros a month, plus fifteen percent of the money that actually comes back. That is about thirty-one thousand
-> euros a year for about a hundred and eighty thousand in value: six euros back for every euro, and the fee
-> pays for itself in about two months.
+> But nothing binding leaves without a person. When a step would commit Acme's money or a date, the draft waits
+> here, with the whole case beside it. I change one line and say why: that edit becomes a rule every agent
+> follows, and the mail checker checks for it. Decisions come as one question with a recommendation. When I trust
+> the team with a supplier, I tell it: stop asking me. And I can ask any agent, any time, what it is doing.
+
+## 4. It learns, all the time (2:20–3:15)
+
+**On screen:**
+1. **Learned from you** card: rules with their quotes, "from your edit of draft #N", "from replies".
+2. A rulebook on a decider's desk thickens ("learned"); tooltip "<name>'s standing instructions".
+3. An agent's Inspector, "What it knows": behaviour patterns about a supplier, each with the supplier's own words.
+4. **Jury** tab: judges with "Catches bad" / "Passes good" gauges, "trusted" vs "in training", the label sources.
+   On the map the jury bench and the mail desk ("N passed · M sent back").
+5. Inspector of an agent: "Latest trace in Langfuse" → cut to Langfuse: the trace, its scores.
+6. Inspector: "How it got here" (Up to / Down to) and "Changes tried, predicted against observed"; the
+   "Experiment run" and "Review · verdict" stamps on the map.
+
+**Voice:**
+> While you watch, the agents keep working, and keep learning. They learn the customer: [98] standing
+> instructions from the replies of Acme's people, so they stop asking what was already answered. They learn the
+> suppliers: who answers fast, who promises Monday, who pushes back, each pattern backed by the supplier's own
+> words. With those patterns, pointless questions fell by half in our first, small test.
 >
-> The Head of Procurement buys it. The CFO signs, because it comes back as cash. We bill the share only once the
-> credit note is in, and it is capped at the annual fee.
+> And they learn how to run our own company. Judges check every mail before it leaves and every finding against
+> its source, and each judge is itself tested before it counts. All of it lands in Langfuse. That data trains the
+> judges, and the overseer reads it to manage the team: it hires, moves agents between junior and senior models,
+> and runs experiments that end in a computed verdict, not a guess.
 
-**On screen (with the voice above):** Acme's numbers as one card:
+## 5. What we built, honestly (3:15–3:35)
 
-| Acme, Starter plan | per year |
+**On screen:** The brief's six directions as a card over the map, each with a mark: live / early / not built.
+
+| Direction | Where Atem stands |
 |---|---|
-| Spend on bought parts | €18M |
-| Leakage stopped (0.5 % of spend): recovered as cash | €45k |
-| Leakage stopped (0.5 % of spend): avoided going forward | €45k |
-| Buyer time back (30 % of a 3-person team) | €92k |
-| **Value** | **€182k** |
-| Fee (€2,000 a month) | €24k |
-| Success share (15 % of the cash recovered) | €7k |
-| **Acme pays** | **€31k** |
-| **Return** | **about 6 : 1, payback about 2 months** |
+| Supplier Chaser | **Live.** Asks, follows up, respects the supplier's own date, watches goods already shipped. |
+| Contract Guard | **Live.** Price against contract, unclaimed penalties, renewal deadlines. |
+| Data Detective | **Live.** Delivery note against booking, receipt without order, drawing revision. |
+| Shortage Radar | **Early.** Projects stock-outs from the plan; "Runs out first" card; still tuning (some false alarms). |
+| Negotiator | **Built, no win yet.** Pushes back inside a ceiling the decider sets; every offer waits for a person. |
+| Sourcing Scout | **Not built, by choice.** |
 
-## 6. Pricing (3:45–4:15)
+**Voice:**
+> The brief named six directions. We run four, Negotiator has no win yet, and we chose not to build sourcing. We
+> went deep instead of wide.
 
-**On screen:** One table, built up row by row.
+## 6. What hurts at Acme, and what changed (3:35–4:05)
+
+**On screen:** The Now card: "Cases · from finding to an outcome" funnel, then the scorecard "What it is worth ·
+beyond money". Then the vault in the overseer's office: at risk, claimed, recovered.
+
+**Voice:**
+> Asked how the work really runs, Acme's Head of Procurement told us: "I don't carry contract dates in my
+> head." A key contract was four days from its deadline.
+>
+> Atem now flags problems a median of [17] days before the part is needed, for about [seventy] cents a case.
+> [14] claims are out with suppliers. Recovered so far: zero. Money counts only when the supplier's own document
+> says it came back.
+
+## 7. Business model (4:05–4:35)
+
+**On screen:** One card, built row by row (D-051 to D-053; Acme's figures are illustrative, D-069).
 
 | | **Starter** | **Growth** | **Scale** | **Enterprise** |
 |---|---|---|---|---|
 | Spend under management | up to €20M | €20–75M | €75–200M | above €200M |
 | Active suppliers | up to 25 | up to 75 | up to 250 | more than 250 |
 | **Per month, per plant** | **€2,000** | **€4,500** | **€8,000** | custom |
-| What it covers | Contract Guard: prices, receipts, penalties, renewals | Starter + Negotiator + Shortage Radar | Growth, for larger plants | custom |
-| Success share | 15 % of money recovered or saved, capped at the annual fee | | | |
+| Covers | Contract Guard: prices, receipts, penalties, renewals | Starter + Negotiator + Shortage Radar | Growth, for larger plants | custom |
+| Success share | 15 % of money that actually comes back, capped at the annual fee | | | |
 
-Footer line: *Start: free one-week leakage scan on read-only exports → 60-day pilot paid only by results →
-12 months.*
-
-**Voice:**
-> Acme is where we start, not where we stop. The same team works for any plant, and the fee grows with the
-> spend we manage and the number of suppliers. Growth adds the Negotiator and Shortage Radar, which watches the
-> line itself. Every plan costs less than one buyer's salary, and every customer starts the way Acme did, with a
-> free one-week scan.
-
-## 7. Close (4:15–4:30)
-
-**On screen:** Back to the line. The bin is full, and the rhythm starts again. End card.
+Small line under it: *Acme, Starter: about €18M spend → about €182k a year in value (leakage stopped, buyer time
+back) for about €31k. Estimate.* Footer: *Free one-week scan on read-only exports → 60-day pilot paid by results
+→ 12 months.*
 
 **Voice:**
-> Every manufacturer that buys its parts lives with this. Acme was the first.
-> Atem. Keep your line breathing.
+> Atem is hired like a team, not licensed like software. A monthly fee per plant, set by the spend and the
+> suppliers we manage, plus fifteen percent of the money that actually comes back, billed only when it is in.
+> For a plant like Acme that is about thirty thousand euros a year, less than half the cost of one buyer. The Head of
+> Procurement buys it; the CFO signs, because it comes back as cash.
 
-**End card:** **Atem**, *Your procurement team, made of agents.*, atem-lab.com
+## 8. The next customer starts smarter (4:35–4:50)
+
+**On screen:** Back on the full map, timeline at live. The overseer's office; the playbooks; the jury bench.
+
+**Voice:**
+> And the next customer starts smarter. The checks and the data model are built, every new hire inherits its
+> role's playbook, and the judges come already trained. Every customer makes Atem better for the next.
+
+## 9. Close (4:50–5:00) — open, decide later
+
+Candidate from v2: *"Every manufacturer that buys its parts lives with this. Acme was the first. Atem. Keep your
+line breathing."* End card: **Atem**, *Your procurement team, made of agents.*, atem-lab.com
 
 ---
 
 ## Production notes
 
-- **Real product, no mockups:** every product shot in section 3 and every figure in section 5 come from the
-  live app on Acme's real data. Only the factory footage in sections 1 and 7 is illustration, and it should look
-  like illustration.
-- **Never show:** email addresses, raw data rows, order or contract numbers, prices from Acme's files.
-- **Acme's business figures in section 5 are illustrative (D-069).** Acme is a fictional company, and its
-  spend, team size and leakage are not in its data. The figures were chosen to fit Acme (one plant, 12 parts,
-  6 suppliers, so Starter) and follow the method in `business-model-research.md`: leakage 0.5 % of spend with
-  half recovered as cash; time as 30 % of a team of a Head of Procurement (€140k), a senior buyer (€98k) and an
-  operative buyer (€68k), i.e. €306k. The voice says "we expect", and these are estimates. They are kept apart from the
-  measured product figures in the first paragraph of section 5, which must stay real.
-- Acme's people are simulated and answer in minutes, so the answer speed shows the system, not a forecast of
-  real people.
-- **Shorter cut (3:00):** keep only the first and last paragraph of section 3, and drop the second paragraph
-  of section 4.
+- **Real product, no mockups.** Sections 1 to 8 are screen recordings of the app on Acme's real data. Only the
+  opening and close are illustration, and they must look like illustration. The six-directions card and the
+  pricing card are text overlays, not product screens.
+- **Never show:** email addresses (blur them in mail views and the Inspector), raw data rows, order or contract
+  numbers, Acme's prices from its files.
+- **Acme's business figures in section 7 are illustrative (D-069)**, from the method in
+  `business-model-research.md`. Say "about" and keep them apart from the measured figures in sections 2, 3, 4, 6.
+- **Acme's people and the suppliers are simulated** and answer in minutes. The reply speed shows the system, not
+  a forecast of real people.
+- **Founder hints (D-063):** pick the featured case among those closed without a hint (`by_state.steered` apart).
+- **Section 8 says only what exists:** role playbooks inherited by new hires (D-067), portable checks and data
+  model, judges trained on labels. Carrying supplier knowledge across customers is not built (knowledge is per
+  customer today), so the voice does not claim it; it belongs in a Q&A answer as roadmap.
+- **Shorter cut:** drop the last paragraph of section 3 (chat) and the judges' sentence in section 4.
+
+## What the app needs before recording
+
+1. **A "from the beginning" button on the timeline.** Today the time-lapse needs: Week scale, pan "‹" to the
+   first event, click the far left of the track, Play. `director.startReplay()` exists but no button calls it.
+2. **The live company must run** for sections 3 and 4 (chat works only in live mode, drafts and decisions must be
+   waiting). It is paused on the OpenAI billing error since 22:10.
+3. **Name the data-room reader.** The pitch says "every file is read"; the world calls the reader "Auditor". If
+   we name it (Ida in v2), the UI must say so.
+4. **Overseer experiments with a verdict (D-067)** are committed but not yet run live; section 4's "rejected five
+   times" refers to the five earlier experiments that were kept as is. Rerun once the provider works.
 
 ## Refresh before recording
 
-| Bracket | Source | Value on Sat 12 Dec |
+| Bracket | Source | Value (Sat 12 Dec, 23:xx, company paused) |
 |---|---|---|
-| Time at Acme | since kickoff, Fri 11 Dec 19:00 | about a day and a half by Sunday |
-| Cases opened / closed | `GET /api/runtime/outcomes` | 73 / 41 (18:40) |
-| Median warning lead time | `GET /api/runtime/scorecard`, measure 1 | 17.6 days (17:20) |
-| Median minutes to a decision | outcomes funnel | 5 min (18:40) |
-| Human emails per closed case | scorecard, measure 6 | 2.1 (17:20) |
-| Contract price enforced | outcomes, close kinds | 6 cases (18:40) |
-| Model cost per case | scorecard, measure 6 | about USD 0.34 (17:20) |
+| Cases opened | `GET /api/runtime/outcomes` → cases.total | 73 |
+| Emails written | outcomes → mail.out | 362 |
+| Supplier asks answered / median reply | `GET /api/runtime/scorecard` → supplier_responsiveness | 84 % / 3.4 min |
+| Standing instructions read | D-056 backfill | 98 from 86 replies |
+| Pointless asks with patterns | `app/evals/experience_ab.py` | 4/11 → 2/9 (n small) |
+| Warning lead time | scorecard → warning_lead_time | 17.6 days |
+| Time to resolution | scorecard → time_to_resolution | 7.6 h |
+| Model cost per case | scorecard → buyer_effort.usd_per_case | USD 0.69 |
+| Claims out / recovered | outcomes → money.cases | 14 / 0 |
