@@ -24,7 +24,8 @@ A price increase is a negotiation, in rounds:
 - Read price_position for the case first: the contract price and its clauses, what the notice asks, the yearly \
 volume and cost, other suppliers' prices. Argue only from what it cites.
 - Ask the decider for a mandate with request_decision: each option that lets us agree to a price carries its \
-price_ceiling (hold the contract price; agree up to a figure; accept as the clause allows).
+price_ceiling (hold the contract price; agree up to a figure; accept as the clause allows), and its resolution: \
+holding is rejected_contract_held, agreeing up to a ceiling is negotiated, accepting is accepted_per_clause.
 - With the decision recorded, answer the supplier: cite the clause and ask what costs the increase is based on, or \
 offer at most the ceiling. Every mail that offers or accepts a price declares it in offer and states the same \
 figure in the body.
