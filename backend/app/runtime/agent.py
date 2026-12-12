@@ -74,6 +74,11 @@ that is in our data, never for a document they said they will not send, never fo
 carry out after the reply, the cost of doing nothing, evidence. Address it to the person the customer's own rules or \
 documents point to, state that basis, and let them redirect you. If someone says a matter comes to them, that is \
 enough to ask them.
+- Ask a decider only for a choice that commits the customer: money, a price, a date or quantity we accept, a \
+contract term, a claim, a supplier change, a risk we take. Asking a supplier for an earlier or split delivery at no \
+cost, for a confirmation, a document or a corrected invoice commits nothing: do it yourself. who_decides shows what \
+the decider already told us about being asked and how many of our requests wait on them; act within what they \
+allowed and cite that mail, and bring them only what it leaves to them, together in one request when you can.
 - Each option names the resolution of the case's type it ends the case with. Ask once the choice is between \
 outcomes (hold the contract price, charge back, accept short, claim the penalty), not to approve waiting: a later \
 look at the case is your own schedule, never the decider's option.

@@ -302,10 +302,16 @@ async def test_decisions_to_one_person_go_out_as_one_list(world, monkeypatch):
 async def test_an_urgent_decision_does_not_wait(world, monkeypatch):
     monkeypatch.setenv("DECISION_BATCH_MINUTES", "30")
     agent, fake = world
+    # D-056: the due time the agent picks does not make a request urgent; the case's own need date does
+    calm = await open_case(agent)
+    out = await call("request_decision", ctx(agent), case_id=calm, due_at=in_hours(2), **DECISION)
+    assert "waits up to 30 minutes" in out and not fake.sent
     cid = await open_case(agent)
+    with session() as s:
+        s.get(Case, cid).deadline_at = now() + timedelta(hours=2)
     out = await call("request_decision", ctx(agent), case_id=cid, due_at=in_hours(2), **DECISION)
     assert "sent to Bea Buyer now" in out
-    assert len(fake.sent) == 1 and fake.sent[0]["subject"].startswith("DECISION by ")
+    assert len(fake.sent) == 1 and fake.sent[0]["subject"].startswith("DECISION")
 
 
 async def test_redirect_and_a_new_request(world):

@@ -1,0 +1,156 @@
+"""Learning what a decider wants to be asked for (D-056).
+
+Deciders answer one request and, in passing, say how they want the next ones handled: "any spend or date change
+comes back to me", "pursue no-cost splits", "bring me firm dates plus any cost". Nothing kept those words, so the
+same person was asked the same kind of question again and again.
+
+After a decider's reply is recorded, a small model reads it and keeps only the instructions that reach beyond this
+one case, each with the decider's own words. A quote that is not in the mail is dropped (code check, no judge).
+They are stored as `guidance` claims about that person (trust customer_staff, source the mail), so they can be
+corrected or superseded like any other knowledge, and `who_decides` shows them next to the customer's written rules
+and the person's current load. Nothing here knows a customer, a person or a threshold.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+from datetime import timedelta
+from statistics import median
+
+from sqlalchemy import select
+
+from app.core import events
+from app.core.db import session
+from app.core.models import Approval, now
+
+log = logging.getLogger("runtime.delegation")
+
+AUTO = os.environ.get("DELEGATION_AUTO", "1") != "0"  # tests turn the model call off
+MODEL = os.environ.get("DELEGATION_MODEL", "junior")
+VERSION = "standing-v1"
+
+SYSTEM = """You read one reply a manager at our customer wrote to a decision request from their procurement team.
+
+Find the standing instructions in it: what they say about how requests like this should be handled from now on,
+beyond this one case. For example what may be done without asking them (because it commits nothing), what must come
+back to them, what they want to see before they decide, or who owns a kind of question.
+
+Rules:
+- Only what they wrote. Each instruction needs a quote: their exact words, copied from the reply.
+- General: say it so it applies to other cases ("No-cost requests to a supplier for earlier or split delivery may be
+  pursued without asking; any spend or date acceptance comes back to them."). No order, part or case numbers.
+- Leave out the choice itself (A, B, "go ahead") and anything that only concerns this case.
+- Leave out mood, jokes and remarks about their day.
+- If the reply has no standing instruction, return an empty list.
+- If one of the instructions already known about this person says the same, leave it out."""
+
+SCHEMA = {
+    "type": "object",
+    "properties": {"instructions": {"type": "array", "items": {
+        "type": "object",
+        "properties": {"rule": {"type": "string"}, "quote": {"type": "string"}},
+        "required": ["rule", "quote"]}}},
+    "required": ["instructions"],
+}
+
+
+def person_key(address: str) -> str:
+    return (address or "").strip().lower()
+
+
+def known(customer_id: str, address: str) -> list:
+    from app.knowledge import store
+    return [c for c in store.active_claims(customer_id, "person", person_key(address)) if c.kind == "guidance"]
+
+
+async def learn_from_reply(approval_id: int) -> list[dict]:
+    """Read the decider's reply to a recorded request and store its standing instructions. Returns what was stored."""
+    from app.knowledge import store
+    from app.knowledge.ingest import norm, quote_ok
+    from app.mail.models import MailMessage
+    from app.runtime import llm
+    with session() as s:
+        a = s.get(Approval, approval_id)
+        m = s.get(MailMessage, a.decision_email_id) if a is not None and a.decision_email_id else None
+        if a is None or m is None or m.direction != "in" or m.auto_reply:
+            return []
+        customer_id, address, who = a.customer_id, m.from_address, a.decider_name or a.approver
+        text, email_id, topic = m.text or "", m.id, a.topic or ""
+    if not text.strip():
+        return []
+    have = known(customer_id, address)
+    user = (f"Decision request topic: {topic}\n\nTheir reply (email #{email_id}):\n{text[:6000]}\n\n"
+            "Instructions already known about this person:\n"
+            + ("\n".join(f"- {c.statement}" for c in have) or "(none)"))
+    r = await llm.call(model=MODEL, system=SYSTEM, messages=[{"role": "user", "content": user}],
+                       name="standing-instructions", json_schema=SCHEMA, max_tokens=1500,
+                       metadata={"version": VERSION, "approval_id": approval_id, "email_id": email_id})
+    out = json.loads(r.text).get("instructions") or []
+    tnorm = norm(text)
+    stored = []
+    for item in out:
+        rule, quote = " ".join((item.get("rule") or "").split()), " ".join((item.get("quote") or "").split())
+        if not rule or not quote or not quote_ok(quote, tnorm):
+            continue  # no words of theirs, no instruction
+        op, cid = store.add_claim(customer_id, "person", person_key(address), "guidance",
+                                  f'{rule} ("{quote}")', source=f"email:{email_id}", trust="customer_staff",
+                                  source_kind="mail", by=f"delegation:{VERSION}")
+        if op != "noop":
+            stored.append({"claim_id": cid, "rule": rule, "op": op})
+            events.emit("knowledge.updated", customer_id=customer_id, what="standing_instruction", op=op,
+                        claim_id=cid, statement=rule[:300], person=who, email_id=email_id)
+    return stored
+
+
+def after_reply_recorded(approval_id: int) -> None:
+    """Called when record_decision stored a reply: the reading happens in the background."""
+    if not AUTO:
+        return
+
+    async def run() -> None:
+        try:
+            await learn_from_reply(approval_id)
+        except Exception:
+            log.exception("could not read standing instructions from request %s", approval_id)
+    try:
+        asyncio.get_running_loop().create_task(run())
+    except RuntimeError:  # no loop (a script)
+        pass
+
+
+def load_of(address: str) -> dict:
+    """How busy a decider is with our requests, from the database: what waits on them, how much they answered in
+    the last hour, how fast they answer, and how many we asked in the last hour."""
+    addr = person_key(address)
+    t = now()
+    with session() as s:
+        rows = list(s.scalars(select(Approval).where(Approval.decider_address == addr)))
+    pending = [a for a in rows if a.status == "pending"]
+    hour = t - timedelta(hours=1)
+    answered = [a for a in rows if a.decided_at and a.status in ("decided", "redirected")]
+    mins = [(a.decided_at - a.created_at).total_seconds() / 60 for a in answered if a.created_at]
+    return {"pending": len(pending), "overdue": sum(1 for a in pending if a.due_at and a.due_at <= t),
+            "asked_last_hour": sum(1 for a in rows if a.created_at and a.created_at >= hour),
+            "answered_last_hour": sum(1 for a in answered if a.decided_at >= hour),
+            "median_answer_minutes": round(median(mins), 1) if mins else None,
+            "redirected": [a.answer[:160] for a in rows if a.status == "redirected" and a.decided_by
+                           and person_key(a.decided_by) == addr][-3:]}
+
+
+def describe(customer_id: str, address: str) -> str:
+    """The lines who_decides adds for one person: their load and what they told us about being asked."""
+    if not address:
+        return ""
+    ld = load_of(address)
+    lines = [f"  Load: {ld['pending']} of our requests waiting on them ({ld['overdue']} overdue); asked "
+             f"{ld['asked_last_hour']} and answered {ld['answered_last_hour']} in the last hour; median answer "
+             f"{ld['median_answer_minutes'] if ld['median_answer_minutes'] is not None else '-'} min."]
+    for r in ld["redirected"]:
+        lines.append(f"  They redirected a request before: \"{r}\"")
+    rules = known(customer_id, address)
+    if rules:
+        lines.append("  What they told us about being asked (act within it; ask them only for what it leaves to them):")
+        lines += [f"  - {c.statement} [claim #{c.id}, {c.source}]" for c in rules[:12]]
+    return "\n".join(lines)

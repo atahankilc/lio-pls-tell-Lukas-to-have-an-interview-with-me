@@ -531,3 +531,23 @@ decision requests wait in the panel (`DECISION_CHANNEL=app`) and are decided the
 mail; stuck cases ask for a line. Autonomy is earned per intent on the visible record and given or taken back by the
 person.
 
+
+## D-056: Deciders teach us what to ask them; urgency comes from the data (Sat 12 Dec; user)
+User: lighten the Head of Procurement's load, "hiçbir şey hard coded olmasın, agentlar bunu anlayacak, araştıracak
+ve öğrenecek". At 18:00 she had 72 of 98 decision requests (73 %), chose our recommendation in 57 of 64, and got
+them one by one (13–16 an hour). The customer's policy routes every action without a rule to her as an exception,
+so routing to her was policy-correct; the load came from asking her what commits nothing and from forgetting what
+she said. Her replies repeat standing guardrails ("pursue the no-cost splits ... any spend or date change comes back
+to me"). Now:
+- After a decider's reply is recorded, a small model (`standing-v1`) reads it for standing instructions; each needs
+  the decider's own words, checked in code against the mail, and is stored as a `guidance` claim about that person
+  (trust customer_staff, source the email), so it can be superseded like any knowledge (`app/runtime/delegation.py`).
+- `who_decides` shows, next to the written rule, the person's load from the database (waiting, overdue, asked and
+  answered in the last hour, median answer time, past redirects) and what they told us about being asked; the
+  exception route says what an exception is.
+- Charter: ask a decider only for what commits the customer (money, price, an accepted date or quantity, a contract
+  term, a claim, a supplier change, a risk); no-cost supplier asks are the agent's own work; act within what the
+  decider allowed, cite that mail, and bring the rest together.
+- A queued request is urgent (goes out before the batch window) when the case's own need date is close, not when
+  the asking agent set a near due time (that made every request urgent and defeated batching).
+Measured on: the decider's share of requests, requests per hour to them, and requests per case.

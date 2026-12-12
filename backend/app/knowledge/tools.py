@@ -131,10 +131,17 @@ async def who_decides(ctx: ToolContext, args: WhoDecidesArgs) -> str:
     if r["deputy"]:
         lines.append(f"Deputy: {r['deputy']['position']}: {r['deputy']['name'] or 'vacant'} "
                      f"<{r['deputy']['email'] or 'no email'}>")
+    from app.runtime import delegation
+    if r["holder"]:
+        lines.append(delegation.describe(cid, r["holder"]["email"] or ""))
     if r["exception_route"]:
-        lines.append("No rule covers this action; this is the exception route.")
+        lines.append("No rule covers this action; this is the exception route. An exception is a deviation from the "
+                     "customer's rules or contracts: holding a contract, or asking a supplier for something that "
+                     "commits nothing, is not one.")
+    if r["deputy"] and r["deputy"]["email"]:
+        lines.append(delegation.describe(cid, r["deputy"]["email"]))
     lines.append(f"Basis: {r['clause']} (source {r['source']})")
-    return "\n".join(lines)
+    return "\n".join(x for x in lines if x)
 
 
 class PeopleArgs(BaseModel):

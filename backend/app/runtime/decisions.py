@@ -351,10 +351,13 @@ async def flush(only: tuple[str, str] | None = None) -> list[int]:
     groups: dict[tuple, list[Approval]] = {}
     for a in queued:
         groups.setdefault((a.customer_id, a.decider_address), []).append(a)
+    with session() as s:  # urgency comes from the case's own need date in the data, not from the due time the asking
+        need = {c.id: c.deadline_at for c in s.scalars(select(Case).where(  # agent chose (D-056)
+            Case.id.in_([a.case_id for a in queued if a.case_id] or [-1])))}
     t, sent = now(), []
     for (customer_id, addr), items in groups.items():
         ready = (min(a.queued_at for a in items) <= t - window or len(items) >= MAX_BATCH
-                 or any(a.due_at and a.due_at <= t + urgent_within() for a in items))
+                 or any(need.get(a.case_id) and need[a.case_id] <= t + urgent_within() for a in items))
         if not ready:
             continue
         items = items[:MAX_BATCH]
@@ -511,6 +514,8 @@ def record(*, agent_id: str, approval_id: int, option: str, email_id: int, quote
     events.emit("approval.decided", agent_id=agent_id, customer_id=customer_id, approval_id=approval_id, case_id=case_id,
                 status=status, option=chosen, answer=quote.strip()[:300])
     emit_case(case_id, agent_id)
+    from app.runtime import delegation
+    delegation.after_reply_recorded(approval_id)  # standing instructions in the reply, read in the background (D-056)
     if status == "redirected":
         return f"recorded: request #{approval_id} redirected. Send a new request_decision to the person they named."
     act = next((o for o in a.options if o["key"] == chosen), {})
