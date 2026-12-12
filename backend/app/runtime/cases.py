@@ -5,6 +5,7 @@ only the generic rules from docs/architecture.md (Operating model); nothing here
 customer.
 """
 import json
+import os
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -23,7 +24,8 @@ GENERIC_RESOLUTIONS = [
     {"code": "invalid", "label": "The finding was wrong", "proof": "evidence"},
     {"code": "duplicate", "label": "Duplicate of another case", "proof": "case"},
 ]
-LONG_WAIT = timedelta(hours=4)
+# Our own next look at a case is never far away (D-045): a counterpart's later date is context, not a reason to sit.
+MAX_WAIT = timedelta(minutes=float(os.environ.get("CASE_MAX_WAIT_MINUTES", 30)))
 IDLE_PUSH = timedelta(minutes=30)
 STALL_AFTER = 3
 
@@ -117,10 +119,20 @@ def parse_when(value: str | None) -> datetime | None:
     return d
 
 
-def check_schedule(next_action_at: datetime | None, wait_reason: str) -> None:
-    if next_action_at and next_action_at - now() > LONG_WAIT and not wait_reason.strip():
-        raise ToolError("next_action_at is more than 4 hours ahead. Counterparts answer in minutes at any hour; "
-                        "follow up sooner, or give wait_reason: the date a counterpart gave or the date in the data.")
+def cap_schedule(next_action_at: datetime | None) -> tuple[datetime | None, bool]:
+    """Bring a wake time to at most MAX_WAIT from now. Returns the time and whether it was moved."""
+    limit = now() + MAX_WAIT
+    if next_action_at and next_action_at > limit:
+        return limit, True
+    return next_action_at, False
+
+
+def capped_note(moved: bool) -> str:
+    if not moved:
+        return ""
+    return (f" Your next look is capped at {int(MAX_WAIT.total_seconds() // 60)} minutes: a counterpart's later date "
+            "stays as wait_reason, but on the next wake move the case another way (close it on the evidence, or ask "
+            "the decider to choose between outcomes) instead of waiting for that date.")
 
 
 # ---------- exit check ----------
@@ -277,6 +289,13 @@ def case_card(case_id: int) -> str:
                      + (f", due {_when(a.due_at)}" if a.due_at else "") + f": {a.topic or a.question[:200]}. {opts}"
                      + (f" -> chose {a.chosen}: \"{a.answer[:200]}\"" if a.chosen else "")
                      + (f" (mail thread #{a.mail_thread_id})" if a.mail_thread_id else ""))
+    last = next((a for a in reversed(aps) if a.status == "decided"), None)
+    if last is not None and c.stage != "closed":
+        chosen = next((o for o in (last.options or []) if o.get("key") == last.chosen), {})
+        if not chosen.get("resolution"):
+            lines.append(f"Decision request #{last.id} chose an option that names no resolution (it approved more "
+                         "waiting or checking). Do not wait on it: close the case now with the resolution the evidence "
+                         "supports, or send a new request_decision whose options each name a resolution of this type.")
     for th in threads:
         lines.append(f"Mail thread #{th.id} [{th.status}] with {th.counterpart_name or th.counterpart_address} "
                      f"({th.kind}): {th.subject}")

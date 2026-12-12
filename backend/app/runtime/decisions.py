@@ -19,7 +19,7 @@ from app.core.models import Approval, Case, now
 from app.core.tools import ToolError
 from app.runtime import cases
 
-FOLLOW_UP = timedelta(minutes=60)
+FOLLOW_UP = min(timedelta(minutes=60), cases.MAX_WAIT)  # D-045
 log = logging.getLogger("runtime.decisions")
 MAX_BATCH = 5  # most decisions in one mail
 

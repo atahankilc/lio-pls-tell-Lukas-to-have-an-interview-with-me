@@ -105,8 +105,7 @@ async def open_case(ctx: ToolContext, args: OpenCaseArgs) -> str:
     if cases.get_type(key, ctx.customer_id) is None:
         raise ToolError(f"unknown case type {key!r}. Types: {_case_types_hint(ctx.customer_id)}. If none fits, "
                         "propose_case_type first.")
-    nxt = cases.parse_when(args.next_action_at) or now()
-    cases.check_schedule(nxt, "")
+    nxt, _ = cases.cap_schedule(cases.parse_when(args.next_action_at) or now())
     with session() as s:
         c = Case(customer_id=ctx.customer_id, type=key, title=args.title[:300], summary=args.summary,
                  evidence=[e.model_dump() for e in args.evidence], value_amount=args.value_amount,
@@ -129,9 +128,9 @@ class UpdateCaseArgs(BaseModel):
     stage: str | None = Field(default=None, description="detected | evidenced | routed | action_out | awaiting | decided | "
                               "executing | verified. Closing is close_case")
     next_action: str | None = Field(default=None, description="What you do next")
-    next_action_at: str | None = Field(default=None, description="ISO time when; this wakes you. Within 4 hours unless wait_reason")
+    next_action_at: str | None = Field(default=None, description="ISO time when; this wakes you. At most 30 minutes ahead; later times are brought forward")
     waiting_on: str | None = Field(default=None, description='"" | supplier | decision | customer | data')
-    wait_reason: str | None = Field(default=None, description="Required for waits beyond 4 hours: the date a counterpart gave or the date in the data")
+    wait_reason: str | None = Field(default=None, description="Why you wait: the date or condition a counterpart gave, in their words")
     deadline_at: str | None = None
     summary: str | None = Field(default=None, description="New summary of the finding (replaces the old one)")
     add_evidence: list[EvidenceItem] = Field(default_factory=list)
@@ -159,8 +158,7 @@ async def update_case(ctx: ToolContext, args: UpdateCaseArgs) -> str:
             raise ToolError(f"case #{c.id} is owned by {c.owner_agent_id}; only the owner writes to it")
         nxt = cases.parse_when(args.next_action_at) if args.next_action_at else None
         reason = args.wait_reason if args.wait_reason is not None else (c.wait_reason if nxt is None else "")
-        if nxt:
-            cases.check_schedule(nxt, reason or "")
+        nxt, capped = cases.cap_schedule(nxt)
         stage = args.stage or c.stage
         waiting = args.waiting_on if args.waiting_on is not None else c.waiting_on
         if stage == "awaiting" and (not waiting or not (nxt or c.next_action_at)):
@@ -194,7 +192,7 @@ async def update_case(ctx: ToolContext, args: UpdateCaseArgs) -> str:
         messaging.send_message(ctx.agent_id, args.owner, f"Case #{args.case_id} is yours now: {title}\n\n{summary}",
                                kind="task", meta={"case_id": args.case_id})
     return (f"case #{args.case_id} updated: stage {stage} ({status})"
-            + (f", next action due {due.astimezone().strftime('%a %H:%M')}" if due else ""))
+            + (f", next action due {due.astimezone().strftime('%a %H:%M')}" if due else "") + cases.capped_note(capped))
 
 
 class ProofItem(BaseModel):
@@ -400,7 +398,8 @@ async def record_decision(ctx: ToolContext, args: RecordDecisionArgs) -> str:
 # ---------- own schedule ----------
 
 class ContinueLaterArgs(BaseModel):
-    minutes: int = Field(ge=1, le=240, description="When to be woken again, in minutes from now (at most 240). Waits on a "
+    minutes: int = Field(ge=1, le=240, description="When to be woken again, in minutes from now (at most 30; more is "
+                         "brought forward). Waits on a "
                          "case belong on the case: update_case next_action_at")
     note: str = Field(description="What you will do then; you will be shown this note")
 
@@ -408,8 +407,9 @@ class ContinueLaterArgs(BaseModel):
 @tool("continue_later", "Wake yourself later for work that is not on a case. Case follow-ups are set on the case "
       "(next_action_at) and wake you by themselves. Replaces your earlier follow-up.", ContinueLaterArgs, mutating=True)
 async def continue_later(ctx: ToolContext, args: ContinueLaterArgs) -> str:
-    messaging.schedule_followup(ctx.agent_id, args.minutes, args.note)
-    return f"You will be woken in {args.minutes} minutes."
+    minutes = min(args.minutes, int(cases.MAX_WAIT.total_seconds() // 60))
+    messaging.schedule_followup(ctx.agent_id, minutes, args.note)
+    return f"You will be woken in {minutes} minutes."
 
 
 # ---------- objectives: what the company is trying to achieve ----------

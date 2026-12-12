@@ -103,3 +103,13 @@ def case_timeline(case_id: int):
     if t is None:
         raise HTTPException(404, "no such case")
     return t
+
+
+@router.get("/cases/{case_id}/flow")
+def case_flow(case_id: int):
+    """One case as a flow in lanes (data, team, checks, customer, supplier): every actor's act, why, and the end."""
+    from app.runtime import caseflow
+    f = caseflow.build(case_id)
+    if f is None:
+        raise HTTPException(404, "no such case")
+    return f

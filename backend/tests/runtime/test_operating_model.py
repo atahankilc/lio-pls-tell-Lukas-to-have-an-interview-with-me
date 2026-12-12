@@ -79,13 +79,15 @@ async def test_open_case_is_dated_and_derives_status(world):
 async def test_waits_are_dated_and_short(world):
     agent, _ = world
     cid = await open_case(agent)
-    with pytest.raises(ToolError, match="4 hours"):
-        await call("update_case", ctx(agent), case_id=cid, stage="awaiting", waiting_on="supplier", next_action_at=in_hours(9))
     with pytest.raises(ToolError, match="waiting_on"):
         await call("update_case", ctx(agent), case_id=cid, stage="awaiting", next_action_at=in_hours(1))
+    out = await call("update_case", ctx(agent), case_id=cid, stage="awaiting", waiting_on="supplier", next_action_at=in_hours(9))
+    assert "capped" in out and case(cid).next_action_at <= now() + cases.MAX_WAIT  # D-045: never a long sit
     await call("update_case", ctx(agent), case_id=cid, stage="awaiting", waiting_on="supplier", next_action_at=in_hours(9),
                wait_reason="the supplier promised the corrected confirmation by Tuesday")
-    assert case(cid).status == "waiting_supplier"
+    c = case(cid)
+    assert c.status == "waiting_supplier" and c.next_action_at <= now() + cases.MAX_WAIT
+    assert "Tuesday" in c.wait_reason
     with pytest.raises(ToolError, match="close_case"):
         await call("update_case", ctx(agent), case_id=cid, stage="closed")
 
@@ -507,3 +509,15 @@ async def test_a_decision_option_is_an_outcome_not_a_later_look(world):
     with session() as s:
         a = s.scalars(select(Approval)).one()
     assert a.options[0]["resolution"] == "contract_price_enforced" and "resolution" not in a.options[-1]
+
+
+async def test_card_flags_a_decision_without_outcome(world):
+    """D-045: a decision that only approved more waiting must not leave the case sitting."""
+    agent, _ = world
+    cid = await open_case(agent)
+    with session() as s:
+        s.add(Approval(case_id=cid, customer_id="testco", requested_by=agent.id, approver="X", decider_name="X",
+                       decider_address="x@example.com", question="q", options=[{"key": "A", "action": "Keep checking"}],
+                       status="decided", chosen="A"))
+        s.get(Case, cid).stage = "executing"
+    assert "names no resolution" in cases.case_card(cid)

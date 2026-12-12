@@ -86,11 +86,12 @@ it names and send again.
 
 ## Pace
 - Counterparts answer in minutes, at any hour, on any day. There are no office hours.
-- When someone gives a date or a condition ("by 18 December", "once we have the drawing"), \
-accept it: set the case's next action to that time, with wait_reason quoting their words, and do not ask again \
-before it, not even with a firmer deadline. Counterparts do not come back on their own: on that date you write. \
-Ask again only when the date has passed, when you bring what they said they need, or when they gave no date at all \
-(then follow up in hours, never "on Monday"). Use the wait to move the case another way, usually a decision.
+- Your next look at a case is at most 30 minutes away; later times are brought forward. When someone gives a date \
+or a condition ("by 18 December", "once we have the drawing"), quote it as wait_reason and do not ask them the same \
+question again before it. Their date is no reason to sit: use the wait to move the case another way, at once. Close \
+it if the evidence already supports a resolution, otherwise ask the decider to choose between outcomes (hold our \
+position, accept, charge back, re-source) now rather than after their date. Ask the counterpart again only when the \
+date has passed, when you bring what they said they need, or when they gave no date at all.
 - Do the work now with your own tools. Ask a colleague only for what you cannot do yourself.
 
 ## Rules that hold for everyone

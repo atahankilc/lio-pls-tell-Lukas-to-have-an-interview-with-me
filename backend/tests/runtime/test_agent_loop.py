@@ -250,6 +250,37 @@ async def test_case_timeline_tells_the_story(clean_db, monkeypatch):
     assert timeline.build(999) is None
 
 
+async def test_case_flow_puts_every_actor_in_its_lane(clean_db, monkeypatch):
+    from app.core.db import session
+    from app.core.models import Approval
+    from app.runtime import caseflow
+    from app.runtime.models import MailCheck
+    a = hire()
+    call, _ = scripted([
+        {"tools": [{"id": "t1", "name": "open_case", "input": {
+            "type": "price_above_contract", "title": "Paid above contract", "summary": "s",
+            "evidence": [{"source": "f.csv", "quote": "q"}], "value_amount": 100.0, "value_currency": "EUR",
+            "next_action": "Write to the supplier"}}]},
+        {"text": "done"}])
+    monkeypatch.setattr(llm, "call", call)
+    await agent_loop.run_turn(a.id, "wake")
+    with session() as s:
+        s.add(MailCheck(agent_id=a.id, case_id=1, intent="question", tier=1, stage="hard", verdict="fail",
+                        subject="Price", checks={"one_clear_ask": False}, reasons="two asks in one mail"))
+        s.add(Approval(case_id=1, requested_by=a.id, approver="Pat", decider_name="Pat", question="Claim or not?",
+                       options=[{"key": "A", "action": "Claim", "effect": "+100 EUR"},
+                                {"key": "B", "action": "Let go", "effect": "0"}], recommended="A"))
+    f = caseflow.build(1)
+    by_kind = {n["kind"]: n for n in f["nodes"]}
+    assert by_kind["opened"]["lane"] == "team" and by_kind["opened"]["actor"] == a.id
+    assert by_kind["check"]["lane"] == "checks" and by_kind["check"]["to_lane"] == "team"
+    ask = by_kind["ask"]
+    assert ask["to_lane"] == "customer" and [o["recommended"] for o in ask["items"]] == [True, False]
+    assert [o["kind"] for o in f["open_items"]] == ["decision"]
+    assert {x["lane"] for x in f["actors"]} == {"team", "checks"}
+    assert caseflow.build(999) is None
+
+
 async def test_per_agent_step_limit(clean_db, monkeypatch):
     a = hire(tier="junior")
     registry.update_agent(a.id, {"max_steps": 3}, by="ceo", reason="testing a smaller step budget for this agent")

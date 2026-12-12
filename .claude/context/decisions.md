@@ -422,3 +422,15 @@ Also live on the same day, without a new decision: Negotiator part 2 (098fc40, D
 wording and `max_days_past_plan` 14 for `stockout_projection` (e5b0b70; user confirmed 14), calibration
 status reads held-out runs only (a99817c), hired case owners follow their role template on startup
 (9361c88; before this the Negotiator template never reached the four live owners).
+
+## D-045: No long sits; the overseer reviews hourly (Sat 12 Dec; user)
+User: "kendilerine uzun bir bekleme süresi koymamalılar ... en geç 10'da işleyen bir sistem görmek istiyorum".
+23 cases sat in `executing` on decisions made before D-044 whose chosen option only approved more waiting
+("evidence-only checks until 13 Dec 10:00", "check at 15:00"), each scheduled hours ahead. Now: an agent's next
+look at a case is at most `CASE_MAX_WAIT_MINUTES` (30) ahead; later times are brought forward, not refused, and a
+counterpart's date stays as wait_reason (the charter still forbids asking them the same question before it, but
+the wait must be used to close on evidence or put an outcome choice to the decider). `continue_later` and the
+decision-request follow-up use the same cap. The case card flags a decided request whose option names no
+resolution and tells the owner to close on the evidence or ask again with outcome options. The overseer's
+periodic review runs every hour (`OVERSEER_REVIEW_HOURS=1`, was 6). On the restart (16:33 CET) the 42 open cases
+scheduled more than 30 minutes ahead were brought forward to now (one-off, by hand).
