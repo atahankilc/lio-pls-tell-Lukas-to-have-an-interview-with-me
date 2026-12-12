@@ -33,6 +33,13 @@ def startup() -> None:
         roles.sync_case_owners()
     scheduler.startup()
     if not settings.mock_world:
+        from app.runtime import recheck
+        try:
+            woken = recheck.wake_stopped()
+            if woken:
+                log.info("checker changed: woke owners of cases %s", woken)
+        except Exception:
+            log.exception("recheck after checker change failed")
         import asyncio
 
         from app.runtime import decisions

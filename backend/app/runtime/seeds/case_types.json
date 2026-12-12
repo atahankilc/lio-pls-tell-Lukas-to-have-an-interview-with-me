@@ -1,5 +1,5 @@
 {
-  "version": 4,
+  "version": 5,
   "note": "Portable case types (foundations §3.3). No customer, supplier, person or part names. Every type also accepts the generic resolutions 'invalid' and 'duplicate'. Proof 'decision_and_notice' (D-039): our position, enforced without the supplier's agreement; it needs the decider's recorded choice and our notice to the supplier sent after it. v4 (D-047): an outcome the supplier must carry out or accept (expedited, split, negotiated, renewed, partly corrected, sorted at their cost) closes only on their evidence; our own position enforced (held, returned, scrapped and claimed, claimed) needs decision and notice.",
   "types": [
     {
@@ -118,7 +118,8 @@
       "description": "A contract gives a penalty or rebate for late delivery and a delivery was late.",
       "resolutions": [
         {"code": "claimed", "label": "Claimed and acknowledged", "proof": "decision_and_notice"},
-        {"code": "waived", "label": "Waived with a reason", "proof": "decision"}
+        {"code": "waived", "label": "Waived with a reason", "proof": "decision"},
+        {"code": "rights_reserved", "label": "Not claimed now; the right to claim is kept (internal position until the facts and the contract are reviewed)", "proof": "decision"}
       ],
       "decider_roles": ["buyer", "category_lead"],
       "closing_evidence": "The claim acknowledged by the supplier, or a recorded waiver.",

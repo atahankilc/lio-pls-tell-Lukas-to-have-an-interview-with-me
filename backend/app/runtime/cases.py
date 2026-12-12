@@ -336,10 +336,47 @@ def case_card(case_id: int) -> str:
                    "proof from whoever does the work and close when it arrives. " if by_proof else "")
                 + "Send a new request_decision (each option naming a resolution of this type) only when the outcome "
                 "itself is a choice the approved action did not make.")
+    asked = {a.mail_thread_id for a in aps}
     for th in threads:
         lines.append(f"Mail thread #{th.id} [{th.status}] with {th.counterpart_name or th.counterpart_address} "
                      f"({th.kind}): {th.subject}")
+        if c.stage != "closed" and th.kind == "customer" and th.id not in asked and th.intent == "question":
+            hint = question_hint(th)
+            if hint:
+                lines.append(hint)
     return "\n".join(lines)
+
+
+QUESTION_FOLLOW_UP = timedelta(minutes=float(os.environ.get("CASE_QUESTION_FOLLOW_UP_MINUTES", "60")))
+
+
+def question_hint(th) -> str | None:
+    """A question to the customer's people that went unanswered (decision requests have pending_hint): follow up
+    once, then ask someone else who would know; an automatic reply means ask someone else now."""
+    from app.mail.models import MailMessage
+    with session() as s:
+        ms = list(s.scalars(select(MailMessage).where(MailMessage.thread_id == th.id).order_by(MailMessage.at)))
+    if not ms:
+        return None
+    who = th.counterpart_name or th.counterpart_address
+    last = ms[-1]
+    if last.direction == "in":
+        if last.auto_reply:
+            return (f"Mail thread #{th.id}: {who} answered with an automatic reply (email #{last.id}). Ask the same "
+                    "question to someone else who would know (company_people, who_decides), naming the absence.")
+        return None
+    waited = now() - last.at
+    if waited < QUESTION_FOLLOW_UP:
+        return None
+    last_in = max((i for i, m in enumerate(ms) if m.direction == "in"), default=-1)
+    since_answer = [m for m in ms[last_in + 1:] if m.direction == "out"]
+    hours = round(waited.total_seconds() / 3600, 1)
+    if len(since_answer) < 2:
+        return (f"Mail thread #{th.id}: our question to {who} has been unanswered for {hours} h. Follow up once in "
+                "this thread now: one short line with the question and what it holds up.")
+    return (f"Mail thread #{th.id}: {who} has not answered our question or its follow-up ({hours} h). Ask someone "
+            "else who would know (company_people, who_decides) in a new mail, saying it went unanswered; do not "
+            "chase this thread again.")
 
 
 def pending_hint(a: Approval) -> tuple[str | None, str | None]:

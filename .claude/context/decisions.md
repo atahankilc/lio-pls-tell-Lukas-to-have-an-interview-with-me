@@ -581,3 +581,22 @@ now carry how our team works (own inbox, a person on the customer's side approve
 limits what we agree to, not what we ask or chase), ownership is written as "owns; reviews our mail in the approval
 step", and every person's lines are merged whenever new ones arrive (not only above `DELEGATION_KEEP`). Live rules
 re-merged: Head of Procurement 8, senior buyer 8, logistics planner 7, quality 3.
+
+## D-058: Unblocking waits: questions are chased, a checker change wakes stopped mail, rights can be reserved; 10-minute pace
+
+User, Sat 12 Dec ~19:30 ("evet, üçünü de yap, Legal'ı Maren'e sorabilir"; "30 dk çok ... bikaç saatimiz kaldı").
+A review of the 28 open cases found waits that came from the system itself:
+- A question to the customer's people (not a decision request) had no follow-up: questions to the senior buyer sat
+  unanswered for two hours. The case card now says, for a `question` thread whose last mail is ours: follow up once
+  after `CASE_QUESTION_FOLLOW_UP_MINUTES` (live 20), then ask someone else who would know; an automatic reply means
+  ask someone else now (`cases.question_hint`, same shape as D-050's `pending_hint`).
+- Decided cases sat because the checker had stopped the mail that carries the decision out, and the owner then waited
+  on the operator. When the checker version changes, startup wakes the owner of each open case whose last check
+  failed under another version, once per case and version (`runtime/recheck.py`, event `mail.recheck_woke`).
+- The late-delivery penalty type could only end `claimed` or `waived`; the Head of Procurement wants "not claimed now,
+  rights kept, internal position until Legal and the facts are reviewed". Case types v5 add `rights_reserved`
+  (proof: decision) to that type.
+- Legal: six open cases wait on a Legal review and no Legal contact exists in the customer's data. The user allowed
+  the agents to ask the Head of Procurement for it (an ordinary question; no code change).
+- Pace: `CASE_MAX_WAIT_MINUTES` 30 -> 10 (decision follow-ups follow it), since the customer's people answer in about
+  five minutes and the hackathon ends tonight. Costs about USD 1–2 an hour more in wakes of waiting cases.

@@ -617,3 +617,61 @@ async def test_a_refused_new_request_leaves_the_pending_one_in_place(world):
     with pytest.raises(ToolError, match="automatic reply"):  # the same absent decider: refused
         await call("request_decision", ctx(agent), case_id=cid, due_at=in_hours(24), **DECISION)
     assert case_approval(aid).status == "pending"
+
+
+async def test_an_unanswered_question_is_followed_up_then_asked_elsewhere(world):
+    """A question to the customer's people (not a decision request) gets the same treatment: follow up once after
+    CASE_QUESTION_FOLLOW_UP_MINUTES, then ask someone else; an automatic reply means ask someone else now."""
+    agent, _ = world
+    cid = await open_case(agent)
+    with session() as s:
+        t = MailThread(customer_id="testco", counterpart_address=STAFF, counterpart_name="Bea", kind="customer",
+                       case_id=cid, subject="q", status="waiting", intent="question")
+        s.add(t)
+        s.flush()
+        tid = t.id
+        s.add(MailMessage(thread_id=tid, direction="out", from_address="us", to_address=STAFF, subject="q",
+                          text="What is the monthly demand?", at=now() - cases.QUESTION_FOLLOW_UP / 2))
+    assert "unanswered" not in cases.case_card(cid)  # not yet
+    with session() as s:
+        s.get(MailMessage, s.scalars(select(MailMessage.id).where(MailMessage.thread_id == tid)).one()).at = \
+            now() - cases.QUESTION_FOLLOW_UP * 2
+    assert "Follow up once" in cases.case_card(cid)
+    with session() as s:
+        s.add(MailMessage(thread_id=tid, direction="out", from_address="us", to_address=STAFF, subject="q",
+                          text="Following up.", at=now() - cases.QUESTION_FOLLOW_UP * 1.5))
+    assert "Ask someone else" in cases.case_card(cid)
+    with session() as s:
+        s.add(MailMessage(thread_id=tid, direction="in", from_address=STAFF, to_address="us", subject="q",
+                          text="Out of office.", at=now(), auto_reply=True))
+    assert "automatic reply" in cases.case_card(cid)
+    with session() as s:
+        s.get(MailThread, tid).intent = "reply"  # a notice we sent expects no answer
+        s.add(MailMessage(thread_id=tid, direction="out", from_address="us", to_address=STAFF, subject="q",
+                          text="FYI.", at=now() - cases.QUESTION_FOLLOW_UP * 3))
+    assert "unanswered" not in cases.case_card(cid) and "Follow up once" not in cases.case_card(cid)
+
+
+async def test_a_checker_change_wakes_the_owner_of_a_stopped_mail_once(world):
+    from app.core import events
+    from app.runtime import recheck
+    agent, _ = world
+    cid = await open_case(agent)
+    events.emit("mail.checked", case_id=cid, verdict="fail", checker_version="old-v", reasons="route via X")
+    assert recheck.wake_stopped("new-v") == [cid]
+    assert recheck.wake_stopped("new-v") == []  # once per version
+    events.emit("mail.checked", case_id=cid, verdict="fail", checker_version="new-v", reasons="same reason")
+    assert recheck.wake_stopped("newer-v") == [cid]
+    events.emit("mail.checked", case_id=cid, verdict="pass", checker_version="newer-v")
+    assert recheck.wake_stopped("newest-v") == []  # the last try went through
+    with session() as s:
+        woke = [m for m in s.scalars(select(Message).where(Message.to_id == agent.id, Message.kind == "wake"))
+                if "checker changed" in m.body]
+    assert len(woke) == 2
+
+
+def test_a_late_delivery_penalty_can_end_with_rights_reserved():
+    types = {t["key"]: t for t in __import__("json").loads(
+        (cases.SEEDS / "case_types.json").read_text())["types"]}
+    codes = {r["code"]: r["proof"] for r in types["late_delivery_penalty"]["resolutions"]}
+    assert codes.get("rights_reserved") == "decision"
