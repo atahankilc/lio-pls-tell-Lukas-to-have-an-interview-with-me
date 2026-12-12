@@ -3,10 +3,9 @@
    happened as one timeline, newest at the bottom), and on the right whatever waits for you on it.
    A case that waits for you says so in the list too. The list comes from the live world state; a case
    comes from GET /api/runtime/cases/{id}/flow. Nothing is invented. */
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
-import { api, type CaseFlow, type FlowChip, type FlowNode, type FlowOpenItem, type NeedsYouItem, type NeedsYouSummary } from "../api";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { api, type CaseFlow, type FlowNode, type FlowOpenItem, type NeedsYouItem, type NeedsYouSummary } from "../api";
 import { isOpen, isShortage, money, nameOf, type CaseState, type WorldState } from "../state";
-import { gap } from "./caseStory";
 import { Icon } from "./Icon";
 import { useLive } from "./Panels";
 import { FlowChart } from "./FlowChart";
@@ -256,67 +255,6 @@ function CaseRowItem({ c, s, move, on, onClick }: { c: CaseState; s: WorldState;
 
 /* ---------------- one case ---------------- */
 
-type Kind = FlowNode["kind"];
-const KIND_GROUP: Record<Kind, "mail" | "decision" | "work" | "check" | "milestone"> = {
-  mail_out: "mail",
-  mail_in: "mail",
-  ask: "decision",
-  decision: "decision",
-  work: "work",
-  worker: "work",
-  note: "work",
-  assigned: "work",
-  check: "check",
-  review: "check",
-  detected: "milestone",
-  redetected: "milestone",
-  opened: "milestone",
-  closed: "milestone",
-  indexed: "milestone",
-};
-const KIND_ICON: Record<Kind, string> = {
-  mail_out: "send",
-  mail_in: "inbox",
-  ask: "decide",
-  decision: "check",
-  work: "search",
-  worker: "search",
-  note: "talk",
-  assigned: "person",
-  check: "stop",
-  review: "check",
-  detected: "alert",
-  redetected: "alert",
-  opened: "folder",
-  closed: "check",
-  indexed: "doc",
-};
-const KIND_TONE: Record<Kind, string> = {
-  mail_out: "mail",
-  mail_in: "reply",
-  ask: "decide",
-  decision: "decide",
-  work: "ours",
-  worker: "ours",
-  note: "plain",
-  assigned: "plain",
-  check: "bad",
-  review: "plain",
-  detected: "bad",
-  redetected: "bad",
-  opened: "plain",
-  closed: "good",
-  indexed: "plain",
-};
-type Shown = "all" | "mail" | "decision" | "work" | "check";
-const SHOWN: [Shown, string][] = [
-  ["all", "Everything"],
-  ["mail", "Mail"],
-  ["decision", "Decisions"],
-  ["work", "Team work"],
-  ["check", "Checks"],
-];
-
 /** "Subject: X\n\nbody" as the backend writes mail bodies. */
 function mailParts(n: FlowNode): { subject: string; text: string } {
   const m = /^Subject: (.*)\n\n?([\s\S]*)$/.exec(n.body || "");
@@ -337,10 +275,6 @@ function subjectLines(subject: Record<string, unknown>, places: WorldState["plac
 function CaseDetail({ caseId, state, onAgent }: { caseId: number; state: WorldState; onAgent: (id: string) => void }) {
   const [flow, setFlow] = useState<CaseFlow | null>(null);
   const [failed, setFailed] = useState(false);
-  const [shown, setShown] = useState<Shown>("all");
-  // how the story is drawn: the chart of who did what to whom (the default), or a list to read down
-  const [mode, setMode] = useState<"chart" | "list">(() => (localStorage.getItem("cases.mode") === "list" ? "list" : "chart"));
-  useEffect(() => localStorage.setItem("cases.mode", mode), [mode]);
   const [openNode, setOpenNode] = useState<string | null>(null);
   const [showEvidence, setShowEvidence] = useState(false);
   const main = useRef<HTMLDivElement>(null);
@@ -356,23 +290,16 @@ function CaseDetail({ caseId, state, onAgent }: { caseId: number; state: WorldSt
   useLive(load, (t) => t.startsWith("case.") || t.startsWith("email.") || t.startsWith("approval.") || t === "mail.checked" || t.startsWith("worker.") || NEEDS_YOU_EVENTS(t));
 
   const c = flow?.case;
-  const nodes = useMemo(() => (flow?.nodes ?? []).filter((n) => shown === "all" || KIND_GROUP[n.kind] === shown || KIND_GROUP[n.kind] === "milestone"), [flow, shown]);
-  const counts = useMemo(() => {
-    const m: Record<string, number> = { all: flow?.nodes.length ?? 0 };
-    for (const n of flow?.nodes ?? []) m[KIND_GROUP[n.kind]] = (m[KIND_GROUP[n.kind]] ?? 0) + 1;
-    return m;
-  }, [flow]);
 
   const jump = (id: string) => {
-    setShown("all");
     setOpenNode(id);
-    if (mode === "chart") setSide("step");
+    setSide("step");
     requestAnimationFrame(() => {
-      const el = main.current?.querySelector(mode === "chart" ? `[data-card="${id}"]` : `[data-node="${id}"]`);
+      const el = main.current?.querySelector(`[data-card="${id}"]`);
       el?.scrollIntoView({ block: "center", inline: "center", behavior: "smooth" });
     });
   };
-  const picked = mode === "chart" && openNode ? flow?.nodes.find((n) => n.id === openNode) : undefined;
+  const picked = openNode ? flow?.nodes.find((n) => n.id === openNode) : undefined;
   const customerName = useMemo(() => {
     const id = Object.keys(state.places).find((p) => p.startsWith("customer:"));
     return (id && state.places[id]?.name) || "Customer";
@@ -402,14 +329,14 @@ function CaseDetail({ caseId, state, onAgent }: { caseId: number; state: WorldSt
   }, [side, flow, needs.length]);
   const pick = (id: string | null) => {
     setOpenNode(id);
-    if (mode === "chart") setSide(id ? "step" : needs.length ? "move" : "case");
+    setSide(id ? "step" : needs.length ? "move" : "case");
   };
   const stateWords = c ? (closed ? sentence(words(c.resolution)) || STATUS[c.status] : (live && statusOf(live)) || STATUS[c.status] || sentence(words(c.status))) : "";
   const tone = live ? toneOf(live) : closed ? "closed" : "working";
 
   return (
     <div className="cv-case">
-      <div className={`cv-main${mode === "chart" ? " fill" : ""}`} ref={main}>
+      <div className="cv-main fill" ref={main}>
         {!flow && <p className="cv-loading">{failed ? "Could not load this case from the backend." : "Loading the case…"}</p>}
         {flow && c && (
           <>
@@ -442,38 +369,8 @@ function CaseDetail({ caseId, state, onAgent }: { caseId: number; state: WorldSt
               </p>
             </header>
 
-            <section className={`cv-timeline${mode === "chart" ? " chart" : ""}`} aria-label="What happened">
-              <header className="cv-tl-head">
-                <h3>What happened</h3>
-                <div className="cv-mode" role="tablist" aria-label="Draw it as">
-                  <button role="tab" aria-selected={mode === "chart"} className={mode === "chart" ? "on" : ""} onClick={() => setMode("chart")} title="Who did what, to whom, and when">
-                    Flow chart
-                  </button>
-                  <button role="tab" aria-selected={mode === "list"} className={mode === "list" ? "on" : ""} onClick={() => setMode("list")} title="The same, as a list to read down">
-                    List
-                  </button>
-                </div>
-                {mode === "list" && (
-                  <button className="hud-link cv-latest" onClick={() => main.current?.scrollTo({ top: main.current.scrollHeight, behavior: "smooth" })}>
-                    Latest ↓
-                  </button>
-                )}
-                {mode === "list" && (
-                  <div className="cv-tl-filters" role="tablist" aria-label="Show">
-                    {SHOWN.filter(([k]) => k === "all" || counts[k]).map(([k, label]) => (
-                      <button key={k} role="tab" aria-selected={shown === k} className={shown === k ? "on" : ""} onClick={() => setShown(k)}>
-                        {label}
-                        <small>{counts[k] ?? 0}</small>
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </header>
-              {mode === "chart" ? (
-                <FlowChart flow={flow} customerName={customerName} selected={openNode ?? undefined} onPick={(n) => pick(openNode === n.id ? null : n.id)} isOpen={!closed} waitingOn={c.waiting_on} />
-              ) : (
-                <Timeline nodes={nodes} openNode={openNode} setOpenNode={setOpenNode} closed={closed} waitingOn={c.waiting_on} />
-              )}
+            <section className="cv-timeline chart" aria-label="What happened">
+              <FlowChart flow={flow} customerName={customerName} selected={openNode ?? undefined} onPick={(n) => pick(openNode === n.id ? null : n.id)} isOpen={!closed} waitingOn={c.waiting_on} />
             </section>
           </>
         )}
@@ -610,185 +507,6 @@ function CaseDetail({ caseId, state, onAgent }: { caseId: number; state: WorldSt
         </aside>
       )}
     </div>
-  );
-}
-
-/* ---------------- the timeline ---------------- */
-
-function Timeline({ nodes, openNode, setOpenNode, closed, waitingOn }: { nodes: FlowNode[]; openNode: string | null; setOpenNode: (id: string | null) => void; closed: boolean; waitingOn: string }) {
-  if (!nodes.length) return <p className="cv-loading">Nothing of this kind on the case yet.</p>;
-  const out: ReactElement[] = [];
-  let prev: FlowNode | undefined;
-  for (const n of nodes) {
-    if (!prev || day(prev.ts) !== day(n.ts)) out.push(<li key={`d${n.id}`} className="cv-day">{day(n.ts) || "Undated"}</li>);
-    else if (prev.ts && n.ts && Date.parse(n.ts) - Date.parse(prev.ts) > 45 * 60_000) out.push(<li key={`g${n.id}`} className="cv-gap">{gap(prev.ts, n.ts)}</li>);
-    out.push(<Entry key={n.id} n={n} open={openNode === n.id} onToggle={() => setOpenNode(openNode === n.id ? null : n.id)} />);
-    prev = n;
-  }
-  if (!closed)
-    out.push(
-      <li key="now" className="cv-tl-now">
-        <span className="cv-dot t-now" aria-hidden="true" />
-        <span>Still open{waitingOn ? `, waiting on ${words(waitingOn)}` : ""}</span>
-      </li>,
-    );
-  return <ol className="cv-tl">{out}</ol>;
-}
-
-function Chips({ chips, only }: { chips: FlowChip[]; only?: (c: FlowChip) => boolean }) {
-  const list = only ? chips.filter(only) : chips;
-  if (!list.length) return null;
-  return (
-    <span className="cv-chips">
-      {list.map((x, i) => (
-        <span key={i} className={`cv-chip t-${x.tone}`} title={x.why || undefined}>
-          {x.label}
-        </span>
-      ))}
-    </span>
-  );
-}
-
-/** One act on the timeline: who did what, in one or two lines; the rest opens below. */
-function Entry({ n, open, onToggle }: { n: FlowNode; open: boolean; onToggle: () => void }) {
-  const tone = KIND_TONE[n.kind];
-  const m = n.kind === "mail_out" || n.kind === "mail_in" ? mailParts(n) : null;
-  let head: ReactElement;
-  let line: string = n.text;
-  switch (n.kind) {
-    case "mail_out":
-      head = (
-        <>
-          <b>{n.actor_name}</b> wrote to <b>{n.to_name}</b>
-        </>
-      );
-      line = m?.subject || m?.text || "";
-      break;
-    case "mail_in":
-      head = (
-        <>
-          <b>{n.actor_name}</b> replied
-        </>
-      );
-      line = m?.subject || m?.text || "";
-      break;
-    case "ask":
-      head = (
-        <>
-          <b>{n.actor_name}</b> asked <b>{n.to_name}</b> to decide
-        </>
-      );
-      break;
-    case "decision": {
-      const letter = /^Chose (\S+)/.exec(n.title)?.[1];
-      head = (
-        <>
-          <b>{n.actor_name}</b> {letter ? `chose option ${letter}` : n.title.toLowerCase()}
-        </>
-      );
-      break;
-    }
-    case "check":
-      head = (
-        <>
-          <b>{n.actor_name}</b> stopped a mail
-        </>
-      );
-      break;
-    case "review":
-      head = (
-        <>
-          Draft review: <b>{n.chips[0]?.label ?? "reviewed"}</b>
-        </>
-      );
-      line = [n.title, n.text].filter(Boolean).join(" · ");
-      break;
-    case "work":
-      head = (
-        <>
-          <b>{n.actor_name}</b> worked on it{n.items.length > 1 ? ` · ${n.items.length} turns` : ""}
-        </>
-      );
-      line = n.text || n.title;
-      break;
-    case "worker":
-      head = (
-        <>
-          Helper check for <b>{n.to_name}</b>
-        </>
-      );
-      break;
-    case "detected":
-    case "redetected":
-      head = (
-        <>
-          {n.kind === "detected" ? "Problem found" : "Finding changed"} by <b>{n.actor_name}</b>
-        </>
-      );
-      line = [n.title.replace(/^Found: /, ""), n.text].filter(Boolean).join(" · ");
-      break;
-    case "opened":
-      head = <>Case opened</>;
-      line = [n.text, n.title].filter(Boolean).join(" · ");
-      break;
-    case "closed":
-      head = (
-        <>
-          Closed: <b>{n.title.replace(/^Closed: /, "")}</b>
-        </>
-      );
-      break;
-    case "indexed":
-      head = (
-        <>
-          <b>{n.actor_name}</b> read {n.items.length} file{n.items.length === 1 ? "" : "s"}
-        </>
-      );
-      line = n.items
-        .slice(0, 3)
-        .map((x) => x.title)
-        .join(", ");
-      break;
-    case "assigned":
-      head = (
-        <>
-          Handed {n.text.replace(/^Before: /, "") ? `from ${n.text.replace(/^Before: /, "")} ` : ""}to <b>{n.to_name}</b>
-        </>
-      );
-      line = "";
-      break;
-    case "note":
-    default:
-      head = (
-        <>
-          <b>{n.actor_name}</b> to <b>{n.to_name || "a colleague"}</b>
-        </>
-      );
-  }
-  return (
-    <li className={`cv-entry k-${n.kind}${open ? " open" : ""}`} data-node={n.id}>
-      <time>{hm(n.ts)}</time>
-      <span className={`cv-dot t-${tone}`} aria-hidden="true">
-        <Icon name={KIND_ICON[n.kind]} size={13} />
-      </span>
-      <div className="cv-entry-body">
-        <button className="cv-entry-btn" onClick={onToggle} aria-expanded={open}>
-          <span className="cv-entry-head">{head}</span>
-          {line && <span className={`cv-entry-line${open ? "" : " clamp"}`}>{line}</span>}
-          {n.kind === "ask" && n.items.length > 0 && !open && (
-            <span className="cv-opts">
-              {n.items.map((o, i) => (
-                <span key={i} className={o.recommended ? "rec" : ""} title={o.title}>
-                  {o.title.split(".")[0]}
-                </span>
-              ))}
-            </span>
-          )}
-          <Chips chips={n.chips} only={n.kind === "review" ? (x) => x !== n.chips[0] : n.kind === "decision" ? (x) => x.label !== "decided" : undefined} />
-        </button>
-        {open && <Detail n={n} mail={m} />}
-      </div>
-    </li>
   );
 }
 

@@ -333,10 +333,6 @@
   flex-direction: column;
   margin-top: 6px;
 }
-.cv-main.fill .cv-tl-head {
-  position: static;
-  padding-top: 4px;
-}
 .cv-main.fill .cv-flow {
   flex: 1;
   min-height: 0;
@@ -574,249 +570,10 @@
   color: var(--ink-3);
 }
 
-/* ---------- the timeline ---------- */
+/* ---------- the flow chart, and the step picked in it ---------- */
 
 .cv-timeline {
   margin-top: 22px;
-}
-.cv-tl-head {
-  position: sticky;
-  top: -8px;
-  z-index: 2;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 12px 0 10px;
-  background: var(--sky);
-}
-.cv-latest {
-  margin: 0 auto 0 4px;
-  font-size: 12.5px;
-}
-.cv-tl-head h3 {
-  font-size: 14px;
-  color: var(--ink);
-}
-.cv-tl-filters {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-.cv-tl-filters button {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 28px;
-  padding: 0 10px;
-  border: 0;
-  border-radius: var(--pill);
-  background: var(--paper);
-  color: var(--ink-2);
-  font: 700 12.5px/1 var(--cond);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  box-shadow: 0 0 0 1px var(--line);
-}
-.cv-tl-filters button small {
-  color: var(--ink-3);
-}
-.cv-tl-filters button.on {
-  background: var(--ink);
-  color: #fff;
-  box-shadow: none;
-}
-.cv-tl-filters button.on small {
-  color: rgba(255, 255, 255, 0.6);
-}
-
-.cv-tl {
-  position: relative;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-/* the rail */
-.cv-tl::before {
-  content: "";
-  position: absolute;
-  top: 8px;
-  bottom: 8px;
-  left: 69px;
-  width: 2px;
-  border-radius: 1px;
-  background: var(--paper-3);
-}
-
-.cv-day {
-  position: relative;
-  margin: 18px 0 8px;
-  padding-left: 92px;
-  font: 800 12px/1 var(--cond);
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: var(--ink-2);
-}
-.cv-day:first-child {
-  margin-top: 4px;
-}
-.cv-gap {
-  margin: 2px 0;
-  padding: 4px 0 4px 92px;
-  font-size: 12px;
-  font-style: italic;
-  color: var(--ink-3);
-}
-
-.cv-entry,
-.cv-tl-now {
-  position: relative;
-  display: grid;
-  grid-template-columns: 52px 36px minmax(0, 1fr);
-  column-gap: 4px;
-  align-items: start;
-  padding: 3px 0;
-}
-.cv-entry time {
-  padding-top: 11px;
-  font: 700 13px/1 var(--cond);
-  letter-spacing: 0.03em;
-  text-align: right;
-  color: var(--ink-3);
-}
-.cv-dot {
-  position: relative;
-  z-index: 1;
-  display: grid;
-  place-items: center;
-  width: 26px;
-  height: 26px;
-  margin: 5px 0 0 4px;
-  border-radius: 50%;
-  background: var(--paper);
-  color: var(--ink-2);
-  box-shadow: 0 0 0 2px var(--sky), inset 0 0 0 1.5px var(--line-2);
-}
-.cv-dot.t-mail {
-  background: var(--pen-wash);
-  color: var(--pen);
-  box-shadow: 0 0 0 2px var(--sky);
-}
-.cv-dot.t-reply,
-.cv-dot.t-good {
-  background: var(--good-wash);
-  color: var(--good);
-  box-shadow: 0 0 0 2px var(--sky);
-}
-.cv-dot.t-decide {
-  background: var(--gold-wash);
-  color: var(--gold-ink);
-  box-shadow: 0 0 0 2px var(--sky);
-}
-.cv-dot.t-bad {
-  background: var(--signal-wash);
-  color: var(--signal-ink);
-  box-shadow: 0 0 0 2px var(--sky);
-}
-.cv-dot.t-ours {
-  background: var(--violet-wash);
-  color: var(--violet-ink);
-  box-shadow: 0 0 0 2px var(--sky);
-}
-.cv-dot.t-now {
-  width: 14px;
-  height: 14px;
-  margin: 4px 0 0 10px;
-  background: var(--gold);
-  box-shadow: 0 0 0 4px var(--sky);
-  animation: pulse 1.6s ease-in-out infinite;
-}
-
-.cv-entry-body {
-  min-width: 0;
-}
-.cv-entry-btn {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  width: 100%;
-  padding: 8px 12px 9px;
-  border: 0;
-  border-radius: 10px;
-  background: none;
-  text-align: left;
-  transition: background 0.12s;
-}
-.cv-entry-btn:hover {
-  background: var(--paper);
-}
-.cv-entry.open .cv-entry-btn {
-  background: var(--paper);
-  border-radius: 10px 10px 0 0;
-}
-.cv-entry-head {
-  font-size: 14px;
-  line-height: 1.35;
-  color: var(--ink-2);
-}
-.cv-entry-head b {
-  font-weight: 700;
-  color: var(--ink);
-}
-.cv-entry-line {
-  font-size: 13.5px;
-  line-height: 1.45;
-  color: var(--ink);
-}
-.cv-entry-line.clamp {
-  display: -webkit-box;
-  overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-}
-.k-mail_out .cv-entry-line,
-.k-mail_in .cv-entry-line {
-  font-weight: 600;
-}
-.k-check .cv-entry-line {
-  color: var(--signal-ink);
-}
-.k-detected .cv-entry-line,
-.k-closed .cv-entry-head {
-  font-weight: 600;
-}
-
-.cv-opts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  margin-top: 2px;
-}
-.cv-opts span {
-  max-width: 100%;
-  overflow: hidden;
-  padding: 3px 8px;
-  border-radius: 6px;
-  background: var(--paper-2);
-  font-size: 12px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.cv-opts span.rec {
-  background: var(--gold-wash);
-  font-weight: 700;
-}
-.cv-opts span.rec::before {
-  content: "★ ";
-  color: var(--gold-ink);
-}
-
-.cv-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  margin-top: 2px;
 }
 .cv-chip {
   padding: 2px 7px 1px;
@@ -936,16 +693,6 @@
 }
 .cv-detail > .btn {
   margin-top: 10px;
-}
-
-.cv-tl-now {
-  align-items: center;
-  padding-top: 10px;
-  font: 700 14px/1.3 var(--text);
-  color: var(--gold-ink);
-}
-.cv-tl-now .cv-dot {
-  grid-column: 2;
 }
 
 /* ---------- your move ---------- */
@@ -1262,8 +1009,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .cv-side,
-  .cv-dot.t-now {
+  .cv-side {
     animation: none;
   }
 }
@@ -1273,39 +1019,6 @@
   letter-spacing: 0.005em;
   text-transform: none;
   color: var(--ink);
-}
-
-.cv-tl-head {
-  justify-content: flex-start;
-}
-.cv-tl-head .cv-tl-filters {
-  margin-left: auto;
-}
-.cv-tl-head .cv-latest {
-  margin: 0;
-}
-.cv-mode {
-  display: flex;
-  gap: 2px;
-  padding: 2px;
-  border-radius: 8px;
-  background: var(--paper-3);
-}
-.cv-mode button {
-  height: 28px;
-  padding: 0 12px;
-  border: 0;
-  border-radius: 6px;
-  background: none;
-  color: var(--ink-2);
-  font: 800 12.5px/1 var(--cond);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-}
-.cv-mode button.on {
-  background: var(--paper);
-  color: var(--ink);
-  box-shadow: 0 1px 2px rgba(28, 27, 24, 0.12);
 }
 
 /* the case's head: kicker, title, and one line of where it stands; the rest is in the column */
