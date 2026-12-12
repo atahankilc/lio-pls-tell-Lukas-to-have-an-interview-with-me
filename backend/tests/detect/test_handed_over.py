@@ -79,3 +79,25 @@ def test_a_supplier_date_is_kept_but_bounded_and_other_waits_stay_near():
     assert cases.cap_schedule(monday, "customer", "Maren said Monday")[1] is True  # people at the customer: near
     far, moved = cases.cap_schedule(cases.now() + timedelta(days=30), "supplier", "next quarter")
     assert moved and far <= cases.now() + cases.SUPPLIER_DATE_MAX
+
+
+def test_a_wait_on_the_customer_sleeps_until_reply_follow_up_or_their_date(clean_db):
+    from app.core.db import session
+    from app.core.models import Case, Customer
+    from app.mail.models import MailMessage, MailThread
+    with session() as s:
+        s.add(Customer(id="t", name="T", workspace_path="/nowhere"))
+        c = Case(customer_id="t", type="x", title="a", stage="awaiting", waiting_on="customer", status="waiting_customer")
+        s.add(c)
+        s.flush()
+        th = MailThread(customer_id="t", counterpart_address="p@c.example", kind="customer", case_id=c.id, subject="q")
+        s.add(th)
+        s.flush()
+        s.add(MailMessage(thread_id=th.id, direction="out", from_address="us", to_address="p@c.example", subject="q",
+                          text="?", at=cases.now()))
+        cid = c.id
+    later = cases.now() + timedelta(hours=2)
+    at, moved = cases.cap_schedule(later, "customer", "", cid)  # our open question: its follow-up time
+    assert moved and at == cases.question_due(cid)
+    assert cases.cap_schedule(later, "customer", "Raj: Receiving reports tomorrow")[0] == later  # their date
+    assert cases.cap_schedule(later, "customer", "")[1] is True  # no date, no question: stays near

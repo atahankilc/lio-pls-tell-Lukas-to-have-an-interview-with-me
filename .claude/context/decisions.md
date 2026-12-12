@@ -693,3 +693,12 @@ User, via "Uygulamada kalan işler", Sat 12 Dec ~21:50. #22's request offered on
 nothing after Boise refused. On a case whose claim went out and brought nothing back, request_decision now refuses
 options that only keep or give up the claim: one option must end with the type's recovery resolution (escalation to
 the supplier's management, a formal dispute, or the customer's legal review), with its effect and cost stated.
+
+## D-066: A wait on the customer's people is event-driven, not polled
+
+User, Sat 12 Dec ~22:00 ("evet, yap ve yeniden başlat"). At 21:55 the six cases waiting on people at the customer
+(#1, 7, 13, 43, 56, 61) woke every 10 minutes to find nothing new, although their reply wakes the owner anyway. Now
+a case waiting on the customer (or a decision) sleeps until the follow-up time of an unanswered mail of ours on the
+case (`question_due`, CASE_QUESTION_FOLLOW_UP_MINUTES), or, when they gave a date or condition (wait_reason), until
+then, at most `CASE_CUSTOMER_WAIT_MAX_HOURS` (default 4). Only a wait with no date and no open question keeps the
+10-minute cap. The charter's Pace section says the same.

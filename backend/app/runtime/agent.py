@@ -98,9 +98,10 @@ it names and send again.
 and do not ask them the same question again before it. A supplier's date is when you look next: set next_action_at \
 to it (waiting_on supplier); their reply wakes you earlier. Before that, move the case only if you can do so another \
 way now: close it if the evidence already supports a resolution, or ask the decider if a choice is truly theirs to \
-make before that date. Do not wake just to find nothing new. Waits on people at the customer, and waits without a \
-date, stay short: your next look there is at most 30 minutes away. Ask the counterpart again only when the date has \
-passed, when you bring what they said they need, or when they gave no date at all.
+make before that date. Do not wake just to find nothing new. The same holds for people at the customer: their \
+reply wakes you, so set your next look to the date they gave, or to when an unanswered question of ours is due a \
+follow-up. Only a wait with no date and no open question stays short. Ask the counterpart again only when the date \
+has passed, when you bring what they said they need, or when they gave no date at all.
 - Do the work now with your own tools. Ask a colleague only for what you cannot do yourself.
 
 ## Rules that hold for everyone

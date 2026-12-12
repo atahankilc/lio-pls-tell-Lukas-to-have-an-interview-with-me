@@ -38,6 +38,9 @@ IDLE_PUSH = timedelta(minutes=30)
 # A supplier who gave a date is not chased before it (user, D-062): their mail wakes the owner anyway, so looking
 # every few minutes only spends money. Bounded so a wrong date cannot park a case for long.
 SUPPLIER_DATE_MAX = timedelta(days=float(os.environ.get("CASE_SUPPLIER_DATE_MAX_DAYS", "4")))
+# A wait on the customer's people is woken by their reply, by the follow-up of a question we asked, or by the date
+# they gave (user, D-066); looking every few minutes in between only spends money. Bounded the same way.
+CUSTOMER_WAIT_MAX = timedelta(hours=float(os.environ.get("CASE_CUSTOMER_WAIT_MAX_HOURS", "4")))
 STALL_AFTER = 3
 
 
@@ -136,15 +139,23 @@ def parse_when(value: str | None) -> datetime | None:
 
 
 def cap_schedule(next_action_at: datetime | None, waiting_on: str | None = None,
-                 wait_reason: str | None = None) -> tuple[datetime | None, bool]:
+                 wait_reason: str | None = None, case_id: int | None = None) -> tuple[datetime | None, bool]:
     """Bring a wake time to at most MAX_WAIT from now. Returns the time and whether it was moved. A case only being
     watched (the goods already left the supplier) sleeps until its own date; a case waiting on a supplier who gave a
-    date (in wait_reason) sleeps until that date, at most SUPPLIER_DATE_MAX. Mail about either still wakes the owner."""
+    date (in wait_reason) sleeps until that date, at most SUPPLIER_DATE_MAX. A case waiting on the customer's people
+    sleeps until the follow-up of an unanswered question of ours, or else, when they gave a date or condition, until
+    then (at most CUSTOMER_WAIT_MAX). Mail about any of them still wakes the owner at once."""
     limit = now() + MAX_WAIT
     if waiting_on == "watch":
         return next_action_at, False
     if waiting_on == "supplier" and (wait_reason or "").strip():
         limit = now() + SUPPLIER_DATE_MAX
+    elif waiting_on in ("customer", "decision"):
+        q = question_due(case_id) if case_id else None
+        if q is not None and q > now():  # a follow-up already due is the owner's call now, not a reason to wake again
+            limit = q
+        elif (wait_reason or "").strip():
+            limit = now() + CUSTOMER_WAIT_MAX
     if next_action_at and next_action_at > limit:
         return limit, True
     return next_action_at, False
@@ -495,6 +506,20 @@ def place_agent(ctx, case_id: int, closed: bool = False) -> None:
 
 
 QUESTION_FOLLOW_UP = timedelta(minutes=float(os.environ.get("CASE_QUESTION_FOLLOW_UP_MINUTES", "60")))
+
+
+def question_due(case_id: int) -> datetime | None:
+    """When the earliest unanswered mail of ours to the customer's people on this case is due a follow-up."""
+    from app.mail.models import MailMessage, MailThread
+    with session() as s:
+        ths = list(s.scalars(select(MailThread).where(MailThread.case_id == case_id, MailThread.kind == "customer")))
+        due = []
+        for th in ths:
+            last = s.scalars(select(MailMessage).where(MailMessage.thread_id == th.id)
+                             .order_by(MailMessage.at.desc())).first()
+            if last is not None and last.direction == "out":
+                due.append(last.at + QUESTION_FOLLOW_UP)
+    return min(due) if due else None
 
 
 def question_hint(th) -> str | None:

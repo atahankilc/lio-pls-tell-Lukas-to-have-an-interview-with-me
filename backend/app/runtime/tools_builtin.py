@@ -165,7 +165,7 @@ async def update_case(ctx: ToolContext, args: UpdateCaseArgs) -> str:
         reason = args.wait_reason if args.wait_reason is not None else (c.wait_reason if nxt is None else "")
         stage = args.stage or c.stage
         waiting = args.waiting_on if args.waiting_on is not None else c.waiting_on
-        nxt, capped = cases.cap_schedule(nxt, waiting, reason)
+        nxt, capped = cases.cap_schedule(nxt, waiting, reason, c.id)
         if stage == "awaiting" and (not waiting or not (nxt or c.next_action_at)):
             raise ToolError("awaiting needs waiting_on and next_action_at (when you follow up)")
         if stage != "awaiting" and args.waiting_on is None and args.stage:
