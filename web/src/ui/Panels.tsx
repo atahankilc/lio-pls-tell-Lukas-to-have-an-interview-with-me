@@ -1,11 +1,12 @@
 /* The right-hand panels besides the agent inspector: now (objectives), mail and cases. */
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { api, type CaseRow, type Funnel, type MailDraft, type MailMessage, type MailThread } from "../api";
 import { director } from "../director";
 import { resolveLook } from "../scene/character";
 import { OBJECTIVE_ORDER, isLiveObjective, isOpenStatus, jurorName, money, nameOf, outIn, placeFallbackName, rates, shortages, type ObjectiveState, type WorldState } from "../state";
 import { Icon } from "./Icon";
 import { clock } from "./describe";
+import { ScorecardPanel } from "./Scorecard";
 
 export type PanelState =
   | { kind: "now" }
@@ -576,7 +577,7 @@ function CompanyPlan({ customerId, name }: { customerId: string; name: string })
         })}
       </ul>
       <p className="row-sub">
-        {f.open} open · {f.dropped} dropped{won ? ` · resolved ${won}` : ""}
+        {f.open} open · {f.dropped} dropped{won ? ` · at stake in resolved cases ${won}` : ""}
       </p>
     </section>
   );
@@ -658,7 +659,10 @@ export function NowPanel({ state, onOpen, onClose }: { state: WorldState; onOpen
       {Object.values(state.places)
         .filter((p) => p.kind === "customer")
         .map((p) => (
-          <CompanyPlan key={p.id} customerId={p.id.slice("customer:".length)} name={p.name} />
+          <Fragment key={p.id}>
+            <CompanyPlan customerId={p.id.slice("customer:".length)} name={p.name} />
+            <ScorecardPanel customerId={p.id.slice("customer:".length)} name={p.name} />
+          </Fragment>
         ))}
       <ShortageRadar state={state} onOpen={onOpen} />
       {!all.length ? (

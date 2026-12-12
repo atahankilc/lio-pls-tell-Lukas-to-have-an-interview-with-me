@@ -83,6 +83,14 @@ def outcomes(customer_id: str | None = None, since: str | None = None):
     return oc.report(customer_id, since)
 
 
+@router.get("/scorecard")
+def scorecard(customer_id: str | None = None, since: str | None = None):
+    """The value scorecard (D-049): warning lead time, detection precision, time to resolution, supplier
+    responsiveness, outcomes with proof, buyer effort, disruption avoided. See docs/value-scorecard.md."""
+    from app.runtime import scorecard as sc
+    return sc.report(customer_id, since)
+
+
 @router.get("/objectives")
 def objectives(include_closed: bool = False):
     """What the company is trying to achieve, who owns it, and what it waits for."""

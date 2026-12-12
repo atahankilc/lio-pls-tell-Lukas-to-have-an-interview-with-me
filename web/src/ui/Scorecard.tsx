@@ -1,0 +1,110 @@
+import { useCallback, useState } from "react";
+import { API_URL } from "../api";
+import { useLive } from "./Panels";
+
+/** One measure of the value scorecard, from GET /api/runtime/scorecard (D-049). */
+interface Measure {
+  key: string;
+  label: string;
+  unit: "days" | "share" | "hours" | "count" | "mails" | "money";
+  value: number | null;
+  n: number;
+  detail: Record<string, unknown>;
+  means: string;
+  baseline: number | null;
+  needs: string | null;
+}
+
+interface Scorecard {
+  cases: { total: number; closed: number; ended_real: number };
+  measures: Measure[];
+}
+
+const num = (v: unknown) => (typeof v === "number" ? v : null);
+
+function shown(m: Measure): string {
+  if (m.value === null) return "—";
+  switch (m.unit) {
+    case "days":
+      return `${m.value} d`;
+    case "hours":
+      return `${m.value} h`;
+    case "share":
+      return `${Math.round(m.value * 100)} %`;
+    case "mails":
+      return `${m.value} mails`;
+    default:
+      return String(m.value);
+  }
+}
+
+/** The second line of a measure: the parts that explain the headline figure. */
+function aside(m: Measure): string {
+  const d = m.detail;
+  switch (m.key) {
+    case "warning_lead_time":
+      return `median of ${m.n} · ${num(d.already_overdue_when_found) ?? 0} already overdue when found`;
+    case "detection_precision":
+      return `${m.n} detector findings ended`;
+    case "time_to_resolution":
+      return `first mail ${num(d.minutes_to_first_mail) ?? "—"} min · decision ${num(d.minutes_to_decision) ?? "—"} min · p90 ${num(d.p90_hours) ?? "—"} h`;
+    case "supplier_responsiveness":
+      return `${m.n} asks · median reply ${num(d.median_reply_minutes) ?? "—"} min`;
+    case "outcome_mix": {
+      const parts: [string, string][] = [
+        ["supplier_evidence", "supplier confirmed"],
+        ["enforced", "enforced with notice"],
+        ["decided", "decided"],
+        ["no_action", "chose no action"],
+        ["dropped", "dropped"],
+      ];
+      return parts
+        .filter(([k]) => num(d[k]))
+        .map(([k, l]) => `${d[k]} ${l}`)
+        .join(" · ");
+    }
+    case "buyer_effort":
+      return `per case that ended · model USD ${num(d.usd_per_case) ?? "—"} a case, ${num(d.usd_per_outcome) ?? "—"} an outcome`;
+    default:
+      return "";
+  }
+}
+
+/** What the work is worth beyond money: the measures automotive buyers already use (docs/value-scorecard.md). */
+export function ScorecardPanel({ customerId, name }: { customerId: string; name: string }) {
+  const [sc, setSc] = useState<Scorecard | null>(null);
+  const load = useCallback(
+    (signal: AbortSignal) => {
+      fetch(`${API_URL}/api/runtime/scorecard?customer_id=${encodeURIComponent(customerId)}`, { signal })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((r) => !signal.aborted && setSc(r), () => {});
+    },
+    [customerId],
+  );
+  useLive(load, (t) => t === "case.closed" || t.startsWith("approval.") || t === "email.received");
+  if (!sc || !sc.cases.total) return null;
+  return (
+    <section className="now-group">
+      <h3>Scorecard · {name}</h3>
+      <p className="row-sub">What the work is worth beyond money. A dash or "needs" marks a figure only the customer can give.</p>
+      <table className="jury-table scorecard">
+        <tbody>
+          {sc.measures.map((m) => (
+            <tr key={m.key} title={m.means}>
+              <td>
+                {m.label}
+                <div className="row-sub">{m.value === null && m.needs ? `needs ${m.needs}` : aside(m)}</div>
+              </td>
+              <td>
+                <b>{shown(m)}</b>
+              </td>
+              <td>
+                <span className={`pill${m.baseline !== null ? " ok" : ""}`}>{m.baseline !== null ? "vs baseline" : "no baseline yet"}</span>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
+  );
+}

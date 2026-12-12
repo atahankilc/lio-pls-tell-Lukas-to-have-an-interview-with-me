@@ -471,3 +471,14 @@ left the case in `executing` with nothing to close it (the account lead and the 
 `close_case` accepts `no_action` only when the decider's chosen option was "Do nothing" (older requests are matched
 by the action text); `record_decision` tells the owner to close at once without mail; the case card says the same
 for older decisions. `no_action` counts as resolved but adds nothing to money closed.
+
+## D-049: The value scorecard replaces money as the headline (Sat 12 Dec; user)
+User: "yapılan işin değeri illa para ile ölçülmek zorunda değil ... karneyi ürüne ekle, maili şimdilik atma".
+Research (docs/value-scorecard.md): finance distrusts procurement money figures, and our cases are supply
+assurance, measured in the industry by Odette/AIAG LK03 terms (problem notification, responsiveness, production
+disruption). `GET /api/runtime/scorecard` (`app/runtime/scorecard.py`) returns seven measures from the database:
+warning lead time, detection precision, time to resolution (with first mail and decision latency), supplier
+responsiveness, outcomes by what proves them, buyer effort per case with model spend, disruption avoided. Each says
+what it needs when only the customer can give the figure (no baseline yet; disruption avoided is empty until the
+line-stop cost is known). The Now panel shows it under the company plan; the plan's money line is relabelled "at
+stake in resolved cases". The mail asking Acme for the two baselines is not sent yet (user).
