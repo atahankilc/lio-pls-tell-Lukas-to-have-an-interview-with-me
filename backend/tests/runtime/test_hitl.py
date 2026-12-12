@@ -202,3 +202,44 @@ async def test_offers_still_wait_under_a_grant_and_drafts_offer_the_scopes(hitl)
     item = inbox.needs_you(case_id=cid)[0]
     assert [o["scope"] for o in item["trust"]] == ["case", "supplier", "person", "agent", "customer"]
     assert item["trust"][3]["record"]["reviewed"] == 0
+
+
+# ---------- a grant lets held mail go now, and lets the agent decide (D-057) ----------
+
+async def test_a_grant_releases_held_mail_after_checking_it_again(hitl, monkeypatch):
+    agent, fake = hitl
+    cid = await open_case(agent)
+    await ask_supplier(agent, cid)
+    assert fake.sent == []
+    with session() as s:
+        did = s.scalars(select(MailDraft.id).where(MailDraft.case_id == cid)).one()
+        s.add(MailDraft(op="send", intent="commitment", agent_id=agent.id, customer_id="testco", to_address=SUPPLIER,
+                        party_kind="supplier", party_key="s-1", case_id=cid, subject="offer", body="b", text="b",
+                        offer=True))
+    gates = []
+    real = autonomy.gate
+
+    async def counted(**kw):
+        gates.append(kw["intent"])
+        return await real(**kw)
+    monkeypatch.setattr(autonomy, "gate", counted)
+    g = autonomy.grant("case", str(cid), customer_id="testco")
+    assert autonomy.drafts_covered(g.id) == [did]  # the offer is not covered
+    out = await autonomy.release(g.id)
+    assert out == {did: "sent"} and len(fake.sent) == 1 and gates == ["info_request"]
+    with session() as s:
+        d = s.get(MailDraft, did)
+        assert d.status == "approved" and d.decided_by == f"grant:{g.id}"
+
+
+async def test_under_a_grant_the_agent_decides_itself(hitl):
+    agent, fake = hitl
+    cid = await open_case(agent)
+    autonomy.grant("agent", agent.id, customer_id="testco")
+    out = await call("request_decision", ctx(agent), case_id=cid, due_at=in_hours(2), **DECISION)
+    assert "needs nobody" in out and "option A" in out and "contract_price_enforced" in out
+    with session() as s:
+        a = s.scalars(select(Approval).where(Approval.case_id == cid)).one()
+        assert (a.status, a.channel, a.chosen) == ("decided", "auto", "A")
+    assert case(cid).stage == "decided" and fake.sent == []
+    assert inbox.needs_you(case_id=cid) == []

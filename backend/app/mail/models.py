@@ -87,6 +87,7 @@ class MailDraft(Base):
     original_subject: Mapped[str] = mapped_column(String(500), default="")
     original_body: Mapped[str] = mapped_column(Text, default="")
     edited: Mapped[bool] = mapped_column(Boolean, default=False)
+    offer: Mapped[bool] = mapped_column(Boolean, default=False)  # a price offer: no grant lets it go (D-057)
     reason: Mapped[str] = mapped_column(String(32), default="")  # wrong_facts | wrong_person | commits_too_much | tone | not_needed | polish | other
     trace_id: Mapped[str | None] = mapped_column(String(64), nullable=True)  # the turn that wrote it
     check_id: Mapped[int | None] = mapped_column(Integer, nullable=True)  # mail_checks.id of the check that cleared it

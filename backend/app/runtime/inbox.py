@@ -69,15 +69,15 @@ def trust_options(d, agents: dict[str, Agent], case: Case | None) -> list[dict]:
     author = agents.get(d.agent_id)
     opts = []
     if d.case_id:
-        opts.append({"scope": "case", "key": str(d.case_id), "label": f"mail on this case (#{d.case_id})"})
+        opts.append({"scope": "case", "key": str(d.case_id), "label": f"this case (#{d.case_id})"})
     if d.party_kind == "supplier" and d.party_key:
-        opts.append({"scope": "supplier", "key": d.party_key.lower(), "label": f"mail to supplier {d.party_key}"})
-    opts.append({"scope": "person", "key": d.to_address.lower(), "label": f"mail to {d.to_name or d.to_address}",
+        opts.append({"scope": "supplier", "key": d.party_key.lower(), "label": f"supplier {d.party_key}"})
+    opts.append({"scope": "person", "key": d.to_address.lower(), "label": d.to_name or d.to_address,
                  "record": _record(to_address=d.to_address)})
-    opts.append({"scope": "agent", "key": d.agent_id, "label": f"{author.name if author else d.agent_id}'s mail",
+    opts.append({"scope": "agent", "key": d.agent_id, "label": author.name if author else d.agent_id,
                  "record": _record(agent_id=d.agent_id)})
     if d.customer_id:
-        opts.append({"scope": "customer", "key": d.customer_id, "label": "all mail for this customer"})
+        opts.append({"scope": "customer", "key": d.customer_id, "label": "everything for this customer"})
     return opts
 
 
@@ -90,8 +90,24 @@ def draft_item(d, agents: dict[str, Agent], case: Case | None) -> dict:
             "thread_id": d.thread_id, "checks": _checks(d), "why": _why(d.trace_id, d.agent_id, d.case_id)}
 
 
+def decision_trust(a: Approval, agents: dict[str, Agent], case: Case | None) -> list[dict]:
+    """The scopes a person can stop being asked for, from this decision (D-057)."""
+    from app.overseer.staffing import supplier_of
+    author = agents.get(a.requested_by)
+    opts = []
+    if a.case_id:
+        opts.append({"scope": "case", "key": str(a.case_id), "label": f"this case (#{a.case_id})"})
+    sup = supplier_of(case) if case is not None else None
+    if sup:
+        opts.append({"scope": "supplier", "key": sup.lower(), "label": f"supplier {sup}"})
+    opts.append({"scope": "agent", "key": a.requested_by, "label": author.name if author else a.requested_by})
+    if a.customer_id:
+        opts.append({"scope": "customer", "key": a.customer_id, "label": "everything for this customer"})
+    return opts
+
+
 def decision_item(a: Approval, agents: dict[str, Agent], case: Case | None) -> dict:
-    return {"kind": "decision", "key": f"decision:{a.id}", "id": a.id, "case_id": a.case_id,
+    return {"customer_id": a.customer_id, "trust": decision_trust(a, agents, case), "kind": "decision", "key": f"decision:{a.id}", "id": a.id, "case_id": a.case_id,
             "case_title": case.title if case else "", "created_at": a.created_at.isoformat(),
             "due_at": a.due_at.isoformat() if a.due_at else None, "author": _agent(agents, a.requested_by),
             "channel": a.channel, "decider": a.decider_name or a.approver, "basis": a.basis, "topic": a.topic,

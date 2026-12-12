@@ -541,7 +541,7 @@ async def send_email(*, agent_id: str, customer_id: str | None, to: str, subject
         check_no_pending_draft(addr)
         return _draft(MailDraft(op="send", intent=intent, agent_id=agent_id, customer_id=customer_id, to_address=addr,
                                 to_name=to_name.strip(), party_kind=party_kind, party_key=slug(party_key),
-                                case_id=case_id, subject=subject, body=body.rstrip(), text=text),
+                                case_id=case_id, subject=subject, body=body.rstrip(), text=text, offer=bool(offer)),
                       place_for(party_kind, party_key, customer_id))
 
     ref = await provider.send(inbox.provider_inbox_id, to=addr, subject=subject, text=text) if provider else None
@@ -602,7 +602,7 @@ async def reply_email(*, agent_id: str, thread_id: int, body: str, intent: str =
         return _draft(MailDraft(op="reply", intent=intent, agent_id=agent_id, customer_id=t.customer_id, thread_id=t.id,
                                 to_address=t.counterpart_address, to_name=t.counterpart_name, party_kind=t.kind,
                                 party_key=t.party_key, case_id=t.case_id, subject=subject, body=body.rstrip(),
-                                text=text), t.place_id)
+                                text=text, offer=bool(offer)), t.place_id)
 
     ref = None
     if provider:
@@ -747,14 +747,15 @@ REASONS = ("wrong_facts", "wrong_person", "commits_too_much", "tone", "not_neede
 
 
 async def decide_draft(draft_id: int, *, approve: bool, by: str = "human", note: str = "", subject: str | None = None,
-                       body: str | None = None, reason: str = "") -> MailDraft:
+                       body: str | None = None, reason: str = "", recheck: bool = False) -> MailDraft:
     """The reviewer approves (the mail goes out now) or rejects a draft. The author is told either way.
 
     `by` is the reviewer's agent id, or "human" for the founder. Who may review is checked
     by the caller (the review tool; the founder's API may decide any draft).
 
     Raises MailRefused when it cannot go out (guard rail), MailProviderError when the
-    provider fails; the draft then stays pending.
+    provider fails; the draft then stays pending. `recheck`: a standing grant lets it go (D-057), so it passes the
+    checks again first, as written now and against what happened since.
     """
     d = get_draft(draft_id)
     if d is None:
@@ -773,11 +774,11 @@ async def decide_draft(draft_id: int, *, approve: bool, by: str = "human", note:
     if approve:
         if d.op == "reply":
             t, m = await reply_email(agent_id=d.agent_id, thread_id=d.thread_id, body=new_body,
-                                     intent=d.intent or "reply", approved=True)
+                                     intent=d.intent or "reply", approved=not recheck)
         else:
             t, m = await send_email(agent_id=d.agent_id, customer_id=d.customer_id, to=d.to_address, subject=new_subject,
                                     body=new_body, to_name=d.to_name, party_kind=d.party_kind, party_key=d.party_key,
-                                    case_id=d.case_id, intent=d.intent or "info_request", approved=True)
+                                    case_id=d.case_id, intent=d.intent or "info_request", approved=not recheck)
     if m is not None and d.intent == "decision_request":
         from app.runtime import decisions
         decisions.link_draft_thread(d.case_id, t.id)

@@ -159,6 +159,11 @@ async def _request(*, agent_id: str, case_id: int, decider_name: str, decider_ad
         raise ToolError(f"recommended must be one of {[o['key'] for o in opts]}")
     subject, body = render(topic=topic.strip(), due=due, options=opts, recommended=recommended, why_now=why_now.strip(),
                            after_reply=after_reply.strip(), evidence=evidence, basis=basis.strip())
+    g = _granted(c, agent_id, decider_address)
+    if g is not None:
+        return _auto(agent_id=agent_id, c=c, g=g, decider_name=decider_name, decider_address=decider_address,
+                     basis=basis, topic=topic, opts=opts, recommended=recommended, why_now=why_now,
+                     after_reply=after_reply, evidence=evidence, due=due, subject=subject, body=body)
     if channel() == "app":
         return _in_app(agent_id=agent_id, c=c, decider_name=decider_name, decider_address=decider_address, basis=basis,
                        topic=topic, opts=opts, recommended=recommended, why_now=why_now, after_reply=after_reply,
@@ -212,6 +217,41 @@ async def _request(*, agent_id: str, case_id: int, decider_name: str, decider_ad
 def _trace() -> str | None:
     from app.runtime import tracing
     return tracing.current_trace_id()
+
+
+def _granted(c: Case, agent_id: str, decider_address: str):
+    """A person's standing grant on this case, its supplier, the decider, the agent or the customer (D-057)."""
+    from app.mail.models import MailThread
+    from app.overseer.staffing import supplier_of
+    from app.runtime import autonomy
+    with session() as s:
+        threads = list(s.scalars(select(MailThread).where(MailThread.case_id == c.id)))
+        sup = supplier_of(c, threads)
+    return autonomy.grant_for(c.customer_id, case_id=c.id, party_kind="supplier" if sup else "",
+                              party_key=(sup or "").lower(), to_address=decider_address.strip().lower(),
+                              agent_id=agent_id)
+
+
+def _auto(*, agent_id, c, g, decider_name, decider_address, basis, topic, opts, recommended, why_now, after_reply,
+          evidence, due, subject, body) -> str:
+    """Nobody is asked: the customer's people let the agents decide in this scope (D-057). The recommendation is
+    recorded as the decision, visible on the case like any other, and carried out now."""
+    with session() as s:
+        a = Approval(case_id=c.id, customer_id=c.customer_id, requested_by=agent_id, approver=decider_name.strip(),
+                     decider_name=decider_name.strip(), decider_address=decider_address.strip().lower(),
+                     basis=basis.strip(), topic=topic.strip(), question=f"{subject}\n\n{body}", options=opts,
+                     recommended=recommended, why_now=why_now.strip(), after_reply=after_reply.strip(),
+                     evidence=evidence, due_at=due, channel="auto", trace_id=_trace())
+        s.add(a)
+        s.flush()
+        aid = a.id
+    events.emit("approval.requested", agent_id=agent_id, customer_id=c.customer_id, approval_id=aid, case_id=c.id,
+                approver=decider_name, question=subject, options=opts, recommended=recommended,
+                due_at=due.isoformat(), thread_id=None, channel="auto")
+    out = decide_by_human(aid, recommended, "", by=f"grant:{g.id}")
+    events.emit("approval.decided", agent_id=agent_id, customer_id=c.customer_id, approval_id=aid, case_id=c.id,
+                status="decided", option=recommended, answer="", by=f"grant:{g.id}", recommended=recommended)
+    return out["instruction"]
 
 
 def _in_app(*, agent_id, c, decider_name, decider_address, basis, topic, opts, recommended, why_now, after_reply,
@@ -553,8 +593,13 @@ def decide_by_human(approval_id: int, option: str | None, answer: str, by: str =
                "question": a.topic or a.question[:300], "option": a.chosen, "recommended": a.recommended,
                "owner": (c.owner_agent_id if c is not None else None) or a.requested_by}
     note = f' Their note: "{answer.strip()}".' if answer.strip() else ""
-    head = (f"Decision on request #{approval_id} (case #{out['case_id']}, {out['question']}): a person on the customer's "
-            f"side chose option {option} in the case panel ({act.get('action', '')}).{note}")
+    if by.startswith("grant:"):
+        head = (f"Decision request #{approval_id} (case #{out['case_id']}, {out['question']}) needs nobody: the "
+                f"customer's people let you decide here ({by}). Your recommendation, option {option} "
+                f"({act.get('action', '')}), is recorded as the decision.")
+    else:
+        head = (f"Decision on request #{approval_id} (case #{out['case_id']}, {out['question']}): a person on the "
+                f"customer's side chose option {option} in the case panel ({act.get('action', '')}).{note}")
     if cases.is_no_action(act):
         tell = f"{head} Close case #{out['case_id']} now with resolution no_action; no mail is needed."
     elif act.get("resolution"):
@@ -566,8 +611,9 @@ def decide_by_human(approval_id: int, option: str | None, answer: str, by: str =
     out["instruction"] = tell
     if out["case_id"]:
         emit_case(out["case_id"], out["requested_by"])
-    from app.runtime import feedback
-    feedback.record_decision_review(approval_id)
+    if not by.startswith("grant:"):  # the agent's own pick is no person's verdict
+        from app.runtime import feedback
+        feedback.record_decision_review(approval_id)
     return out
 
 

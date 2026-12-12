@@ -432,6 +432,8 @@ export interface DecisionOption {
 }
 export interface NeedsYouDecision extends NeedsYouBase {
   kind: "decision";
+  customer_id?: string | null;
+  trust?: TrustOption[];
   channel: "app" | "mail";
   decider: string;
   basis: string;
@@ -561,7 +563,7 @@ export const api = {
   grants: (signal?: AbortSignal, caseId?: number) =>
     get<AutonomyGrant[]>(`/api/runtime/autonomy/grants${caseId != null ? `?case_id=${caseId}` : ""}`, signal),
   grant: (g: { scope: TrustScope; key: string; customer_id?: string | null; label?: string; reason?: string }) =>
-    post<AutonomyGrant>("/api/runtime/autonomy/grants", g),
+    post<AutonomyGrant & { releasing?: number[] }>("/api/runtime/autonomy/grants", g),
   revokeGrant: (id: number) => post<{ ok: boolean }>(`/api/runtime/autonomy/grants/${id}`, undefined, "DELETE"),
   lessons: (signal?: AbortSignal) => get<Lesson[]>("/api/runtime/lessons", signal),
   dropLesson: (id: number) => post<{ ok: boolean }>(`/api/runtime/lessons/${id}`, undefined, "DELETE"),

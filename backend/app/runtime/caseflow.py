@@ -275,6 +275,15 @@ def build(case_id: int) -> dict | None:
         opts = [{"title": f"{o.get('key', '')}. {o.get('action', '')}", "text": o.get("effect", ""),
                  "recommended": bool(a.recommended) and o.get("key") == a.recommended} for o in (a.options or [])]
         in_app = a.channel == "app" and not ask_mail  # D-054: it waits in the case panel, no mail went out
+        if a.channel == "auto":  # D-057: a person's grant let the agent decide here; nobody was asked
+            chosen = next((o for o in (a.options or []) if o.get("key") == a.chosen), {})
+            add(a.created_at, "decision", "team", a.requested_by, f"Decided itself: option {a.chosen}",
+                text=_short(chosen.get("action") or a.topic, 220),
+                body="\n\n".join(x for x in (a.question, f"Why now: {a.why_now}" if a.why_now else "") if x),
+                items=opts, chips=[{"label": "you let it decide here", "tone": "info"},
+                                   {"label": f"nobody asked ({a.decided_by})", "tone": "ok"}],
+                approval_id=a.id)
+            continue
         panel = "You, in the case panel"
         add(a.created_at, "ask", "team", a.requested_by,
             "Asked you to decide, in the case panel" if in_app else f"Asked {decider} to decide", to_lane="customer",

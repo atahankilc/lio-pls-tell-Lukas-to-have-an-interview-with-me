@@ -117,6 +117,45 @@ def revoke(grant_id: int, by: str = "human") -> bool:
     return True
 
 
+def draft_grant(d):
+    """The grant that covers a held draft now, or None. A price offer is never covered (D-057)."""
+    if d.offer:
+        return None
+    return grant_for(d.customer_id, case_id=d.case_id, party_kind=d.party_kind, party_key=(d.party_key or "").lower(),
+                     to_address=d.to_address, agent_id=d.agent_id)
+
+
+def drafts_covered(grant_id: int) -> list[int]:
+    from app.mail.models import MailDraft
+    with session() as s:
+        pending = list(s.scalars(select(MailDraft).where(MailDraft.status == "pending").order_by(MailDraft.id)))
+        for d in pending:
+            s.expunge(d)
+    out = []
+    for d in pending:
+        g = draft_grant(d)
+        if g is not None and g.id == grant_id:
+            out.append(d.id)
+    return out
+
+
+async def release(grant_id: int, draft_ids: list[int] | None = None) -> dict[int, str]:
+    """Held mail the new grant covers goes out now (D-057), each after the checks run again on it; one that fails
+    them stays held for a person."""
+    from app.mail import service
+    out: dict[int, str] = {}
+    for did in draft_ids if draft_ids is not None else drafts_covered(grant_id):
+        try:
+            await service.decide_draft(did, approve=True, by=f"grant:{grant_id}", recheck=True,
+                                       note="sent under the customer's standing permission")
+            out[did] = "sent"
+        except Exception as e:  # noqa: BLE001 - one refused draft must not stop the others
+            out[did] = f"held: {e}"[:300]
+            events.emit("autonomy.release_held", grant_id=grant_id, draft_id=did, reason=out[did])
+    events.emit("autonomy.released", grant_id=grant_id, results={str(k): v for k, v in out.items()})
+    return out
+
+
 def hold_for(intent: str, customer_id: str | None, *, thread_intent: str = "", offer: bool = False,
              case_id: int | None = None, party_kind: str = "", party_key: str = "", to_address: str = "",
              agent_id: str | None = None) -> bool:

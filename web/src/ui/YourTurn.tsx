@@ -105,10 +105,9 @@ function DraftCard({ d, onDone }: { d: NeedsYouDraft; onDone?: (msg: string) => 
     setErr("");
     try {
       await api.decideDraft(d.id, approve ? "approved" : "rejected", note, approve && edited ? { subject, body, reason } : { reason });
-      const granted = approve ? d.trust.filter((o) => trust.has(`${o.scope}:${o.key}`)) : [];
-      for (const o of granted) await api.grant({ scope: o.scope, key: o.key, customer_id: d.customer_id, label: o.label, reason: `after draft #${d.id}` });
-      if (granted.length) {
-        onDone?.(`Sent. From now on, ${granted.map((o) => o.label).join(", ")}: out after the checks, without asking you.`);
+      const msg = approve ? await grantPicked(d.trust, trust, d.customer_id, `after draft #${d.id}`) : "";
+      if (msg) {
+        onDone?.(`Sent. ${msg}`);
         return;
       }
       onDone?.(
@@ -175,38 +174,7 @@ function DraftCard({ d, onDone }: { d: NeedsYouDraft; onDone?: (msg: string) => 
           <input placeholder="A line for the team (optional): what should they do next time?" value={note} onChange={(e) => setNote(e.target.value)} disabled={busy} />
         </fieldset>
       )}
-      {!stopping && d.trust.length > 0 && (
-        <fieldset className="yt-trust">
-          <legend>After this one, stop asking me for</legend>
-          <div>
-            {d.trust.map((o) => {
-              const k = `${o.scope}:${o.key}`;
-              const on = trust.has(k);
-              return (
-                <button
-                  key={k}
-                  type="button"
-                  className={on ? "on" : ""}
-                  aria-pressed={on}
-                  title={trustTitle(o)}
-                  onClick={() =>
-                    setTrust((s) => {
-                      const n = new Set(s);
-                      if (on) n.delete(k);
-                      else n.add(k);
-                      return n;
-                    })
-                  }
-                >
-                  {o.label}
-                  {o.record && o.record.reviewed > 0 && <small> · {o.record.approved}/{o.record.reviewed} unchanged</small>}
-                </button>
-              );
-            })}
-          </div>
-          <p>The checks still run, price offers still wait, and you can take it back in “For you”.</p>
-        </fieldset>
-      )}
+      {!stopping && <TrustChips options={d.trust} picked={trust} setPicked={setTrust} />}
       {err && <p className="err">{err}</p>}
       <div className="row yt-actions">
         {!stopping ? (
@@ -240,10 +208,59 @@ function DraftCard({ d, onDone }: { d: NeedsYouDraft; onDone?: (msg: string) => 
   );
 }
 
+/** "Stop asking me" chips under a draft or a decision (D-055, D-057). */
+function TrustChips({ options, picked, setPicked }: { options: TrustOption[]; picked: Set<string>; setPicked: (f: (s: Set<string>) => Set<string>) => void }) {
+  if (!options.length) return null;
+  return (
+    <fieldset className="yt-trust">
+      <legend>After this one, stop asking me for</legend>
+      <div>
+        {options.map((o) => {
+          const k = `${o.scope}:${o.key}`;
+          const on = picked.has(k);
+          return (
+            <button
+              key={k}
+              type="button"
+              className={on ? "on" : ""}
+              aria-pressed={on}
+              title={trustTitle(o)}
+              onClick={() =>
+                setPicked((s) => {
+                  const n = new Set(s);
+                  if (on) n.delete(k);
+                  else n.add(k);
+                  return n;
+                })
+              }
+            >
+              {o.label}
+              {o.record && o.record.reviewed > 0 && <small> · {o.record.approved}/{o.record.reviewed} unchanged</small>}
+            </button>
+          );
+        })}
+      </div>
+      <p>Mail goes out after the checks and the agents decide on their own recommendation. Price offers still wait. Mail already waiting there goes now. You can take it back in “For you”.</p>
+    </fieldset>
+  );
+}
+
+async function grantPicked(options: TrustOption[], picked: Set<string>, customerId: string | null, reason: string): Promise<string> {
+  const granted = options.filter((o) => picked.has(`${o.scope}:${o.key}`));
+  let released = 0;
+  for (const o of granted) {
+    const g = await api.grant({ scope: o.scope, key: o.key, customer_id: customerId, label: o.label, reason });
+    released += g.releasing?.length ?? 0;
+  }
+  if (!granted.length) return "";
+  const rest = released ? ` ${released} waiting mail${released === 1 ? " goes" : "s go"} out now, after the checks again.` : "";
+  return `From now on nobody asks you for ${granted.map((o) => o.label).join(", ")}.${rest}`;
+}
+
 function trustTitle(o: TrustOption): string {
   const r = o.record;
   const rec = r && r.reviewed ? ` So far: ${r.approved} sent unchanged, ${r.edited} edited, ${r.rejected} stopped.` : "";
-  return `From now on, ${o.label} goes out after the checks without waiting for you.${rec}`;
+  return `From now on, for ${o.label}: mail goes out after the checks and the agents decide on their own, without waiting for you.${rec}`;
 }
 
 const SCOPE_LABEL: Record<string, string> = { case: "Case", supplier: "Supplier", person: "Person", agent: "Agent", customer: "Customer" };
@@ -260,7 +277,7 @@ export function CaseTrust({ caseId, customerId }: { caseId: number; customerId?:
   useLive(load, (t) => t.startsWith("autonomy."));
   if (grant === undefined) return null;
   return grant ? (
-    <button className="btn" onClick={() => api.revokeGrant(grant.id).then(() => setGrant(null))} title="Mail on this case goes out after the checks without asking you. Click to be asked again.">
+    <button className="btn" onClick={() => api.revokeGrant(grant.id).then(() => setGrant(null))} title="On this case mail goes out after the checks and the agents decide on their own. Click to be asked again.">
       <Icon name="check" />
       Sends without asking · ask me again
     </button>
@@ -268,7 +285,7 @@ export function CaseTrust({ caseId, customerId }: { caseId: number; customerId?:
     <button
       className="btn"
       onClick={() => api.grant({ scope: "case", key: String(caseId), customer_id: customerId, label: `case #${caseId}` }).then(setGrant)}
-      title="Let the agents send mail on this case after the checks, without waiting for you. Price offers still wait."
+      title="Let the agents send mail after the checks and decide on their own on this case. Waiting mail goes now. Price offers still wait."
     >
       <Icon name="manage" />
       Stop asking me on this case
@@ -281,12 +298,14 @@ function DecisionCard({ a, onDone }: { a: NeedsYouDecision; onDone?: (msg: strin
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
-  const run = async (fn: () => Promise<unknown>, msg: string) => {
+  const [trust, setTrust] = useState<Set<string>>(new Set());
+  const run = async (fn: () => Promise<unknown>, msg: string, withTrust = false) => {
     setBusy(true);
     setErr("");
     try {
       await fn();
-      onDone?.(msg);
+      const more = withTrust ? await grantPicked(a.trust ?? [], trust, a.customer_id ?? null, `after decision #${a.id}`) : "";
+      onDone?.(more ? `${msg} ${more}` : msg);
     } catch (e) {
       setErr((e as Error).message);
       setBusy(false);
@@ -345,13 +364,14 @@ function DecisionCard({ a, onDone }: { a: NeedsYouDecision; onDone?: (msg: strin
           </ul>
         </details>
       )}
+      <TrustChips options={a.trust ?? []} picked={trust} setPicked={setTrust} />
       <input className="yt-note" placeholder="A note with your decision (optional)" value={note} onChange={(e) => setNote(e.target.value)} disabled={busy} />
       {err && <p className="err">{err}</p>}
       <div className="row yt-actions">
         <button
           className="btn solid"
           disabled={!chosen || busy}
-          onClick={() => chosen && run(() => api.decideOption(a.id, chosen.key, note), `Decided: ${chosen.key}. ${a.author.name} carries it out now.`)}
+          onClick={() => chosen && run(() => api.decideOption(a.id, chosen.key, note), `Decided: ${chosen.key}. ${a.author.name} carries it out now.`, true)}
         >
           <Icon name="check" />
           {chosen ? `Decide ${chosen.key}` : "Pick an option"}

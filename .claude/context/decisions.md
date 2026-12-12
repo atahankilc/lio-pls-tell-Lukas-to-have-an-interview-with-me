@@ -565,3 +565,12 @@ then what to bring; every merged instruction keeps the decider's quotes, checked
 replaces, and the old ones are superseded, not deleted. A first merge prompt folded the permissions into general
 sentences and was reverted. Backfill over the 86 recorded replies: 98 instructions, merged to 8 for the Head of
 Procurement and 7 for the senior buyer.
+
+## D-057: A grant releases waiting mail and lets the agents decide in its scope (Sat 12 Dec; user)
+Extends D-055. User: "bekleyen taslaklar gelsin, yetki verince hemen gitsin. Yetkiler mailler ile sınırlandırılmasın,
+ben yetki verdiysem daha otomosyana kayabilir." When a person grants a scope (case, supplier, person, agent,
+customer), the held drafts it covers go out at once, each after the hard checks and the checker run again on it (one
+that fails stays held). Inside a granted scope a decision request asks nobody: the agent's recommended option is
+recorded as the decision (`approvals.channel = 'auto'`, `decided_by = 'grant:<id>'`), shown on the case as "decided
+itself", and carried out like any decision. Price offers still always wait (drafts now remember `offer`). Decision
+requests already out by mail are left to their deciders. Answers Q-051 and Q-052.

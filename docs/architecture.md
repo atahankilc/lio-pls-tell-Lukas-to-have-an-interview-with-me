@@ -791,6 +791,15 @@ case sheet ("stop asking me on this case"); the "For you" panel lists them with 
 API: `GET/POST /api/runtime/autonomy/grants`, `DELETE /api/runtime/autonomy/grants/{id}`; draft items in needs-you carry
 `trust` (the scopes and their records). Events `autonomy.granted`, `autonomy.revoked`. Table created on startup.
 
+**A grant releases and decides (D-057).** `POST /autonomy/grants` answers with `releasing` (held draft ids the grant
+covers); they go out in the background through `autonomy.release`, each via `decide_draft(recheck=True)`, which sends
+with `approved=False` so the gate runs again (`decided_by = grant:<id>`; a refusal emits `autonomy.release_held` and
+the draft stays pending). Drafts store `offer` (schema: `ALTER TABLE mail_drafts ADD COLUMN offer boolean NOT NULL
+DEFAULT false`); an offer is never covered. In `decisions._request` a grant on the case, its supplier, the decider's
+address, the asking agent or the customer short-cuts the request: an `Approval` with `channel = 'auto'` is decided on
+the recommendation by `decide_by_human(..., by="grant:<id>")` (no `decision_agreement` score), and the agent gets the
+carry-out instruction as the tool result. Decision items in needs-you carry `trust` like drafts.
+
 Events: `policy.updated`, `feedback.recorded`, `approval.forwarded`, `case.hinted`; `email.draft_decided` carries
 `edited`, `reason`, `case_id`; `approval.requested` carries `channel`.
 

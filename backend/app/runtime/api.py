@@ -236,13 +236,24 @@ class GrantBody(BaseModel):
 
 
 @router.post("/autonomy/grants")
-def add_grant(body: GrantBody):
+async def add_grant(body: GrantBody):
+    """The grant counts from now on, and the held mail it covers goes out now, after the checks again (D-057)."""
+    import asyncio
+
     from app.runtime import autonomy
     try:
         g = autonomy.grant(body.scope, body.key, customer_id=body.customer_id, label=body.label, reason=body.reason)
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
-    return grant_dict(g)
+    covered = autonomy.drafts_covered(g.id)
+    if covered:
+        task = asyncio.create_task(autonomy.release(g.id, covered))
+        _releases.add(task)
+        task.add_done_callback(_releases.discard)
+    return {**grant_dict(g), "releasing": covered}
+
+
+_releases: set = set()
 
 
 @router.delete("/autonomy/grants/{grant_id}")
