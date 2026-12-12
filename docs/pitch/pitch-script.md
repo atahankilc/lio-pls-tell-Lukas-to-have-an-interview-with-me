@@ -14,27 +14,37 @@ Atem gives it that breath back. The team lead's one deep breath is the way into 
 
 ## 1. Opening: just take a breath (0:00–0:30)
 
-Built as code in the style of the product's world UI (isometric, light): `docs/pitch/opening/` (README there).
+Built as code: `docs/pitch/opening/` (README there). Light isometric style, the same look as the product's UI.
 
-**0:00–0:14, no voice.** The customer's procurement room, close up: three peach team members at their desks.
-A clock card runs from *Monday 09:00* to the evening. Alert cards in the UI's label style pile up faster and
-faster over the room, each with a rising pop: *Invoice 4.65 € · contract says 4.20 €*, *Delivery note 40 boxes ·
-system says 400*, *Contract: renewal due 15 Dec · no owner*, *112 unread*, *Confirmation 9 days late*, and more.
-Paper stacks grow, the team sweats. From 0:11 a *Leaked this quarter* counter ticks up while coins drip out
-from under the room.
+**0:00–0:13, no narrator. Nobody's problem.** A procurement office full of people at their desks; the team
+lead sits in front with her back to us, at her laptop. A clock card runs from *Monday 09:00* to the evening.
+
+*0:01–0:08, one problem goes round the department, out loud.* A card drops onto one person: *Invoice 4.65 € ·
+contract says 4.20 €*. Each person reads it, says their line and throws it to the next:
+> "Hm. Not mine." · "Isn't that logistics?" · "Where's the contract?" · "Not my supplier." · "Give it to the lead."
+
+It lands on her desk; she sighs. A label appears over her: *Team lead · 1 open problem*.
+
+*0:08–0:13, then everything goes to her.* New problems (*Delivery note 40 boxes · system says 400*, *Contract
+expires in 4 days*, *Confirmation 9 days late*, …) take one hop or none, faster and overlapping:
+> "Lead?" · "Not mine." · "For you, boss." · "Your call." · "Quick question!" · "Got a minute?" · "Boss?" ·
+> "Urgent!" · "Can you check?" · "Lead's problem." · "One more."
+
+The stack on her desk grows, the label counts up to *22 open problems*, a *Leaked this quarter* counter ticks
+up and coins drip off her desk. She sinks lower with every card; at 0:13 her head drops.
 
 **0:14:** everything freezes, the sound cuts.
 > Just take a breath.
 
-**0:16–0:18:** the team lead closes her eyes and breathes in; every card is drawn into her breath and the room
-clears.
+**0:15–0:19:** she lifts her head and breathes in. The camera moves over her shoulder into her laptop; the
+inbox on the screen (*200+ unread*) turns into Atem, and on the breath out the screen opens up to fill the
+frame.
 
-**0:18–0:23:** on the breath out the cards fly out as coloured cases. The camera pulls back: the purple
-*Our company* building rises out of the floor and its agents catch the cases; the team smiles; supplier rooms
-appear on the right and mail flies between them. Zone names as in the UI: *Our company*, *Customer*,
-*Suppliers*.
+**0:19–0:24:** inside Atem's world, as in the product: *Our company* with its agents, the *Customer* room, the
+*Suppliers*. The same problems from the office hang over the customer's room and fly to the agents as cases;
+the customer's team stops frowning; mail flies to the suppliers and back.
 
-**0:24–0:30:** **A T E M**, breathing, with *German for breath* under it.
+**0:24–0:30:** **A T E M**, breathing.
 > We're Atem. We give your team its breath back.
 
 ## 2. What Atem is (0:30–0:45)

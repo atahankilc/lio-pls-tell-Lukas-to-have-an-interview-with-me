@@ -12,12 +12,20 @@ canvas { display: block; }
 <body>
 <canvas id="c" width="1920" height="1080"></canvas>
 <script>
+// The opening of the Atem pitch film (0:00-0:30).
+// An office full of people passes problems around until they land on the team lead; she takes a breath,
+// we go into her laptop, and Atem's world (the product's UI) takes the cases.
 const W = 1920, H = 1080, U = 40;
-const g = document.getElementById("c").getContext("2d");
+const MAIN = document.getElementById("c").getContext("2d");
+const SCR = document.createElement("canvas"); SCR.width = W; SCR.height = H;   // the laptop's screen
+const SCRG = SCR.getContext("2d");
+const BUF = document.createElement("canvas"); BUF.width = W; BUF.height = H;   // for the inbox -> Atem blend
+const BUFG = BUF.getContext("2d");
+let g = MAIN;
 const K = {
   bg: "#f1efeb", floor: "#ebe9e5", floorSide: "#dad7d1", wall: "#f7f6f3", wallL: "#e6e4df", wallR: "#efedea",
-  ink: "#222222", sub: "#7a7a7a", purple: "#8a5cf6", coral: "#e8735f", peach: "#f4a58f", peachD: "#e08a73",
-  white: "#ffffff", hat: "#1d1d1f", gold: "#f2c230", red: "#e5484d",
+  ink: "#222222", sub: "#7a7a7a", purple: "#8a5cf6", coral: "#e8735f", peachD: "#e08a73", hat: "#1d1d1f",
+  gold: "#f2c230", red: "#e5484d",
   sup: ["#f07a3a", "#3b7be8", "#f2c230", "#2fb57a", "#f06aa0", "#22b3b3"],
   spines: ["#e5484d", "#3b7be8", "#f2c230", "#2fb57a", "#8a5cf6", "#f07a3a", "#22b3b3", "#f06aa0", "#30343b", "#c9c4ba"],
 };
@@ -31,62 +39,60 @@ const hash = n => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x
 function rr(x, y, w, h, r) { g.beginPath(); g.roundRect(x, y, w, h, r); }
 function font(px, wt = 700, fam = "SofiaCond") { g.font = `${wt} ${px}px ${fam}`; }
 
-// ---------- timeline (shared with audio3.py) ----------
-const T_FREEZE = 14.0, T_INHALE = 16.0, T_INHALE_END = 18.4, T_EXHALE = 18.6;
-const T_PULL0 = 18.7, T_PULL1 = 23.2, T_TITLE = 24.0;
-const CAPTIONS = [[14.6, 16.1, "Just take a breath."], [25.0, 28.5, "We're Atem. We give your team its breath back."]];
+// ---------- timeline ----------
+const T_SLUMP = 12.95, T_FREEZE = 13.8, T_INHALE = 15.6, T_INHALE_END = 17.8;
+const T_PUSH0 = 15.3, T_PUSH1 = 17.4, T_SCREEN = 15.9, T_UNFOLD0 = 16.9, T_UNFOLD1 = 18.9;
+const T_CASES = 19.3, T_TITLE = 24.0;
+const CAPTIONS = [[14.3, 15.8, "Just take a breath."], [25.0, 28.5, "We're Atem. We give your team its breath back."]];
+const EVENTS = []; // [time, kind, param] for the soundtrack
+
 const CARDS = [
   ["INVOICE", "4.65 € · contract says 4.20 €", "#e5484d"],
   ["DELIVERY NOTE", "40 boxes · system says 400", "#30343b"],
-  ["CONTRACT", "Renewal due 15 Dec · no owner", "#3b7be8"],
-  ["INBOX", "112 unread", "#8a5cf6"],
+  ["CONTRACT", "Renewal due 15 Dec", "#3b7be8"],
   ["SUPPLIER", "Confirmation 9 days late", "#f07a3a"],
   ["STOCK", "System 3 · shelf 0", "#f2c230"],
-  ["CALL", "3 missed calls", "#e8735f"],
+  ["PENALTY", "Late delivery · not claimed", "#e5484d"],
+  ["INBOX", "Re: Re: Re: URGENT", "#8a5cf6"],
   ["PLANNING", "Part runs out in 6 days", "#e5484d"],
   ["QUALITY", "Certificate expired", "#22b3b3"],
-  ["PENALTY", "Late delivery · never claimed", "#e5484d"],
-  ["SUPPLIER", "Ships Friday?", "#f07a3a"],
-  ["ERP", "Cancelled order · goods received", "#30343b"],
-  ["CONTRACT", "New price list?", "#3b7be8"],
-  ["INBOX", "Re: Re: Re: URGENT", "#8a5cf6"],
-  ["SUPPLIER", "No reply", "#f07a3a"],
-  ["DRAWING", "Wrong revision", "#22b3b3"],
-  ["INVOICE", "Duplicate?", "#e5484d"],
   ["SUPPLIER", "Price +8 % from January", "#f07a3a"],
-  ["INBOX", "Where is PO 1042?", "#8a5cf6"],
-  ["STOCK", "Safety stock breached", "#f2c230"],
-  ["CALL", "Plant manager", "#e8735f"],
+  ["ERP", "Cancelled order · goods received", "#30343b"],
   ["CONTRACT", "Expires in 4 days", "#3b7be8"],
 ];
-const cardTime = k => 1.3 + 12.2 * Math.pow(k / CARDS.length, 0.62);
+// each card: when it drops on whom, who it is passed to and what they say, when it lands on the lead's desk.
+// The first one goes all the way round the department; after that they go to the lead faster and faster.
+const ROUTES = [
+  { hops: [[0.9, 1, "Hm. Not mine."], [2.5, 0, "Isn't that logistics?"], [3.6, 3, "Where's the contract?"], [4.95, 4, "Not my supplier."], [6.3, 7, "Give it to the lead."]], lead: 7.6, main: true },
+  { hops: [[7.9, 2], [8.5, 5, "Lead?"]], lead: 9.2 },
+  { hops: [[8.4, 6], [9.0, 8, "Not mine."]], lead: 9.7 },
+  { hops: [[9.2, 0, "For you, boss."]], lead: 10.1 },
+  { hops: [[9.5, 4], [10.0, 3, "Your call."]], lead: 10.6 },
+  { hops: [[10.2, 1, "Quick question!"]], lead: 10.95 },
+  { hops: [[10.5, 8, "Got a minute?"]], lead: 11.25 },
+  { hops: [[10.9, 2, "Boss?"]], lead: 11.5 },
+  { hops: [[11.15, 6, "Urgent!"]], lead: 11.75 },
+  { hops: [[11.45, 5, "Can you check?"]], lead: 12.05 },
+  { hops: [[11.7, 3, "Lead's problem."]], lead: 12.3 },
+  { hops: [[11.95, 7, "One more."]], lead: 12.55 },
+];
+const RAIN = Array.from({ length: 10 }, (_, i) => 12.0 + i * 0.09); // loose paper straight onto her desk
+const T_LEAK = 9.6;
 
-// ---------- iso projection and camera ----------
+// ---------- iso projection, camera ----------
 const P = (x, y, z = 0) => [(x - y) * 0.866 * U, (x + y) * 0.5 * U - z * U];
 let CAM = { x: 0, y: 0, z: 1 };
 const S = (x, y, z = 0) => { const [px, py] = P(x, y, z); return [(px - CAM.x) * CAM.z + W / 2, (py - CAM.y) * CAM.z + H / 2]; };
-function camAt(t) {
-  const lead = P(4.95, 2.3, 1.2), room = P(4.5, 3.4, 0.9), all = P(0.6, 2.6, 0);
-  let c = { x: room[0], y: room[1], z: lerp(2.05, 2.3, ease(t / T_FREEZE)) };
-  if (t > T_FREEZE) { const u = ease((t - T_FREEZE) / 2.2); c = { x: lerp(room[0], lead[0], u), y: lerp(room[1], lead[1], u), z: lerp(2.3, 2.75, u) }; }
-  if (t > T_PULL0) {
-    const u = ease((t - T_PULL0) / (T_PULL1 - T_PULL0));
-    c = { x: lerp(lead[0], all[0], u), y: lerp(lead[1], all[1], u), z: Math.exp(lerp(Math.log(2.75), Math.log(0.8), u)) };
-  }
-  if (t > T_PULL1) c.z = 0.8 + 0.03 * ease((t - T_PULL1) / 7);
-  return c;
-}
 function poly(pts, fill) { g.beginPath(); pts.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y)); g.closePath(); g.fillStyle = fill; g.fill(); }
-// a box: x,y,z origin, w along x, d along y, h up
 function box(x, y, z, w, d, h, top, left, right) {
   if (h <= 0.001) { poly([S(x, y, z), S(x + w, y, z), S(x + w, y + d, z), S(x, y + d, z)], top); return; }
-  poly([S(x, y + d, z), S(x + w, y + d, z), S(x + w, y + d, z + h), S(x, y + d, z + h)], left);   // front-left face
-  poly([S(x + w, y, z), S(x + w, y + d, z), S(x + w, y + d, z + h), S(x + w, y, z + h)], right);  // front-right face
+  poly([S(x, y + d, z), S(x + w, y + d, z), S(x + w, y + d, z + h), S(x, y + d, z + h)], left);
+  poly([S(x + w, y, z), S(x + w, y + d, z), S(x + w, y + d, z + h), S(x + w, y, z + h)], right);
   poly([S(x, y, z + h), S(x + w, y, z + h), S(x + w, y + d, z + h), S(x, y + d, z + h)], top);
 }
-// shelf against the back wall (front face along y = y0 + d) with coloured spines
-function shelf(x, y, z, w, h, seed, rise = 1) {
-  h *= rise; if (h <= 0.01) return;
+
+// ---------- the UI vocabulary (same as the product's world) ----------
+function shelf(x, y, z, w, h, seed) {
   box(x, y, z, w, 0.45, h, "#f3f1ed", "#e2dfd9", "#ece9e4");
   const rows = 2, n = Math.floor(w * 5);
   for (let r = 0; r < rows; r++) {
@@ -94,77 +100,43 @@ function shelf(x, y, z, w, h, seed, rise = 1) {
     for (let i = 0; i < n; i++) {
       const bx = x + 0.08 + i * (w - 0.16) / n, bw = (w - 0.16) / n * 0.82;
       const bh = hh * (0.7 + 0.3 * hash(i + seed * 13 + r * 7));
-      const col = K.spines[Math.floor(hash(i * 3 + seed + r * 11) * K.spines.length)];
-      poly([S(bx, y + 0.45, z0), S(bx + bw, y + 0.45, z0), S(bx + bw, y + 0.45, z0 + bh), S(bx, y + 0.45, z0 + bh)], col);
+      poly([S(bx, y + 0.45, z0), S(bx + bw, y + 0.45, z0), S(bx + bw, y + 0.45, z0 + bh), S(bx, y + 0.45, z0 + bh)], K.spines[Math.floor(hash(i * 3 + seed + r * 11) * K.spines.length)]);
     }
   }
 }
-// a room: floor slab and two walls (back along x at y0, left along y at x0) with a coloured rim
-function room(x, y, w, d, rim, rise = 1, wallH = 1.6) {
-  if (rise <= 0) return;
-  const fz = -0.35;
-  box(x, y, fz, w, d, 0.35 * Math.min(1, rise * 2), K.floor, K.floorSide, "#e2dfd9");
-  const h = wallH * rise;
-  box(x, y - 0.22, 0, w, 0.22, h, K.wall, K.wallL, K.wallR);
-  box(x - 0.22, y - 0.22, 0, 0.22, d + 0.22, h, K.wall, K.wallL, K.wallR);
-  box(x, y - 0.22, h, w, 0.22, 0.14, rim, rim, rim);
-  box(x - 0.22, y - 0.22, h, 0.22, d + 0.22, 0.14, rim, rim, rim);
+function room(x, y, w, d, rim, wallH = 1.6) {
+  box(x, y, -0.35, w, d, 0.35, K.floor, K.floorSide, "#e2dfd9");
+  box(x, y - 0.22, 0, w, 0.22, wallH, K.wall, K.wallL, K.wallR);
+  box(x - 0.22, y - 0.22, 0, 0.22, d + 0.22, wallH, K.wall, K.wallL, K.wallR);
+  box(x, y - 0.22, wallH, w, 0.22, 0.14, rim, rim, rim);
+  box(x - 0.22, y - 0.22, wallH, 0.22, d + 0.22, 0.14, rim, rim, rim);
 }
-function desk(x, y, papers = 0) {
+function uiDesk(x, y) {
   box(x, y, 0, 1.5, 0.8, 0.72, "#ffffff", "#e4e1db", "#efede9");
-  box(x + 0.08, y + 0.08, 0.72, 0.7, 0.08, 0.5, "#3a3d44", "#2b2e33", "#34373d"); // monitor (back side)
-  for (let k = 0; k < Math.floor(papers); k++) {
-    const off = (hash(k + x * 3) - 0.5) * 0.06;
-    box(x + 0.15 + off, y + 0.4, 0.72 + k * 0.07, 0.42, 0.34, 0.06, k % 2 ? "#ffffff" : "#f3f0e8", "#e0dcd3", "#e9e6df");
-  }
+  box(x + 0.08, y + 0.08, 0.72, 0.7, 0.08, 0.5, "#3a3d44", "#2b2e33", "#34373d");
 }
-// a mascot: a sphere with two eyes; opts: col, hat, acc, mood ('stress','calm','closed'), sx, sy
 function mascot(x, y, z, r, t, o = {}) {
-  const [cx, cy0] = S(x, y, z + r);
-  const R = r * U * CAM.z;
-  const sh = S(x, y, z);
+  const [cx, cy0] = S(x, y, z + r), R = r * U * CAM.z, sh = S(x, y, z);
   g.fillStyle = "rgba(0,0,0,.10)"; g.beginPath(); g.ellipse(sh[0], sh[1], R * 0.9, R * 0.45, 0, 0, Math.PI * 2); g.fill();
-  const bob = (o.bob ?? 1) * Math.sin(t * 2.3 + (o.seed || 0)) * R * 0.05;
-  const shake = o.shake ? Math.sin(t * 50 + (o.seed || 0)) * R * 0.05 : 0;
-  const sx = o.sx || 1, sy = o.sy || 1;
-  const cx2 = cx + shake, cy = cy0 + bob - (sy - 1) * R;
-  const grd = g.createRadialGradient(cx2 - R * 0.35, cy - R * 0.4, R * 0.1, cx2, cy, R * 1.1);
-  const col = o.col || "#ffffff";
+  const cy = cy0 + Math.sin(t * 2.3 + (o.seed || 0)) * R * 0.05;
+  const grd = g.createRadialGradient(cx - R * 0.35, cy - R * 0.4, R * 0.1, cx, cy, R * 1.1);
   grd.addColorStop(0, o.light || "#ffffff"); grd.addColorStop(1, o.dark || "#e3e1dc");
-  g.fillStyle = grd; g.beginPath(); g.ellipse(cx2, cy, R * sx, R * sy, 0, 0, Math.PI * 2); g.fill();
-  // eyes
+  g.fillStyle = grd; g.beginPath(); g.arc(cx, cy, R, 0, Math.PI * 2); g.fill();
   const ex = R * 0.28, ey = cy - R * 0.05;
   g.fillStyle = K.ink; g.strokeStyle = K.ink; g.lineWidth = Math.max(1.5, R * 0.07); g.lineCap = "round";
-  if (o.mood === "closed") {
-    [-1, 1].forEach(s => { g.beginPath(); g.arc(cx2 + s * ex, ey, R * 0.1, 0.1 * Math.PI, 0.9 * Math.PI); g.stroke(); });
-  } else if (o.mood === "stress") {
-    [-1, 1].forEach(s => { g.beginPath(); g.moveTo(cx2 + s * ex - R * 0.08 * s, ey - R * 0.08); g.lineTo(cx2 + s * ex + R * 0.08 * s, ey); g.lineTo(cx2 + s * ex - R * 0.08 * s, ey + R * 0.08); g.stroke(); });
-  } else if (o.mood === "happy") {
-    [-1, 1].forEach(s => { g.beginPath(); g.arc(cx2 + s * ex, ey + R * 0.04, R * 0.1, 1.15 * Math.PI, 1.85 * Math.PI); g.stroke(); });
-  } else {
-    [-1, 1].forEach(s => { g.beginPath(); g.ellipse(cx2 + s * ex, ey, R * 0.07, R * 0.12, 0, 0, Math.PI * 2); g.fill(); });
-  }
-  // accessories
+  if (o.mood === "stress") [-1, 1].forEach(s => { g.beginPath(); g.moveTo(cx + s * ex - R * 0.08 * s, ey - R * 0.08); g.lineTo(cx + s * ex + R * 0.08 * s, ey); g.lineTo(cx + s * ex - R * 0.08 * s, ey + R * 0.08); g.stroke(); });
+  else if (o.mood === "happy") [-1, 1].forEach(s => { g.beginPath(); g.arc(cx + s * ex, ey + R * 0.04, R * 0.1, 1.15 * Math.PI, 1.85 * Math.PI); g.stroke(); });
+  else [-1, 1].forEach(s => { g.beginPath(); g.ellipse(cx + s * ex, ey, R * 0.07, R * 0.12, 0, 0, Math.PI * 2); g.fill(); });
   if (o.hat) {
-    const top = cy - R * sy * 0.82;
-    g.fillStyle = K.hat; g.beginPath(); g.ellipse(cx2, top, R * 0.55, R * 0.14, 0, 0, Math.PI * 2); g.fill();
-    rr(cx2 - R * 0.34, top - R * 0.6, R * 0.68, R * 0.6, R * 0.08); g.fill();
-    g.fillStyle = "#3a3a3d"; g.fillRect(cx2 - R * 0.34, top - R * 0.16, R * 0.68, R * 0.08);
+    const top = cy - R * 0.82;
+    g.fillStyle = K.hat; g.beginPath(); g.ellipse(cx, top, R * 0.55, R * 0.14, 0, 0, Math.PI * 2); g.fill();
+    rr(cx - R * 0.34, top - R * 0.6, R * 0.68, R * 0.6, R * 0.08); g.fill();
   }
-  if (o.acc) { g.fillStyle = o.acc; g.beginPath(); g.ellipse(cx2, cy + R * 0.62 * sy, R * 0.5, R * 0.16, 0, 0, Math.PI * 2); g.fill(); }
-  if (o.sweat) {
-    const ph = (t * 1.6 + (o.seed || 0)) % 1;
-    g.fillStyle = "#6fb6ff"; g.globalAlpha = 1 - ph;
-    const dx = cx2 + R * 0.85, dy = cy - R * 0.5 + ph * R * 0.6;
-    g.beginPath(); g.moveTo(dx, dy - R * 0.18); g.quadraticCurveTo(dx + R * 0.12, dy, dx, dy + R * 0.08); g.quadraticCurveTo(dx - R * 0.12, dy, dx, dy - R * 0.18); g.fill();
-    g.globalAlpha = 1;
-  }
-  return [cx2, cy - R];
+  if (o.acc) { g.fillStyle = o.acc; g.beginPath(); g.ellipse(cx, cy + R * 0.62, R * 0.5, R * 0.16, 0, 0, Math.PI * 2); g.fill(); }
 }
-// a UI-style label card (screen space)
 function label(x, y, title, sub, col, a = 1, s = 1) {
-  if (a <= 0) return;
-  g.save(); g.globalAlpha = a; g.translate(x, y); g.scale(s, s);
+  if (a <= 0 || s <= 0) return;
+  g.save(); g.globalAlpha *= a; g.translate(x, y); g.scale(s, s);
   font(22, 800); const tw = g.measureText(title).width;
   font(19, 500, "Sofia"); const sw = sub ? g.measureText(sub).width : 0;
   const w = Math.max(tw + 44, sw + 28), h = sub ? 62 : 38;
@@ -175,288 +147,437 @@ function label(x, y, title, sub, col, a = 1, s = 1) {
   if (sub) { font(19, 500, "Sofia"); g.fillStyle = K.sub; g.fillText(sub, -w / 2 + 14, -h + 46); }
   g.textBaseline = "alphabetic"; g.restore();
 }
-function spaced(text, x, y, px, col, spacing, a = 1, italic = true) {
+function spaced(text, x, y, px, col, spacing, a = 1) {
   if (a <= 0) return;
   g.save(); g.globalAlpha = a; font(px, 800, "Sofia");
-  const chars = [...text]; const widths = chars.map(c => g.measureText(c).width);
+  const chars = [...text], widths = chars.map(c => g.measureText(c).width);
   const total = widths.reduce((s, w) => s + w, 0) + spacing * (chars.length - 1);
-  g.translate(x, y); if (italic) g.transform(1, 0, -0.2, 1, 0, 0);
+  g.translate(x, y); g.transform(1, 0, -0.2, 1, 0, 0);
   let cx = -total / 2;
-  chars.forEach((c, i) => {
-    g.fillStyle = "rgba(0,0,0,.10)"; g.fillText(c, cx + 3, 5);
-    g.fillStyle = col; g.fillText(c, cx, 0); cx += widths[i] + spacing;
-  });
+  chars.forEach((c, i) => { g.fillStyle = "rgba(0,0,0,.10)"; g.fillText(c, cx + 3, 5); g.fillStyle = col; g.fillText(c, cx, 0); cx += widths[i] + spacing; });
   g.restore();
 }
 
-// ---------- the customer's procurement team ----------
-const TEAM = [ // x, y (mascot), desk x, desk y
-  { x: 2.35, y: 2.3, dx: 1.15, dy: 2.9, seed: 1 },
-  { x: 4.95, y: 2.3, dx: 3.75, dy: 2.9, seed: 2, lead: true },
-  { x: 7.55, y: 2.3, dx: 6.35, dy: 2.9, seed: 3 },
-];
-let LEAD_HEAD = [W / 2, H / 2];
-function papersAt(t, i) {
-  const grow = clamp(t / T_FREEZE) * (5 + i * 2);
-  const shrink = 1 - easeIn((t - T_INHALE) / (T_INHALE_END - T_INHALE));
-  return Math.max(1, grow * shrink + 1);
-}
-function drawCustomer(t) {
-  room(0, 0, 9, 7, K.coral);
-  shelf(0.6, 0.05, 0, 5.2, 1.2, 4);
-  box(6.4, 0.1, 0, 1.6, 0.5, 0.9, "#ffffff", "#e4e1db", "#efede9"); // cabinet
-  const frozen = t >= T_FREEZE, calm = t > T_EXHALE + 0.6;
-  TEAM.forEach((m, i) => {
-    const tt = frozen ? T_FREEZE : t;
-    let o = { seed: m.seed, light: "#ffd9cc", dark: K.peachD, mood: "stress", shake: !frozen, sweat: !frozen && !calm, bob: frozen ? 0 : 1 };
-    if (calm) o = { seed: m.seed, light: "#ffd9cc", dark: K.peachD, mood: "happy", bob: 1 };
-    if (m.lead) {
-      const inh = ease((t - T_INHALE) / (T_INHALE_END - T_INHALE)), exh = ease((t - T_EXHALE) / 1.6);
-      const b = inh * (1 - exh);
-      o.sx = 1 + b * 0.10; o.sy = 1 + b * 0.16;
-      if (t > T_INHALE - 0.3 && !calm) o.mood = "closed";
-      o.shake = o.shake && t < T_FREEZE;
-    }
-    const head = mascot(m.x, m.y, 0, m.lead ? 0.62 : 0.55, calm ? t : tt, o);
-    if (m.lead) LEAD_HEAD = head;
-    desk(m.dx, m.dy, papersAt(t, i));
-  });
-  // stress marks
-  if (!calm) TEAM.forEach(m => {
-    const [x, y] = S(m.x + 0.4, m.y - 0.4, 1.5);
-    const a = t < T_FREEZE ? 1 : 1 - clamp((t - T_INHALE) / 1.2);
-    if (a <= 0) return;
-    g.save(); g.globalAlpha = a; g.strokeStyle = K.red; g.lineWidth = 3 * CAM.z; g.lineCap = "round";
-    const p = 1 + 0.15 * Math.sin((t < T_FREEZE ? t : T_FREEZE) * 10 + m.seed);
-    for (let k = 0; k < 3; k++) { const ang = -1.1 + k * 0.45; g.beginPath(); g.moveTo(x + Math.cos(ang) * 8 * p * CAM.z, y + Math.sin(ang) * 8 * p * CAM.z); g.lineTo(x + Math.cos(ang) * 16 * p * CAM.z, y + Math.sin(ang) * 16 * p * CAM.z); g.stroke(); }
-    g.restore();
-  });
-}
+// =====================================================================================
+// PART 1: the office
+// =====================================================================================
+const SKIN = ["#f2c7a5", "#d9a37c", "#a8714f", "#7a4a2e", "#f5d2b8", "#c68b63"];
+const HAIR = ["#2a1d14", "#6b4426", "#d9b26a", "#1c1c1c", "#a0522d", "#8c8c8c"];
+const SHIRT = ["#3b7be8", "#2fb57a", "#f07a3a", "#8a5cf6", "#30343b", "#e8735f", "#22b3b3", "#f2c230", "#c9c4ba"];
+const STYLE = ["short", "long", "bun", "curly", "short", "long", "bald", "bun", "curly"];
+const VOICE = ["m", "f", "f", "m", "m", "f", "m", "f", "f"];
+const PEOPLE = []; // nine people facing us, in three rows
+[3.0, 6.2, 9.4].forEach((y, r) => [3.0, 7.6, 12.2].forEach((x, c) => {
+  const i = r * 3 + c;
+  PEOPLE.push({ x, y, skin: SKIN[(i * 5) % 6], hair: HAIR[(i * 7) % 6], shirt: SHIRT[i], style: STYLE[i], voice: VOICE[i], pitch: [0.94, 1.06, 0.96, 1.08, 1.0, 0.9, 0.88, 1.12, 1.02][i], seed: i + 1 });
+}));
+const LEAD = { x: 10.6, y: 12.7, skin: "#e9b894", hair: "#3b2418", shirt: "#2b3a55" };
+const LAPTOP = { x0: 7.6, x1: 9.5, y: 11.25, z0: 0.82, z1: 1.86 };
+const LEAD_STACK = { x: 10.4, y: 11.0 };
+const head = p => S(p.x, p.y, 1.62);
 
-// ---------- our company (rises on the exhale) ----------
-const AGENTS = [
-  { x: -11.6, y: 7.6, name: "NORA", sub: "Finds risks, opens cases", col: "#2fb57a", acc: "#2fb57a", show: 1 },
-  { x: -8.6, y: 7.6, name: "JONAS", sub: "", col: "#3b7be8", acc: "#3b7be8" },
-  { x: -5.6, y: 7.6, name: "MAIL DESK", sub: "Reads every mail first", col: "#e8735f", acc: "#e8735f", show: 1 },
-  { x: -10.4, y: 10.4, name: "AUDITOR", sub: "", col: "#f2c230", hat: true },
-  { x: -6.8, y: 10.4, name: "VERA", sub: "Watches the whole team", col: "#8a5cf6", hat: true },
-];
-const T_RISE = 19.0;
-function companyRise(t) { return easeOut((t - T_RISE) / 1.3); }
-function drawCompany(t) {
-  const r = companyRise(t); if (r <= 0) return;
-  room(-13, 6, 9, 6.5, K.purple, r);
-  shelf(-12.2, 6.05, 0, 4.2, 1.2, 9, r);
-  box(-7.2, 6.1, 0, 2.2, 0.5, 1.0 * r, "#ffffff", "#e4e1db", "#efede9");
-  AGENTS.forEach((a, i) => {
-    const pop = back((t - (T_RISE + 0.5 + i * 0.18)) / 0.5);
-    if (pop <= 0) return;
-    desk(a.x - 0.75, a.y + 0.6, 0);
-    mascot(a.x, a.y, 0, 0.5 * pop, t, { seed: i + 7, hat: a.hat, acc: a.acc, mood: "open" });
-  });
+function officeCam(t) {
+  const base = P(7.4, 8.0, 0.6), L = LAPTOP, lap = P((L.x0 + L.x1) / 2, L.y, (L.z0 + L.z1) / 2);
+  let c = { x: base[0], y: base[1], z: lerp(1.42, 1.56, ease(t / T_FREEZE)) };
+  if (t > T_PUSH0) { const u = ease((t - T_PUSH0) / (T_PUSH1 - T_PUSH0)); c = { x: lerp(c.x, lap[0], u), y: lerp(c.y, lap[1], u), z: Math.exp(lerp(Math.log(c.z), Math.log(4.2), u)) }; }
+  return c;
 }
-function drawCompanyLabels(t) {
-  AGENTS.forEach((a, i) => {
-    if (!a.show) return;
-    const al = easeOut((t - (T_RISE + 1.0 + i * 0.22)) / 0.4);
-    const [x, y] = S(a.x, a.y, 1.6);
-    label(x, y, a.name, a.sub, a.col, al, 0.8);
-  });
-}
+const stressAt = t => clamp((t - 1.5) / 9);
+const frozen = t => t >= T_FREEZE;
 
-// ---------- suppliers ----------
-const SUPS = [
-  { x: 13, y: -7.2, tag: "KR" }, { x: 17.2, y: -7.2, tag: "US" },
-  { x: 13, y: -3.4, tag: "CN" }, { x: 17.2, y: -3.4, tag: "CN" },
-  { x: 13, y: 0.4, tag: "PL" }, { x: 17.2, y: 0.4, tag: "IN" },
-];
-const T_SUP = 20.4;
-function drawSuppliers(t) {
-  SUPS.forEach((s, i) => {
-    const r = easeOut((t - (T_SUP + i * 0.15)) / 0.8); if (r <= 0) return;
-    room(s.x, s.y, 3.2, 2.6, K.sup[i], r, 1.1);
-    shelf(s.x + 0.3, s.y + 0.05, 0, 2.4, 0.8, 20 + i, r);
-    const pop = back((t - (T_SUP + 0.5 + i * 0.15)) / 0.5);
-    if (pop > 0) mascot(s.x + 1.6, s.y + 1.4, 0, 0.42 * pop, t, { seed: 20 + i, acc: K.sup[i], hat: i % 3 === 0 });
+function officeRoom(t) {
+  // floor (light wood)
+  box(-0.5, -0.5, -0.3, 17.5, 15.5, 0.3, "#efe6d6", "#ddd2be", "#e6dccb");
+  g.save(); g.strokeStyle = "rgba(150,120,80,.10)"; g.lineWidth = 1.5 * CAM.z;
+  for (let k = 0; k < 18; k++) { const a = S(-0.5 + k, -0.5, 0), b = S(-0.5 + k, 15, 0); g.beginPath(); g.moveTo(...a); g.lineTo(...b); g.stroke(); }
+  g.restore();
+  // walls
+  box(-0.5, -0.8, 0, 17.5, 0.3, 3.2, "#fbfaf8", "#f3f1ec", "#f7f5f1");
+  box(-0.8, -0.8, 0, 0.3, 15.8, 3.2, "#fbfaf8", "#f3f1ec", "#ebe8e2");
+  // windows on the back wall
+  for (let k = 0; k < 4; k++) {
+    const x0 = 1.0 + k * 4, x1 = x0 + 2.8, z0 = 1.0, z1 = 2.7, y = -0.49;
+    poly([S(x0, y, z0), S(x1, y, z0), S(x1, y, z1), S(x0, y, z1)], "#cfe3f2");
+    poly([S(x0 + 1.35, y, z0), S(x0 + 1.45, y, z0), S(x0 + 1.45, y, z1), S(x0 + 1.35, y, z1)], "#ffffff");
+    poly([S(x0, y, z0), S(x1, y, z0), S(x1, y, z0 + 0.08), S(x0, y, z0 + 0.08)], "#ffffff");
+  }
+  // whiteboard on the left wall, filling with sticky notes
+  const wb = (y0, y1, z0, z1, col) => poly([S(-0.49, y0, z0), S(-0.49, y1, z0), S(-0.49, y1, z1), S(-0.49, y0, z1)], col);
+  wb(2.0, 7.0, 1.0, 2.6, "#ffffff");
+  const notes = Math.min(22, 4 + Math.floor((frozen(t) ? T_FREEZE : t) * 1.4));
+  for (let k = 0; k < notes; k++) { const y0 = 2.2 + hash(k) * 4.3, z0 = 1.15 + hash(k + 30) * 1.1; wb(y0, y0 + 0.45, z0, z0 + 0.32, ["#f2c230", "#f06aa0", "#2fb57a", "#3b7be8", "#f07a3a"][k % 5]); }
+  // plants
+  [[16.2, 0.3], [0.2, 14.2]].forEach(([x, y]) => {
+    box(x - 0.3, y - 0.3, 0, 0.6, 0.6, 0.5, "#e2dccf", "#cfc6b4", "#d8d0bf");
+    const [px, py] = S(x, y, 1.1); g.fillStyle = "#2fb57a";
+    [[0, 0, 22], [-14, 8, 16], [14, 8, 16], [0, -16, 15]].forEach(([dx, dy, r]) => { g.beginPath(); g.arc(px + dx * CAM.z, py + dy * CAM.z, r * CAM.z, 0, Math.PI * 2); g.fill(); });
   });
 }
-function drawSupplierLabels(t) {
-  SUPS.forEach((s, i) => {
-    const al = easeOut((t - (T_SUP + 0.9 + i * 0.15)) / 0.4);
-    const [x, y] = S(s.x + 1.6, s.y + 1.4, 1.7);
-    const open = 1 + Math.floor(hash(i + 3) * 6);
-    label(x, y, "SUPPLIER · " + s.tag, `${open} open case${open > 1 ? "s" : ""}`, K.sup[i], al, 0.7);
-  });
+function officeDesk(x, y, w, d) { // a white desk with four legs
+  const top = 0.74;
+  [[x + 0.05, y + 0.05], [x + w - 0.12, y + 0.05], [x + 0.05, y + d - 0.12], [x + w - 0.12, y + d - 0.12]].forEach(([lx, ly]) => box(lx, ly, 0, 0.07, 0.07, top, "#d9d5cd", "#cbc6bc", "#d3cec5"));
+  box(x, y, top, w, d, 0.06, "#ffffff", "#e4e1db", "#efede9");
 }
-// mail between our company and the suppliers
-function drawMail(t) {
-  if (t < 21.6) return;
-  for (let k = 0; k < 24; k++) {
-    const t0 = 21.6 + k * 0.36, u = (t - t0) / 1.4;
-    if (u <= 0 || u >= 1) continue;
-    const s = SUPS[k % 6], reply = k % 3 === 2;
-    const A = S(-6.4, 8.2, 1.2), B = S(s.x + 1.6, s.y + 1.4, 1.2);
-    const [from, to] = reply ? [B, A] : [A, B];
-    const e = ease(u), mx = (from[0] + to[0]) / 2, my = Math.min(from[1], to[1]) - 160 * CAM.z;
-    const x = (1 - e) ** 2 * from[0] + 2 * (1 - e) * e * mx + e * e * to[0];
-    const y = (1 - e) ** 2 * from[1] + 2 * (1 - e) * e * my + e * e * to[1];
-    g.save(); g.globalAlpha = Math.sin(Math.PI * u); g.translate(x, y); g.scale(1.1, 1.1);
-    g.fillStyle = "#ffffff"; rr(-15, -10, 30, 20, 3); g.fill();
-    g.strokeStyle = reply ? K.sup[k % 6] : K.purple; g.lineWidth = 2; g.beginPath(); g.moveTo(-15, -10); g.lineTo(0, 2); g.lineTo(15, -10); g.stroke();
+function bubble(x, y, text, a, s) {
+  if (a <= 0) return;
+  g.save(); g.globalAlpha *= a; g.translate(x, y); g.scale(s, s);
+  font(26, 700, "Sofia"); const w = g.measureText(text).width + 30, h = 44;
+  g.fillStyle = "rgba(0,0,0,.08)"; rr(-w / 2 + 2, -h - 14 + 3, w, h, 22); g.fill();
+  g.fillStyle = "#ffffff"; rr(-w / 2, -h - 14, w, h, 22); g.fill();
+  g.beginPath(); g.moveTo(-8, -15); g.lineTo(4, -15); g.lineTo(-10, 0); g.fill();
+  g.fillStyle = K.ink; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(text, 0, -h / 2 - 13);
+  g.textAlign = "left"; g.textBaseline = "alphabetic"; g.restore();
+}
+// a seated person facing us; o.mood: calm, stress, shock
+function person(p, t, o = {}) {
+  const k = U * CAM.z, [bx, by] = S(p.x, p.y, 0.45);
+  const tt = frozen(t) ? T_FREEZE : t;
+  const bob = frozen(t) ? 0 : Math.sin(tt * (2 + stressAt(t) * 9) + p.seed) * k * 0.03 * (1 + stressAt(t) * 2);
+  const hx = bx, hy = by - 1.18 * k + bob;
+  // chair back
+  g.fillStyle = "#3a3d44"; rr(bx - 0.42 * k, by - 0.95 * k, 0.84 * k, 0.9 * k, 0.16 * k); g.fill();
+  // long hair behind
+  if (p.style === "long") { g.fillStyle = p.hair; rr(hx - 0.33 * k, hy - 0.12 * k, 0.66 * k, 0.62 * k, 0.2 * k); g.fill(); }
+  // torso
+  g.fillStyle = p.shirt; rr(bx - 0.36 * k, by - 0.86 * k + bob, 0.72 * k, 0.9 * k, [0.3 * k, 0.3 * k, 0.05 * k, 0.05 * k]); g.fill();
+  g.fillStyle = "rgba(255,255,255,.25)"; g.beginPath(); g.moveTo(hx - 0.1 * k, by - 0.86 * k + bob); g.lineTo(hx, by - 0.72 * k + bob); g.lineTo(hx + 0.1 * k, by - 0.86 * k + bob); g.fill();
+  // neck and head
+  g.fillStyle = p.skin; g.fillRect(hx - 0.08 * k, hy + 0.15 * k, 0.16 * k, 0.2 * k);
+  g.beginPath(); g.arc(hx, hy, 0.27 * k, 0, Math.PI * 2); g.fill();
+  // hair
+  g.fillStyle = p.hair;
+  if (p.style === "short" || p.style === "long") { g.beginPath(); g.arc(hx, hy - 0.03 * k, 0.285 * k, Math.PI * 1.05, Math.PI * 1.95); g.fill(); g.fillRect(hx - 0.28 * k, hy - 0.1 * k, 0.1 * k, 0.12 * k); }
+  if (p.style === "bun") { g.beginPath(); g.arc(hx, hy - 0.03 * k, 0.285 * k, Math.PI * 1.05, Math.PI * 1.95); g.fill(); g.beginPath(); g.arc(hx, hy - 0.33 * k, 0.12 * k, 0, Math.PI * 2); g.fill(); }
+  if (p.style === "curly") for (let c = 0; c < 7; c++) { const a = Math.PI * (1.0 + c / 6); g.beginPath(); g.arc(hx + Math.cos(a) * 0.24 * k, hy - 0.04 * k + Math.sin(a) * 0.24 * k, 0.1 * k, 0, Math.PI * 2); g.fill(); }
+  // face
+  const mood = o.mood || "calm";
+  g.fillStyle = K.ink; g.strokeStyle = K.ink; g.lineWidth = Math.max(1.2, 0.035 * k); g.lineCap = "round";
+  [-1, 1].forEach(s => { g.beginPath(); g.arc(hx + s * 0.1 * k, hy + 0.02 * k, mood === "shock" ? 0.04 * k : 0.03 * k, 0, Math.PI * 2); g.fill(); });
+  if (mood === "stress" || mood === "shock") [-1, 1].forEach(s => { g.beginPath(); g.moveTo(hx + s * 0.05 * k, hy - 0.07 * k); g.lineTo(hx + s * 0.15 * k, hy - 0.1 * k); g.stroke(); });
+  if (mood === "shock") { g.beginPath(); g.ellipse(hx, hy + 0.14 * k, 0.04 * k, 0.05 * k, 0, 0, Math.PI * 2); g.fill(); }
+  else if (mood === "stress") { g.beginPath(); g.moveTo(hx - 0.07 * k, hy + 0.15 * k); g.quadraticCurveTo(hx - 0.03 * k, hy + 0.11 * k, hx, hy + 0.15 * k); g.quadraticCurveTo(hx + 0.03 * k, hy + 0.19 * k, hx + 0.07 * k, hy + 0.15 * k); g.stroke(); }
+  else { g.beginPath(); g.moveTo(hx - 0.05 * k, hy + 0.14 * k); g.lineTo(hx + 0.05 * k, hy + 0.14 * k); g.stroke(); }
+  // sweat
+  if (o.sweat) {
+    const ph = (tt * 1.4 + p.seed * 0.37) % 1;
+    g.save(); g.globalAlpha *= 1 - ph; g.fillStyle = "#6fb6ff";
+    const dx = hx + 0.3 * k, dy = hy - 0.12 * k + ph * 0.25 * k;
+    g.beginPath(); g.moveTo(dx, dy - 0.08 * k); g.quadraticCurveTo(dx + 0.05 * k, dy, dx, dy + 0.03 * k); g.quadraticCurveTo(dx - 0.05 * k, dy, dx, dy - 0.08 * k); g.fill();
     g.restore();
   }
 }
+function personDesk(p) {
+  officeDesk(p.x - 0.85, p.y + 0.35, 1.7, 0.85);
+  box(p.x - 0.4, p.y + 0.55, 0.8, 0.8, 0.5, 0.03, "#c9ccd2", "#aeb2b9", "#bcc0c6");   // laptop base
+  box(p.x - 0.4, p.y + 0.52, 0.83, 0.8, 0.04, 0.42, "#b9bdc4", "#9ea3ab", "#aeb2b9");  // lid, from behind
+}
+// the team lead, from behind, at her laptop
+function lead(t) {
+  const k = U * CAM.z, [bx, by] = S(LEAD.x, LEAD.y, 0.45);
+  const b = ease((t - T_INHALE) / (T_INHALE_END - T_INHALE));
+  const rise = b * 0.18 * k, widen = 1 + b * 0.06;
+  const tt = frozen(t) ? T_FREEZE : t;
+  const tl = LANDINGS.filter(x => x <= tt).pop();
+  const jolt = tl !== undefined && !frozen(t) ? Math.sin((t - tl) * 40) * 0.04 * k * clamp(1 - (t - tl) / 0.35) : 0;
+  const tired = ease((tt - 7.6) / 5.4), slump = ease((tt - T_SLUMP) / 0.5);
+  const droop = (0.1 * tired + 0.3 * slump) * k * (1 - b);
+  const bob = frozen(t) ? 0 : Math.sin(tt * 6) * 0.02 * k * (1 - tired);
+  const hx = bx + jolt + slump * 0.06 * k * (1 - b), hy = by - 1.22 * k - rise + bob + droop;
+  g.fillStyle = "#3a3d44"; rr(bx - 0.46 * k, by - 0.9 * k, 0.92 * k, 1.0 * k, 0.16 * k); g.fill();
+  // arms on the keyboard (they drop when she breathes)
+  const reach = 1 - ease((t - T_INHALE + 0.3) / 0.8);
+  g.strokeStyle = LEAD.shirt; g.lineWidth = 0.18 * k; g.lineCap = "round";
+  [-1, 1].forEach(s => { g.beginPath(); g.moveTo(bx + s * 0.34 * k * widen, by - 0.7 * k - rise); g.lineTo(bx + s * 0.42 * k, by - (0.35 + 0.25 * reach) * k); g.stroke(); });
+  g.fillStyle = LEAD.shirt; rr(bx - 0.4 * k * widen, by - 0.92 * k - rise + droop * 0.4, 0.8 * k * widen, 1.0 * k + rise - droop * 0.4, [0.32 * k, 0.32 * k, 0.05 * k, 0.05 * k]); g.fill();
+  g.fillStyle = LEAD.skin; g.fillRect(hx - 0.09 * k, hy + 0.12 * k, 0.18 * k, 0.2 * k);
+  g.beginPath(); g.ellipse(hx - 0.28 * k, hy + 0.03 * k, 0.05 * k, 0.08 * k, 0, 0, Math.PI * 2); g.fill();
+  g.beginPath(); g.ellipse(hx + 0.28 * k, hy + 0.03 * k, 0.05 * k, 0.08 * k, 0, 0, Math.PI * 2); g.fill();
+  g.fillStyle = LEAD.hair; g.beginPath(); g.arc(hx, hy, 0.29 * k, 0, Math.PI * 2); g.fill();
+  g.beginPath(); g.arc(hx, hy - 0.34 * k, 0.13 * k, 0, Math.PI * 2); g.fill();
+  // the breath, as soft rings rising from her
+  if (t > T_INHALE && t < T_INHALE_END + 1.4) {
+    for (let r = 0; r < 3; r++) {
+      const u = ((t - T_INHALE) * 0.6 + r / 3) % 1;
+      g.strokeStyle = `rgba(138,92,246,${0.35 * (1 - u)})`; g.lineWidth = 3;
+      g.beginPath(); g.ellipse(hx, hy - 0.1 * k, (0.4 + u * 1.4) * k, (0.2 + u * 0.7) * k, 0, 0, Math.PI * 2); g.stroke();
+    }
+  }
+}
+function leadDesk(t) {
+  officeDesk(7.2, 10.9, 4.2, 1.0);
+  const L = LAPTOP;
+  box(L.x0, L.y, 0.8, L.x1 - L.x0, 0.7, 0.03, "#c9ccd2", "#aeb2b9", "#bcc0c6");
+  poly([S(L.x0 - 0.05, L.y, L.z0 - 0.04), S(L.x1 + 0.05, L.y, L.z0 - 0.04), S(L.x1 + 0.05, L.y, L.z1 + 0.05), S(L.x0 - 0.05, L.y, L.z1 + 0.05)], "#2b2e33");
+  g.save(); g.setTransform(...screenMatrix()); g.drawImage(SCR, 0, 0); g.restore();
+  // the stack the office dumps on her desk
+  const n = stackCount(Math.min(t, T_FREEZE));
+  for (let k = 0; k < n; k++) box(LEAD_STACK.x + (hash(k) - 0.5) * 0.12, LEAD_STACK.y + (hash(k + 4) - 0.5) * 0.1, 0.8 + k * 0.045, 0.6, 0.45, 0.04, k % 3 ? "#ffffff" : CARDS[k % CARDS.length][2], "#e0dcd3", "#e9e6df");
+}
+// the affine map that puts the SCR canvas onto the laptop screen
+function screenMatrix() {
+  const L = LAPTOP, TL = S(L.x0, L.y, L.z1), TR = S(L.x1, L.y, L.z1), BL = S(L.x0, L.y, L.z0);
+  return [(TR[0] - TL[0]) / W, (TR[1] - TL[1]) / W, (BL[0] - TL[0]) / H, (BL[1] - TL[1]) / H, TL[0], TL[1]];
+}
 
-// ---------- the pile of alerts: in, then breathed out to the agents ----------
-function cardHome(k) { // where card k sits in the pile (screen space, relative to the room)
-  const [rx, ry] = S(4.5, 3.4, 2.2);
-  const col = k % 4, row = Math.floor(k / 4);
-  return [rx + (col - 1.5) * 330 + (hash(k) - 0.5) * 90, ry - 260 + row * 74 + (hash(k + 50) - 0.5) * 40];
+// ---------- cards passed around ----------
+function cardState(ci, t) { // where card ci is (screen), its scale, or null
+  const r = ROUTES[ci], h = r.hops;
+  if (t < h[0][0] - 0.6 || t >= r.lead) return null;
+  if (t < h[0][0]) { const u = (t - (h[0][0] - 0.6)) / 0.6, [x, y] = head(PEOPLE[h[0][1]]); return { x, y: lerp(y - 500, y - 40, easeIn(u)), s: 0.75, a: clamp(u * 3) }; }
+  for (let k = 0; k < h.length; k++) {
+    const arrive = h[k][0], last = k + 1 >= h.length, leave = (last ? r.lead : h[k + 1][0]) - 0.5;
+    const [px, py] = head(PEOPLE[h[k][1]]);
+    if (t < leave) return { x: px, y: py - 40, s: 0.75 + 0.06 * Math.sin((t - arrive) * 12) * Math.exp(-(t - arrive) * 4), a: 1 };
+    const next = last ? S(LEAD_STACK.x + 0.3, LEAD_STACK.y + 0.22, 0.85 + stackCount(r.lead - 0.01) * 0.045) : head(PEOPLE[h[k + 1][1]]);
+    const endT = last ? r.lead : h[k + 1][0];
+    if (t < endT) {
+      const u = ease((t - leave) / 0.5), ty = next[1] - (last ? 0 : 40);
+      return { x: lerp(px, next[0], u), y: lerp(py - 40, ty, u) - Math.sin(Math.PI * u) * 120, s: lerp(0.75, last ? 0.3 : 0.75, u), a: 1, rot: Math.sin(Math.PI * u) * 0.5 };
+    }
+  }
+  return null;
 }
 function drawCards(t) {
-  CARDS.forEach(([title, sub, col], k) => {
-    const t0 = cardTime(k);
-    if (t < t0) return;
-    let [x, y] = cardHome(k);
-    const tt = Math.min(t, T_FREEZE);
-    x += Math.sin(tt * 7 + k) * (t < T_FREEZE ? 2 : 0); y += Math.cos(tt * 6 + k) * (t < T_FREEZE ? 2 : 0);
-    let s = back((t - t0) / 0.28), a = 1;
-    // inhale: sucked into the lead
-    const su = easeIn((t - (T_INHALE + k * 0.05)) / 1.3);
-    if (su > 0) { x = lerp(x, LEAD_HEAD[0], su); y = lerp(y, LEAD_HEAD[1], su); s *= lerp(1, 0.1, su); a = 1 - clamp((su - 0.7) / 0.3); }
-    if (t > T_INHALE + 2.6) return;
-    label(x, y, title, sub, col, a, s);
+  ROUTES.forEach((r, ci) => {
+    const st = cardState(ci, t); if (!st) return;
+    const [title, sub, col] = CARDS[ci];
+    g.save(); g.translate(st.x, st.y); g.rotate(st.rot || 0); label(0, 0, title, sub, col, st.a, st.s); g.restore();
   });
 }
-function drawCases(t) { // the exhale: each alert flies out as a small case chip to an agent
-  if (t < T_EXHALE) return;
-  CARDS.forEach(([title, , col], k) => {
-    const t0 = T_EXHALE + 0.25 + k * 0.06, u = (t - t0) / 1.5;
-    if (u <= 0) return;
-    const ag = AGENTS[k % AGENTS.length];
-    const from = LEAD_HEAD, to = S(ag.x + (hash(k) - 0.5) * 1.2, ag.y + 0.7 + (hash(k + 9) - 0.5) * 0.4, 0.8 + 0.1 * Math.floor(k / 5));
-    const e = ease(Math.min(u, 1)), mx = (from[0] + to[0]) / 2, my = Math.min(from[1], to[1]) - 220;
-    const x = (1 - e) ** 2 * from[0] + 2 * (1 - e) * e * mx + e * e * to[0];
-    const y = (1 - e) ** 2 * from[1] + 2 * (1 - e) * e * my + e * e * to[1];
-    const land = clamp(u);
-    const fade = 1 - clamp((u - 1) / 0.4);
-    if (fade <= 0) return;
-    g.save(); g.globalAlpha = fade; g.translate(x, y); g.rotate((1 - land) * (hash(k) - 0.5) * 2);
-    const sz = lerp(6, 9, land) * Math.max(0.6, CAM.z);
-    g.fillStyle = col; rr(-sz, -sz * 0.7, sz * 2, sz * 1.4, 2); g.fill();
-    g.restore();
-    // a soft trail of breath
-    if (u < 1) { g.fillStyle = "rgba(255,255,255,.6)"; g.beginPath(); g.arc(x - 10, y + 4, 4 * (1 - u), 0, Math.PI * 2); g.fill(); }
+const BUBBLES = [];
+ROUTES.forEach(r => r.hops.forEach(([tt, pi, text]) => { if (text) BUBBLES.push([tt + 0.1, pi, text, r.main ? 1.25 : 0.75]); }));
+const LANDINGS = ROUTES.map(r => r.lead).concat(RAIN.map(x => x + 0.4)).sort((a, b) => a - b);
+function stackCount(t) { return LANDINGS.filter(x => t >= x).length; }
+function drawBubbles(t) {
+  if (t >= T_FREEZE) return;
+  BUBBLES.forEach(([t0, pi, text, dur]) => {
+    const u = (t - t0) / dur; if (u <= 0 || u >= 1) return;
+    const [x, y] = head(PEOPLE[pi]);
+    bubble(x + 120 * CAM.z, y + 25, text, clamp(u * 8) * clamp((1 - u) * 6), back(u * 6) * 0.9);
   });
 }
-// the breath itself: a soft white swirl around the lead
-function drawBreath(t) {
-  const inh = clamp((t - T_INHALE) / (T_INHALE_END - T_INHALE)), exh = clamp((t - T_EXHALE) / 1.8);
-  if (inh <= 0 || exh >= 1) return;
-  const [x, y] = LEAD_HEAD;
-  for (let k = 0; k < 14; k++) {
-    const ang = k / 14 * Math.PI * 2 + t * (exh > 0 ? -1.2 : 2.2);
-    const rad = exh > 0 ? lerp(40, 420, easeOut(exh)) : lerp(380, 40, easeIn(inh));
-    const a = exh > 0 ? 0.6 * (1 - exh) : 0.5 * Math.sin(Math.PI * inh);
-    g.fillStyle = `rgba(255,255,255,${a})`; g.beginPath(); g.arc(x + Math.cos(ang) * rad, y + Math.sin(ang) * rad * 0.6, 10 + 6 * hash(k), 0, Math.PI * 2); g.fill();
-  }
+// loose paper falling onto her desk, and a label over her
+function drawLeadExtras(t) {
+  RAIN.forEach((t0, k) => {
+    const u = (t - t0) / 0.4; if (u <= 0 || u >= 1) return;
+    const [x, y] = S(LEAD_STACK.x + 0.3, LEAD_STACK.y + 0.22, 0.85 + stackCount(t0) * 0.045);
+    g.fillStyle = k % 2 ? "#ffffff" : CARDS[k % CARDS.length][2];
+    g.save(); g.translate(x + (hash(k) - 0.5) * 60, lerp(y - 520, y, easeIn(u))); g.rotate(u * 4 + k); rr(-14, -9, 28, 18, 2); g.fill(); g.restore();
+  });
+  const a = clamp((t - 6.9) / 0.4) * (1 - clamp((t - T_PUSH0) / 0.4)); if (a <= 0) return;
+  const n = stackCount(Math.min(t, T_FREEZE)), [x, y] = S(LEAD.x, LEAD.y, 2.55);
+  label(x - 170 * CAM.z, y + 30 * CAM.z, "TEAM LEAD", n === 1 ? "1 open problem" : n + " open problems", K.red, a, 0.95);
+}
+// two people crossing the office with paper
+function walker(t, path, seed, shirt, skin, hair) {
+  const tt = frozen(t) ? T_FREEZE : t;
+  const L = path.length - 1, u = ((tt * 0.09 + seed) % 1) * L, i = Math.floor(u), f = u - i;
+  const x = lerp(path[i][0], path[i + 1][0], f), y = lerp(path[i][1], path[i + 1][1], f);
+  return { x, y, draw: () => {
+    const k = U * CAM.z, [bx, by] = S(x, y, 0), sw = frozen(t) ? 0 : Math.sin(tt * 9 + seed * 10);
+    g.fillStyle = "rgba(0,0,0,.1)"; g.beginPath(); g.ellipse(bx, by, 0.3 * k, 0.14 * k, 0, 0, Math.PI * 2); g.fill();
+    g.strokeStyle = "#30343b"; g.lineWidth = 0.13 * k; g.lineCap = "round";
+    g.beginPath(); g.moveTo(bx - 0.08 * k, by - 0.75 * k); g.lineTo(bx - 0.08 * k + sw * 0.12 * k, by - 0.05 * k); g.stroke();
+    g.beginPath(); g.moveTo(bx + 0.08 * k, by - 0.75 * k); g.lineTo(bx + 0.08 * k - sw * 0.12 * k, by - 0.05 * k); g.stroke();
+    g.fillStyle = shirt; rr(bx - 0.25 * k, by - 1.45 * k, 0.5 * k, 0.8 * k, 0.2 * k); g.fill();
+    g.fillStyle = "#ffffff"; g.save(); g.translate(bx + 0.3 * k, by - 1.05 * k); g.rotate(0.2); g.fillRect(-0.15 * k, -0.2 * k, 0.3 * k, 0.4 * k); g.restore();
+    g.fillStyle = skin; g.beginPath(); g.arc(bx, by - 1.7 * k, 0.23 * k, 0, Math.PI * 2); g.fill();
+    g.fillStyle = hair; g.beginPath(); g.arc(bx, by - 1.73 * k, 0.24 * k, Math.PI * 1.05, Math.PI * 1.95); g.fill();
+  }};
+}
+function drawOffice(t) {
+  const dim = t > T_FREEZE ? 1 - 0.55 * clamp((t - T_FREEZE) / 0.6) : 1;
+  officeRoom(t);
+  const items = [], st = stressAt(t);
+  PEOPLE.forEach((p, i) => items.push({ d: p.x + p.y, f: () => {
+    let mood = st > 0.25 ? "stress" : "calm";
+    BUBBLES.forEach(([t0, pi, , dur]) => { if (pi === i && t > t0 - 0.1 && t < t0 + dur) mood = "shock"; });
+    if (frozen(t)) mood = "stress";
+    g.save(); g.globalAlpha = dim; person(p, t, { mood, sweat: st > 0.55 && !frozen(t) }); personDesk(p); g.restore();
+  }}));
+  [walker(t, [[1.2, 4.6], [15.2, 4.6], [15.2, 7.8], [1.2, 7.8], [1.2, 4.6]], 0.1, "#f06aa0", "#d9a37c", "#2a1d14"),
+   walker(t, [[15.6, 1.5], [15.6, 12.5], [14.8, 1.5], [15.6, 1.5]], 0.55, "#2fb57a", "#f2c7a5", "#d9b26a")]
+    .forEach(w => items.push({ d: w.x + w.y + 0.3, f: () => { g.save(); g.globalAlpha = dim; w.draw(); g.restore(); } }));
+  items.push({ d: 21.9, f: () => leadDesk(t) });
+  items.push({ d: LEAD.x + LEAD.y, f: () => lead(t) });
+  items.sort((a, b) => a.d - b.d).forEach(it => it.f());
+  // phones ringing on a few desks
+  if (!frozen(t)) [1, 5, 7].forEach((pi, k) => {
+    const c = (t + k * 0.9) % 2.6; if (c > 1.0 || t < 3 + k) return;
+    const [x, y] = S(PEOPLE[pi].x + 0.55, PEOPLE[pi].y + 0.75, 0.9);
+    g.strokeStyle = K.red; g.lineWidth = 3 * CAM.z;
+    for (let r = 1; r <= 2; r++) { g.beginPath(); g.arc(x, y, (6 + r * 6) * CAM.z, -2.3, -0.8); g.stroke(); }
+  });
+  g.save(); g.globalAlpha = dim; drawCards(t); drawBubbles(t); g.restore(); drawLeadExtras(t);
 }
 
-// ---------- HUD: the clock and the leak ----------
+// ---------- the laptop screen: an inbox, then Atem ----------
+function drawInbox(t) {
+  g = SCRG; g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1;
+  g.fillStyle = "#ffffff"; g.fillRect(0, 0, W, H);
+  g.fillStyle = "#30343b"; g.fillRect(0, 0, W, 120);
+  font(70, 800); g.fillStyle = "#ffffff"; g.fillText("Inbox", 60, 85);
+  const n = 112 + Math.floor((frozen(t) ? T_FREEZE : t) * 9);
+  g.fillStyle = K.red; rr(W - 330, 25, 270, 72, 36); g.fill();
+  font(56, 800); g.fillStyle = "#ffffff"; g.textAlign = "center"; g.fillText(n + " unread", W - 195, 81); g.textAlign = "left";
+  for (let r = 0; r < 9; r++) {
+    const y = 150 + r * 102;
+    g.fillStyle = r % 2 ? "#f6f5f2" : "#ffffff"; g.fillRect(0, y, W, 102);
+    g.fillStyle = hash(r) > 0.3 ? K.red : "#c9c4ba"; g.beginPath(); g.arc(70, y + 51, 16, 0, Math.PI * 2); g.fill();
+    g.fillStyle = "#30343b"; g.fillRect(120, y + 28, 500 + hash(r + 3) * 600, 20); g.fillStyle = "#b7b2a8"; g.fillRect(120, y + 62, 900, 14);
+  }
+  g = MAIN;
+}
+
+// =====================================================================================
+// PART 2: Atem's world, inside the laptop
+// =====================================================================================
+const AGENTS = [
+  { x: -11.6, y: 7.6, name: "NORA", sub: "Finds risks, opens cases", col: "#2fb57a", acc: "#2fb57a", show: 1 },
+  { x: -8.6, y: 7.6, name: "JONAS", col: "#3b7be8", acc: "#3b7be8" },
+  { x: -5.6, y: 7.6, name: "MAIL DESK", sub: "Reads every mail first", col: "#e8735f", acc: "#e8735f", show: 1 },
+  { x: -10.4, y: 10.4, name: "AUDITOR", col: "#f2c230", hat: true },
+  { x: -6.8, y: 10.4, name: "VERA", col: "#8a5cf6", hat: true },
+];
+const SUPS = [
+  { x: 13, y: -7.2, tag: "KR" }, { x: 17.2, y: -7.2, tag: "US" }, { x: 13, y: -3.4, tag: "CN" },
+  { x: 17.2, y: -3.4, tag: "CN" }, { x: 13, y: 0.4, tag: "PL" }, { x: 17.2, y: 0.4, tag: "IN" },
+];
+const TEAM_UI = [{ x: 2.35, y: 2.3, dx: 1.15, dy: 2.9 }, { x: 4.95, y: 2.3, dx: 3.75, dy: 2.9 }, { x: 7.55, y: 2.3, dx: 6.35, dy: 2.9 }];
+function uiCam(t) { const c = P(1.35, 3.35, 0); return { x: c[0], y: c[1], z: 0.8 + 0.03 * ease((t - T_UNFOLD1) / 10) }; }
+function uiCardHome(k) { const [rx, ry] = S(4.5, 3.4, 2.2); return [rx + ((k % 3) - 1) * 230, ry - 150 + Math.floor(k / 3) * 56]; }
+function drawAtem(t) {
+  g = SCRG; g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1;
+  const saveCam = CAM; CAM = uiCam(t);
+  g.fillStyle = K.bg; g.fillRect(0, 0, W, H);
+  // our company
+  room(-13, 6, 9, 6.5, K.purple);
+  shelf(-12.2, 6.05, 0, 4.2, 1.2, 9);
+  box(-7.2, 6.1, 0, 2.2, 0.5, 1.0, "#ffffff", "#e4e1db", "#efede9");
+  AGENTS.forEach((a, i) => { uiDesk(a.x - 0.75, a.y + 0.6); mascot(a.x, a.y, 0, 0.5, t, { seed: i + 7, hat: a.hat, acc: a.acc }); });
+  // suppliers
+  SUPS.forEach((s, i) => { room(s.x, s.y, 3.2, 2.6, K.sup[i], 1.1); shelf(s.x + 0.3, s.y + 0.05, 0, 2.4, 0.8, 20 + i); mascot(s.x + 1.6, s.y + 1.4, 0, 0.42, t, { seed: 20 + i, acc: K.sup[i], hat: i % 3 === 0 }); });
+  // the customer: her team, as the product shows it
+  const calm = t > T_CASES + 1.8;
+  room(0, 0, 9, 7, K.coral); shelf(0.6, 0.05, 0, 5.2, 1.2, 4); box(6.4, 0.1, 0, 1.6, 0.5, 0.9, "#ffffff", "#e4e1db", "#efede9");
+  TEAM_UI.forEach((m, i) => { mascot(m.x, m.y, 0, i === 1 ? 0.62 : 0.55, t, { seed: i, light: "#ffd9cc", dark: K.peachD, mood: calm ? "happy" : "stress" }); uiDesk(m.dx, m.dy); });
+  // mail between our company and the suppliers
+  if (t > 20.6) for (let k = 0; k < 20; k++) {
+    const t0 = 20.6 + k * 0.4, u = (t - t0) / 1.4; if (u <= 0 || u >= 1) continue;
+    const s = SUPS[k % 6], reply = k % 3 === 2, A = S(-6.4, 8.2, 1.2), B = S(s.x + 1.6, s.y + 1.4, 1.2);
+    const [from, to] = reply ? [B, A] : [A, B], e = ease(u), mx = (from[0] + to[0]) / 2, my = Math.min(from[1], to[1]) - 130;
+    const x = (1 - e) ** 2 * from[0] + 2 * (1 - e) * e * mx + e * e * to[0], y = (1 - e) ** 2 * from[1] + 2 * (1 - e) * e * my + e * e * to[1];
+    g.save(); g.globalAlpha = Math.sin(Math.PI * u); g.translate(x, y);
+    g.fillStyle = "#ffffff"; rr(-15, -10, 30, 20, 3); g.fill();
+    g.strokeStyle = reply ? K.sup[k % 6] : K.purple; g.lineWidth = 2; g.beginPath(); g.moveTo(-15, -10); g.lineTo(0, 2); g.lineTo(15, -10); g.stroke(); g.restore();
+  }
+  // zone names and labels, as in the product
+  const [ox, oy] = S(-7.5, 15.8, 0), [cx, cy] = S(6.5, 9.6, 0), [sx, sy] = S(20.5, 6.4, 0);
+  spaced("OUR COMPANY", ox, oy, 46, K.purple, 14); spaced("CUSTOMER", cx, cy, 46, K.coral, 14); spaced("SUPPLIERS", sx, sy, 46, "#a9b0b8", 14);
+  AGENTS.forEach(a => { if (!a.show) return; const [x, y] = S(a.x, a.y, 1.6); label(x, y, a.name, a.sub, a.col, 1, 0.8); });
+  SUPS.forEach((s, i) => { const [x, y] = S(s.x + 1.6, s.y + 1.4, 1.7); const o = 1 + Math.floor(hash(i + 3) * 6); label(x, y, "SUPPLIER · " + s.tag, `${o} open case${o > 1 ? "s" : ""}`, K.sup[i], 1, 0.7); });
+  // the same problems over the customer's room, taken by the agents as cases
+  CARDS.forEach(([title, , col], k) => {
+    const t0 = T_CASES + k * 0.12, u = (t - t0) / 1.3;
+    const [hx, hy] = uiCardHome(k);
+    if (u <= 0) { label(hx, hy, title, "", col, 1, 0.75); return; }
+    const ag = AGENTS[k % AGENTS.length], to = S(ag.x + (hash(k) - 0.5) * 1.2, ag.y + 0.7, 0.8);
+    const e = ease(Math.min(u, 1)), mx = (hx + to[0]) / 2, my = Math.min(hy, to[1]) - 200;
+    const x = (1 - e) ** 2 * hx + 2 * (1 - e) * e * mx + e * e * to[0], y = (1 - e) ** 2 * hy + 2 * (1 - e) * e * my + e * e * to[1];
+    if (u < 0.35) { label(x, y, title, "", col, 1, lerp(0.75, 0.3, u / 0.35)); return; }
+    const fade = 1 - clamp((u - 1) / 0.4); if (fade <= 0) return;
+    g.save(); g.globalAlpha = fade; g.fillStyle = col; g.translate(x, y); g.rotate((1 - e) * 2); rr(-9, -6, 18, 12, 2); g.fill(); g.restore();
+  });
+  CAM = saveCam; g = MAIN;
+}
+
+// ---------- HUD ----------
 function clockText(t) {
-  const m = 9 * 60 + Math.floor(easeIn(clamp(t / T_FREEZE)) * (10 * 60 + 42));
-  const hh = String(Math.floor(m / 60)).padStart(2, "0"), mm = String(m % 60).padStart(2, "0");
-  return `MONDAY ${hh}:${mm}`;
+  const m = 9 * 60 + Math.floor(easeIn(clamp(Math.min(t, T_FREEZE) / T_FREEZE)) * (10 * 60 + 12));
+  return `MONDAY ${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
 }
 function drawHUD(t) {
-  const a = clamp(t / 0.8) * (1 - clamp((t - T_INHALE) / 0.8));
+  const a = clamp((t - 0.4) / 0.6) * (1 - clamp((t - T_PUSH0) / 0.6));
   if (a <= 0) return;
-  label(170, 90, clockText(t), "Procurement team · 3 people", K.coral, a, 1.15);
-  const la = easeOut((t - 10.8) / 0.4) * a;
-  if (la > 0) {
-    const v = 41380 + Math.floor(clamp(t - 10.8, 0, T_FREEZE - 10.8) * 2370);
-    g.save(); g.globalAlpha = la; const x = W - 420, y = 40, w = 360, h = 112;
-    g.fillStyle = "rgba(0,0,0,.08)"; rr(x + 2, y + 4, w, h, 10); g.fill();
-    g.fillStyle = "#ffffff"; rr(x, y, w, h, 10); g.fill();
-    g.fillStyle = K.red; rr(x + 18, y + 20, 14, 14, 2); g.fill();
-    font(24, 800); g.fillStyle = K.ink; g.textBaseline = "middle"; g.fillText("LEAKED THIS QUARTER", x + 42, y + 28);
-    font(50, 800, "Sofia"); g.fillStyle = K.red; g.fillText("€ " + v.toLocaleString("en-US"), x + 18, y + 78);
-    g.textBaseline = "alphabetic"; g.restore();
-  }
-  // coins leaking from under the room
-  if (t > 10.8 && t < T_FREEZE + 0.01) {
-    for (let k = 0; k < 40; k++) {
-      const t0 = 10.8 + k * 0.08, u = (Math.min(t, T_FREEZE) - t0) / 1.1;
-      if (u <= 0 || u >= 1) continue;
-      const [bx, by] = S(1 + hash(k) * 8, 7, -0.35);
-      g.globalAlpha = a * (1 - u);
-      g.fillStyle = K.gold; g.beginPath(); g.ellipse(bx, by + u * u * 420, 9 * Math.abs(Math.cos(k + u * 9)) + 2, 9, 0, 0, Math.PI * 2); g.fill();
-      g.globalAlpha = 1;
-    }
+  label(190, 100, clockText(t), "Procurement · 10 people", K.coral, a, 1.15);
+  const la = easeOut((t - T_LEAK) / 0.4) * a;
+  if (la <= 0) return;
+  const v = 41380 + Math.floor(clamp(t - T_LEAK, 0, T_FREEZE - T_LEAK) * 1890);
+  g.save(); g.globalAlpha = la; const x = W - 420, y = 40, w = 360, h = 112;
+  g.fillStyle = "rgba(0,0,0,.08)"; rr(x + 2, y + 4, w, h, 10); g.fill(); g.fillStyle = "#ffffff"; rr(x, y, w, h, 10); g.fill();
+  g.fillStyle = K.red; rr(x + 18, y + 20, 14, 14, 2); g.fill();
+  font(24, 800); g.fillStyle = K.ink; g.textBaseline = "middle"; g.fillText("LEAKED THIS QUARTER", x + 42, y + 28);
+  font(50, 800, "Sofia"); g.fillStyle = K.red; g.fillText("€ " + v.toLocaleString("en-US"), x + 18, y + 78);
+  g.textBaseline = "alphabetic"; g.restore();
+  // coins dripping from the pile
+  if (t < T_FREEZE) for (let k = 0; k < 50; k++) {
+    const t0 = T_LEAK + k * 0.07, u = (t - t0) / 1.0; if (u <= 0 || u >= 1) continue;
+    const [bx, by] = S(LEAD_STACK.x + hash(k) * 0.6, LEAD_STACK.y + 0.95, 0.74);
+    g.save(); g.globalAlpha = a * (1 - u); g.fillStyle = K.gold; g.beginPath(); g.ellipse(bx + (hash(k + 1) - 0.5) * 40, by + u * u * 300, 8 * Math.abs(Math.cos(k + u * 9)) + 2, 8, 0, 0, Math.PI * 2); g.fill(); g.restore();
   }
 }
-
-// ---------- title ----------
 function drawTitle(t) {
-  const a = easeOut((t - T_TITLE) / 1.0);
-  if (a <= 0) return;
+  const a = easeOut((t - T_TITLE) / 1.0); if (a <= 0) return;
   const br = 1 + 0.025 * Math.sin((t - T_TITLE) / 2.5 * Math.PI * 2 - Math.PI / 2) + 0.025;
-  g.save(); g.translate(W / 2, 175); g.scale(br, br);
-  spaced("ATEM", 0, 0, 150, K.purple, 46, a);
-  g.restore();
-  spaced("GERMAN FOR BREATH", W / 2, 245, 30, "#9a9690", 12, clamp((t - T_TITLE - 0.5) / 0.8), false);
+  g.save(); g.translate(W / 2, 190); g.scale(br, br); spaced("ATEM", 0, 0, 160, K.purple, 50, a); g.restore();
 }
-function drawZoneNames(t) {
-  const a = easeOut((t - 20.6) / 0.8);
-  if (a <= 0) return;
-  const [ox, oy] = S(-7.5, 15.8, 0), [cx, cy] = S(6.5, 9.6, 0), [sx, sy] = S(20.5, 6.4, 0);
-  spaced("OUR COMPANY", ox, oy, 46, K.purple, 14, a);
-  spaced("CUSTOMER", cx, cy, 46, K.coral, 14, a);
-  spaced("SUPPLIERS", sx, sy, 46, "#a9b0b8", 14, a);
-}
-
-// ---------- captions and frame ----------
 let SHOW_CAPTIONS = true;
 function drawCaptions(t) {
   if (!SHOW_CAPTIONS) return;
   for (const [a, b, text] of CAPTIONS) {
-    const al = clamp((t - a + 0.1) / 0.25) * clamp((b + 0.25 - t) / 0.25);
-    if (al <= 0) continue;
+    const al = clamp((t - a + 0.1) / 0.25) * clamp((b + 0.25 - t) / 0.25); if (al <= 0) continue;
     g.globalAlpha = al; font(46, 700, "Sofia"); g.textAlign = "center";
     const w = g.measureText(text).width + 48;
-    g.fillStyle = "rgba(255,255,255,.85)"; rr(W / 2 - w / 2, 975, w, 66, 12); g.fill();
-    g.fillStyle = K.ink; g.fillText(text, W / 2, 1023);
-    g.globalAlpha = 1; g.textAlign = "left";
+    g.fillStyle = "rgba(255,255,255,.9)"; rr(W / 2 - w / 2, 975, w, 66, 12); g.fill();
+    g.fillStyle = K.ink; g.fillText(text, W / 2, 1023); g.globalAlpha = 1; g.textAlign = "left";
   }
 }
+
+// ---------- frame ----------
 function render(t) {
-  g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1;
-  CAM = camAt(t);
-  g.fillStyle = K.bg; g.fillRect(0, 0, W, H);
-  // freeze: the world loses its colour for a moment
-  drawCompany(t);
-  drawSuppliers(t);
-  drawCustomer(t);
-  drawMail(t);
-  drawZoneNames(t);
-  drawCompanyLabels(t);
-  drawSupplierLabels(t);
-  if (t > T_FREEZE && t < T_EXHALE + 1) {
-    const a = 0.35 * clamp((t - T_FREEZE) / 0.3) * (1 - clamp((t - T_EXHALE) / 0.8));
-    const [x, y] = LEAD_HEAD;
-    const v = g.createRadialGradient(x, y, 120, x, y, 1100);
-    v.addColorStop(0, "rgba(241,239,235,0)"); v.addColorStop(1, `rgba(60,56,50,${a})`);
-    g.fillStyle = v; g.fillRect(0, 0, W, H);
+  // what the laptop shows: the inbox, then Atem fading in over it
+  if (t < T_SCREEN + 0.8) drawInbox(t);
+  const sa = clamp((t - T_SCREEN) / 0.8);
+  if (sa > 0 && sa < 1) { BUFG.clearRect(0, 0, W, H); BUFG.drawImage(SCR, 0, 0); drawAtem(t); SCRG.save(); SCRG.globalAlpha = 1 - sa; SCRG.drawImage(BUF, 0, 0); SCRG.restore(); }
+  else if (sa >= 1) drawAtem(t);
+  // the office, or the screen growing out of the laptop
+  g = MAIN; g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1;
+  const unfold = ease((t - T_UNFOLD0) / (T_UNFOLD1 - T_UNFOLD0));
+  if (unfold < 1) {
+    CAM = officeCam(t);
+    g.fillStyle = K.bg; g.fillRect(0, 0, W, H);
+    drawOffice(t);
+    if (unfold > 0) {
+      const m = screenMatrix(), id = [1, 0, 0, 1, 0, 0];
+      g.save(); g.setTransform(...m.map((v, i) => lerp(v, id[i], unfold)));
+      g.shadowColor = "rgba(0,0,0,.25)"; g.shadowBlur = 40 * (1 - unfold);
+      g.drawImage(SCR, 0, 0); g.restore();
+    }
+    drawHUD(t);
+  } else {
+    g.drawImage(SCR, 0, 0);
   }
-  drawCards(t);
-  drawBreath(t);
-  drawCases(t);
-  drawHUD(t);
   drawTitle(t);
   drawCaptions(t);
-  const white = 1 - clamp(t / 0.8);
-  if (white > 0) { g.fillStyle = `rgba(241,239,235,${white})`; g.fillRect(0, 0, W, H); }
+  const fadeIn = 1 - clamp(t / 0.7);
+  if (fadeIn > 0) { g.fillStyle = `rgba(241,239,235,${fadeIn})`; g.fillRect(0, 0, W, H); }
 }
+
+// events for the soundtrack
+ROUTES.forEach((r, ci) => {
+  EVENTS.push([r.hops[0][0], "drop", ci]);
+  r.hops.forEach(([t, pi, text], k) => {
+    if (k > 0) EVENTS.push([t - 0.5, "throw", ci]);
+    if (text) { const p = PEOPLE[pi]; EVENTS.push([t + 0.1, "say", { id: `r${ci}h${k}`, text, voice: p.voice, pitch: p.pitch, main: !!r.main }]); }
+  });
+  EVENTS.push([r.lead - 0.5, "throw", ci]); EVENTS.push([r.lead, "land", ci]);
+});
+RAIN.forEach((t, k) => EVENTS.push([t + 0.4, "land", k]));
+EVENTS.push([7.75, "sigh", 0.6]); EVENTS.push([T_SLUMP, "sigh", 1]);
+CARDS.forEach((c, k) => EVENTS.push([T_CASES + k * 0.12 + 1.3, "case", k]));
+for (let k = 0; k < 20; k++) EVENTS.push([20.6 + k * 0.4 + (k % 3 === 2 ? 1.3 : 0.05), "mail", k]);
+window.EVENTS = EVENTS.sort((a, b) => a[0] - b[0]);
+window.TIMES = { T_SLUMP, T_FREEZE, T_INHALE, T_INHALE_END, T_PUSH0, T_SCREEN, T_UNFOLD0, T_UNFOLD1, T_CASES, T_TITLE, T_LEAK, VO: CAPTIONS.map(c => c[0]) };
 window.render = render;
 window.setCaptions = v => { SHOW_CAPTIONS = v; };
 window.ready = Promise.all([document.fonts.load("700 50px Sofia"), document.fonts.load("800 30px SofiaCond")]);

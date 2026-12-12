@@ -4,7 +4,8 @@
   "description": "Renders the 30-second opening of the Atem pitch video",
   "scripts": {
     "stills": "node render.js stills 3,9,13.5,17.2,19.6,22,27",
-    "video": "node render.js video out/atem-opening_captions_scratch-voice.mp4 1 mix_vo.wav && node render.js video out/atem-opening_clean_music-only.mp4 0 mix_bed.wav"
+    "events": "node render.js events",
+    "video": "node render.js video out/atem-opening_captions_scratch-voice.mp4 1 mix_vo.wav && node render.js video out/atem-opening_no-narrator.mp4 0 mix_bed.wav"
   },
   "dependencies": {
     "@fontsource-variable/sofia-sans": "^5.3.1",

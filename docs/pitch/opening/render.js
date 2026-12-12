@@ -18,7 +18,10 @@ const SCENE = process.env.SCENE || "scene.html";
   await page.goto("file:///" + path.resolve(__dirname, SCENE).replace(/\\/g, "/"));
   await page.evaluate(() => window.ready);
 
-  if (mode === "stills") {
+  if (mode === "events") {
+    const ev = await page.evaluate(() => ({ events: window.EVENTS, times: window.TIMES }));
+    fs.writeFileSync(path.join(__dirname, "events.json"), JSON.stringify(ev));
+  } else if (mode === "stills") {
     fs.mkdirSync(path.join(__dirname, "stills"), { recursive: true });
     for (const t of a1.split(",").map(Number)) {
       await page.evaluate(t => window.render(t), t);
