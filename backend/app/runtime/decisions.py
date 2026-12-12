@@ -539,6 +539,7 @@ def record(*, agent_id: str, approval_id: int, option: str, email_id: int, quote
             a.options = [{**o, "price_ceiling": price_ceiling} if o["key"] == chosen else o for o in a.options]
         a.status, a.chosen, a.answer = status, chosen, quote.strip()
         a.decided_by, a.decision_email_id, a.decided_at = m.from_address, email_id, now()
+        stale_drafts(s, a)
         c = s.get(Case, a.case_id)
         if status == "decided":
             act = next(o for o in a.options if o["key"] == chosen)
@@ -569,6 +570,31 @@ def record(*, agent_id: str, approval_id: int, option: str, email_id: int, quote
     return f"recorded: {a.decider_name} chose {chosen}. Case #{case_id} is decided; carry it out now."
 
 
+def stale_drafts(s, a: Approval) -> list[int]:
+    """Once a request is answered, held mail that still asks its decider about it (a chaser on its thread, a
+    question to the same person on the case) is withdrawn, so nobody approves it by mistake later."""
+    from sqlalchemy import or_
+
+    from app.mail.models import MailDraft
+    if a.decider_address and a.case_id:
+        conds = [(MailDraft.case_id == a.case_id) & (MailDraft.to_address == a.decider_address)]
+    else:
+        conds = []
+    if a.mail_thread_id:
+        conds.append(MailDraft.thread_id == a.mail_thread_id)
+    if not conds:
+        return []
+    out = []
+    for d in s.scalars(select(MailDraft).where(MailDraft.status == "pending", or_(*conds))):
+        d.status, d.decided_by, d.decided_at = "withdrawn", "system", now()
+        d.note = f"decision request #{a.id} was answered ({a.status} {a.chosen}); this mail asked about it"
+        out.append(d.id)
+    for did in out:
+        events.emit("email.draft_decided", agent_id=a.requested_by, customer_id=a.customer_id, draft_id=did,
+                    status="withdrawn", by="system", case_id=a.case_id)
+    return out
+
+
 def decide_by_human(approval_id: int, option: str | None, answer: str, by: str = "human") -> dict:
     """A person on the customer's side decides in the case panel (D-054), with the same effect on the case as a
     recorded mail reply. Returns what the owner is told."""
@@ -582,6 +608,7 @@ def decide_by_human(approval_id: int, option: str | None, answer: str, by: str =
         if keys and option not in keys:
             raise ToolError(f"option must be one of {keys}")
         a.status, a.chosen, a.answer, a.decided_by, a.decided_at = "decided", option or "", answer.strip(), by, now()
+        stale_drafts(s, a)
         act = next((o for o in a.options or [] if o["key"] == option), {"action": answer})
         c = s.get(Case, a.case_id) if a.case_id else None
         if c is not None and c.stage != "closed":

@@ -799,6 +799,9 @@ DEFAULT false`); an offer is never covered. In `decisions._request` a grant on t
 address, the asking agent or the customer short-cuts the request: an `Approval` with `channel = 'auto'` is decided on
 the recommendation by `decide_by_human(..., by="grant:<id>")` (no `decision_agreement` score), and the agent gets the
 carry-out instruction as the tool result. Decision items in needs-you carry `trust` like drafts.
+When a request is decided (panel, grant or recorded reply), `decisions.stale_drafts` withdraws held drafts on its
+thread or to its decider on the same case (`status = 'withdrawn'`, `decided_by = 'system'`): a chaser must not be
+approved after the answer came.
 
 Events: `policy.updated`, `feedback.recorded`, `approval.forwarded`, `case.hinted`; `email.draft_decided` carries
 `edited`, `reason`, `case_id`; `approval.requested` carries `channel`.

@@ -243,3 +243,18 @@ async def test_under_a_grant_the_agent_decides_itself(hitl):
         assert (a.status, a.channel, a.chosen) == ("decided", "auto", "A")
     assert case(cid).stage == "decided" and fake.sent == []
     assert inbox.needs_you(case_id=cid) == []
+
+
+async def test_a_decided_request_withdraws_held_mail_that_still_asks_about_it(hitl):
+    agent, fake = hitl
+    cid = await open_case(agent)
+    await call("request_decision", ctx(agent), case_id=cid, due_at=in_hours(2), **DECISION)
+    with session() as s:
+        a = s.scalars(select(Approval)).one()
+        s.add(MailDraft(op="send", intent="question", agent_id=agent.id, customer_id="testco",
+                        to_address=a.decider_address, party_kind="customer", party_key="testco", case_id=cid,
+                        subject="A or B?", body="please confirm", text="please confirm"))
+    decisions.decide_by_human(a.id, "A", "")
+    with session() as s:
+        assert [d.status for d in s.scalars(select(MailDraft).where(MailDraft.case_id == cid))] == ["withdrawn"]
+    assert inbox.needs_you(case_id=cid) == []

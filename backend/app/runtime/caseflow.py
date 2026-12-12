@@ -341,7 +341,8 @@ def build(case_id: int) -> dict | None:
     for d in drafts:
         if d.decided_at:
             ok = d.status == "approved"
-            verb = "Edited and sent" if ok and d.edited else "Approved" if ok else "Stopped"
+            verb = ("Edited and sent" if ok and d.edited else "Approved" if ok
+                    else "Withdrawn: the decision came first" if d.status == "withdrawn" else "Stopped")
             why = (d.reason or "").replace("_", " ")
             body = d.body or ""
             if d.edited:  # D-054: what the agent wrote against what the person sent
