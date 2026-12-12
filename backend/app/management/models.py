@@ -98,3 +98,20 @@ class ChangeAttempt(Base):
     measured_before: Mapped[dict] = mapped_column(Json, default=dict)
     made_by: Mapped[str] = mapped_column(String(64), default="system")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class RolePlaybook(Base):
+    """What a role has learned (D-067): working rules the overseer adopted after an experiment showed they help.
+    Shared by every agent of the role, new hires included, and kept apart from the role template, so a template
+    sync never overwrites it. Versions are never edited; the newest active one is in force."""
+
+    __tablename__ = "role_playbooks"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    role: Mapped[str] = mapped_column(String(64), index=True)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    text: Mapped[str] = mapped_column(Text, default="")
+    reason: Mapped[str] = mapped_column(Text, default="")
+    experiment_id: Mapped[int | None] = mapped_column(Integer, nullable=True)  # the experiment that justified it
+    created_by: Mapped[str] = mapped_column(String(64), default="system")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    __table_args__ = (UniqueConstraint("role", "version", name="uq_role_playbook_version"),)

@@ -155,20 +155,30 @@ def check_not_an_agent(actor: str) -> None:
 
 
 def check_tested_before_change(actor: str, agent: Agent, changes: dict, measured: tuple[str, ...],
-                               hours: int = 48) -> None:
-    """D-037: the overseer changes a measured field only after run_experiment tried exactly that change."""
+                               hours: int = 48):
+    """D-037, D-067: the overseer changes a measured field only after run_experiment tried exactly that change and its
+    verdict, computed in code, was adopt. Returns that experiment record (None when no check applies)."""
     with session() as s:
         role = s.scalar(select(Agent.role).where(Agent.id == actor))
     if role != "overseer":
-        return
+        return None
     wanted = {k: v for k, v in changes.items() if k in measured and v != getattr(agent, k, None)}
     if not wanted:
-        return
+        return None
     from app.core.models import now as _now
     from app.management.models import ExperimentRecord
     with session() as s:
         recs = list(s.scalars(select(ExperimentRecord).where(ExperimentRecord.agent_id == agent.id,
-                                                             ExperimentRecord.created_at > _now() - timedelta(hours=hours))))
-    if not any(all(r.candidate.get(k) == v for k, v in wanted.items()) for r in recs):
+                                                             ExperimentRecord.created_at > _now() - timedelta(hours=hours))
+                              .order_by(ExperimentRecord.id.desc())))
+    same = [r for r in recs if all(r.candidate.get(k) == v for k, v in wanted.items())]
+    if not same:
         raise ToolError(f"Run run_experiment with exactly these changes for {agent.id} first ({sorted(wanted)}); change "
-                        "only if it moved the metric you named beyond its noise.")
+                        "only when its verdict is adopt.")
+    adopted = next((r for r in same if ((r.result or {}).get("verdict") or {}).get("verdict") == "adopt"), None)
+    if adopted is None:
+        last = (same[0].result or {}).get("verdict") or {}
+        raise ToolError(f"The experiment on exactly this change (#{same[0].id}) did not say adopt: "
+                        f"{last.get('verdict', 'no verdict')}, {'; '.join(last.get('reasons', []))[:400]}. "
+                        "Change only after an adopt.")
+    return adopted

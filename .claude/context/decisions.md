@@ -707,3 +707,22 @@ D-066 follow-up (22:10): the idle guard (scheduler.guard_idle_cases) pushed ever
 30 minutes, which overwrote the supplier or customer date the owner had just chosen (#26, 51, 52, 55 set Monday and
 were back at 22:3x). A chosen next look beyond the 30-minute push is now a decision, not an idle wake: kept, not
 counted.
+
+## D-067: Experiments end in a verdict computed in code; roles learn through playbooks
+
+User, Sat 12 Dec ~22:00 ("deneylerin neden uygulanmadığını bul ... yönetici system prompt yeniden yazıyor'u da yapsak
+iyi olabilir çünkü agentların öğrenip gelişmesini istiyoruz"). Found: the overseer ran 5 experiments (all "junior tier",
+93 % cheaper each time) and adopted none, rightly: the quality scores rested on n = 1 or 2, because replayed old turns
+mostly write no mail (the world has moved on), mutating tools were skipped in dry run so the production mail checker
+never ran, and there was no verdict, only numbers. A rewritten system prompt would have been overwritten by the next
+template sync. Built (contract in `docs/architecture.md`, "Experiments that decide, and role playbooks"):
+- Experiments work the agent's open cases now, once per arm from the same state (idea from experience_ab, D-064),
+  as Langfuse dataset `agent-cases/<agent>`; mail is rehearsed through every guard and the real gate, nothing sent
+  or stored (`autonomy.REHEARSAL`); new scores `wrote_mail`, `mail_gate_pass`.
+- `experiments.verdict`: adopt / reject / inconclusive / confirm_on_holdout from code checks, the mail gate and
+  calibrated judges only, with a noise margin and n ≥ 5. update_agent accepts a measured change only after an adopt.
+- Role playbooks (`role_playbooks`): learned rules per role, after the template prompt, kept across template syncs,
+  inherited by new hires; tested and adopted only through the loop; refused when they name a case, order, amount,
+  address, identifier or a known person, supplier, customer or agent (D-063, hard rule 2).
+Not live yet: needs the user's word to commit and restart the API. First real run was stopped: the OpenAI account
+answered 429 "account is not active" (billing) at 22:23.

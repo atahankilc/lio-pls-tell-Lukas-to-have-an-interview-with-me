@@ -110,6 +110,20 @@ def update_agent(agent_id: str, changes: dict, by: str = "system", reason: str =
     return a
 
 
+def bump_version(agent_id: str, by: str = "system", reason: str = "") -> int | None:
+    """A new config version without a field change: something the agent runs with changed outside its row (its
+    role's playbook, D-067), so work before and after stays comparable per version."""
+    with session() as s:
+        a = s.get(Agent, agent_id)
+        if a is None:
+            return None
+        a.version += 1
+        s.add(AgentVersion(agent_id=a.id, version=a.version, snapshot=snapshot(a), reason=reason, changed_by=by))
+        version = a.version
+    events.emit("agent.updated", agent_id=agent_id, by=by, version=version, changes={}, reason=reason)
+    return version
+
+
 def fire_agent(agent_id: str, by: str = "system", reason: str = "") -> None:
     with session() as s:
         a = s.get(Agent, agent_id)

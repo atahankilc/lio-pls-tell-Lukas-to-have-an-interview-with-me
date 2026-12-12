@@ -20,7 +20,7 @@ from app.core.models import Agent, AgentVersion, now
 from app.core.tools import ToolContext, ToolError, all_tools, tool
 from app.management import changes as change_log
 from app.management import evaluators as evals
-from app.management import experiments, guardrails, judgements, performance
+from app.management import experiments, guardrails, judgements, performance, playbooks
 from app.management.models import Review
 from app.runtime import registry
 from app.runtime.registry import AgentSpec
@@ -29,7 +29,7 @@ from app.runtime.tools_builtin import BASE_TOOLS
 MANAGEMENT_TOOLS = [
     "team_performance", "agent_performance", "compare_versions", "budget_status", "list_team", "hire_agent",
     "update_agent", "fire_agent", "list_available_tools", "list_evaluators", "create_evaluator", "update_evaluator",
-    "run_evaluators", "build_dataset", "run_experiment", "record_review", "change_history",
+    "run_evaluators", "build_dataset", "run_experiment", "record_review", "change_history", "role_playbook",
 ]
 MEASURED_FIELDS = ("system_prompt", "tier", "model", "effort", "max_steps")  # changes whose effect needs time to show
 
@@ -217,8 +217,10 @@ async def hire_agent(ctx: ToolContext, args: HireArgs) -> str:
 
 class UpdateAgentArgs(BaseModel):
     agent_id: str
-    changes: dict = Field(description='Fields to change, e.g. {"tier": "junior"} or {"system_prompt": "<full new prompt>"}. '
-                                      "Allowed: name, title, role, system_prompt, tier, model, effort, tools, duties, scope, "
+    changes: dict = Field(description='Fields to change, e.g. {"tier": "junior"} or {"playbook": "<the role\'s full new '
+                                      'playbook>"}. A playbook applies to every agent of this agent\'s role and goes '
+                                      "alone, without other fields. "
+                                      "Allowed: name, title, role, system_prompt, playbook, tier, model, effort, tools, duties, scope, "
                                       'manager_id, appearance, max_steps (steps per turn, 8 to 40; null = the tier '
                                       'default), status ("active" | "paused")')
     reason: str = Field(description="Why, citing the numbers that led to it")
@@ -244,6 +246,8 @@ async def update_agent(ctx: ToolContext, args: UpdateAgentArgs) -> str:
         raise ToolError(f"{a.id} was fired; hire a new agent instead.")
     if not args.changes:
         raise ToolError("No changes given.")
+    if "playbook" in args.changes:
+        return await _adopt_playbook(ctx, a, args, reason, expected)
     guardrails.check_self_change(ctx.agent_id, a, args.changes)
     guardrails.check_mail_autonomy(ctx.agent_id, a, args.changes)
     if any(k in args.changes and args.changes[k] != getattr(a, k) for k in MEASURED_FIELDS):
@@ -270,6 +274,50 @@ async def update_agent(ctx: ToolContext, args: UpdateAgentArgs) -> str:
     return (f"{a.id} is now version {updated.version} ({', '.join(sorted(args.changes))} changed). Before: {measured}. "
             f"Your prediction is recorded: {expected!r}. Check it later with agent_performance({a.id}) or "
             f"compare_versions({a.id}, {before}, {updated.version})." + await _earlier_attempts(args.problem, a.id))
+
+
+async def _adopt_playbook(ctx: ToolContext, a: Agent, args: "UpdateAgentArgs", reason: str, expected: str) -> str:
+    """A new playbook for the agent's role (D-067), only after an experiment on exactly this text said adopt."""
+    if len(args.changes) > 1:
+        raise ToolError("Change the playbook alone; other fields go in a separate update_agent.")
+    text = str(args.changes["playbook"] or "").strip()
+    with session() as s:
+        actor_role = s.scalar(select(Agent.role).where(Agent.id == ctx.agent_id))
+    if actor_role == a.role:
+        raise ToolError("Nobody changes the playbook of their own role.")
+    if text == playbooks.text_of(a.role):
+        return f"Nothing changed: the {a.role} playbook already reads like this."
+    record = guardrails.check_tested_before_change(ctx.agent_id, a, {"playbook": text}, ("playbook",))
+    before = a.version
+    snap = await _snapshot(a.id)
+    old = playbooks.current(a.role)
+    try:
+        row = await asyncio.to_thread(playbooks.adopt, a.role, text, by=ctx.agent_id, reason=reason,
+                                      experiment_id=record.id if record else None)
+    except ValueError as e:
+        raise ToolError(str(e)) from e
+    after = _agent(a.id).version
+    change_log.record(agent_id=a.id, kind="playbook", by=ctx.agent_id, reason=reason, expected_effect=expected,
+                      from_version=before, to_version=after,
+                      changes={"playbook": [f"{a.role} v{old.version}" if old else None, f"{a.role} v{row.version}"]},
+                      problem=args.problem, expected_metric=args.expected_metric,
+                      expected_direction=args.expected_direction, measured_before=snap or {})
+    return (f"The {a.role} playbook is now version {row.version}; every active {a.role} runs with it from its next turn "
+            f"and new hires get it. {a.id} is now version {after}. Your prediction is recorded: {expected!r}. Check it "
+            f"later with compare_versions({a.id}, {before}, {after}).")
+
+
+class RolePlaybookArgs(BaseModel):
+    role: str = Field(description="The role, e.g. case_owner or account_lead")
+
+
+@tool("role_playbook", "The rules a role has learned so far (its playbook) and the earlier versions with why each was "
+      "adopted. Read it before you write a candidate playbook: the candidate replaces the whole text.", RolePlaybookArgs)
+async def role_playbook(ctx: ToolContext, args: RolePlaybookArgs) -> str:
+    rows = await asyncio.to_thread(playbooks.history, args.role, 5)
+    if not rows:
+        return _json({"role": args.role, "current": None, "note": "This role has no playbook yet."})
+    return _json({"role": args.role, "current": rows[0], "earlier": rows[1:]})
 
 
 class FireAgentArgs(BaseModel):
@@ -390,27 +438,40 @@ async def build_dataset(ctx: ToolContext, args: BuildDatasetArgs) -> str:
 
 class RunExperimentArgs(BaseModel):
     agent_id: str
-    candidate_changes: dict = Field(description='The config to try, e.g. {"tier": "junior"} or {"system_prompt": "<full '
-                                                'new prompt>"}. Allowed: system_prompt, tier, model, effort, tools, scope')
+    candidate_changes: dict = Field(description='The config to try, e.g. {"tier": "junior"} or {"playbook": "<the '
+                                                'role\'s whole playbook as it would read>"}. Allowed: playbook, tier, model, '
+                                                "effort, tools, scope, system_prompt. Prefer playbook over system_prompt: "
+                                                "the prompt is re-synced from the role template on restart.")
     dataset: str | None = Field(default=None, description="Langfuse dataset name; default is the agent's own")
     limit: int = Field(default=10, ge=1, le=25, description="Items to replay. Each is replayed twice (live and candidate)")
     include_baseline: bool = Field(default=True, description="Also replay with the live config, for a fair comparison")
     split: str = Field(default="all", description='Which items: "all", or one of two fixed halves, "dev" and "holdout". '
-                                                  "When you rewrite a prompt after looking at failures, tune it on dev and "
+                                                  "When you write a playbook after looking at failures, tune it on dev and "
                                                   "confirm it once on holdout, which the tuning never saw.")
+    source: Literal["open_cases", "past_turns"] = Field(
+        default="open_cases", description="open_cases: the agent takes the next step on each of its open cases now, "
+        "once per arm from the same state, with mail rehearsed through the real checks (default). past_turns: replay "
+        "old inputs (the world has moved on since; mostly writes nothing).")
+    target_metric: str | None = Field(
+        default=None, description="The one metric this change should improve, e.g. mail_gate_pass or a code check. "
+        "Not needed for a tier, model or effort change, which is tested for cost at equal quality. Required for a "
+        "playbook or prompt change, else the verdict stays inconclusive.")
 
 
-@tool("run_experiment", "Try a config change before making it: replay real past inputs of an agent with its live "
-      "config and with your candidate, without touching the live agent or the outside world, score both with the "
-      "evaluators and get cost and quality side by side. The result lists the items used and flags those an earlier "
-      "experiment already replayed. This costs model calls for every item, twice; keep the limit small.", RunExperimentArgs, mutating=True)
+@tool("run_experiment", "Try a config change before making it: the agent works its open cases (or replays past inputs) "
+      "once with its live config and once with your candidate, without touching the live agent or the outside world. "
+      "Both are scored with the same evaluators; mail is rehearsed through the production checks without sending. "
+      "The result carries a verdict computed in code (adopt, reject, inconclusive, confirm_on_holdout) with the "
+      "reasons; update_agent accepts the change only after an adopt. Costs model calls for every item, twice.",
+      RunExperimentArgs, mutating=True)
 async def run_experiment(ctx: ToolContext, args: RunExperimentArgs) -> str:
     _agent(args.agent_id)
     ctx.set_state(activity=f"Testing a config change for {args.agent_id}")
     try:
         result = await experiments.run_experiment(args.agent_id, args.candidate_changes, args.dataset, limit=args.limit,
                                                   include_baseline=args.include_baseline, by=ctx.agent_id,
-                                                  split=args.split)
+                                                  split=args.split, source=args.source,
+                                                  target_metric=args.target_metric)
     except ValueError as e:
         raise ToolError(str(e)) from e
     return _json(result)

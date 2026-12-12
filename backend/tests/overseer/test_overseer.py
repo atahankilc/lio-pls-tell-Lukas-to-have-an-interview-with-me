@@ -113,6 +113,12 @@ def test_agents_may_not_touch_evals_and_the_overseer_tests_first(clean_db):
     with pytest.raises(ToolError, match="run_experiment"):
         guardrails.check_tested_before_change("overseer", lead, {"tier": "senior"}, ("tier",))
     from app.management.models import ExperimentRecord
+    with session() as s:  # an experiment that did not say adopt does not allow the change (D-067)
+        s.add(ExperimentRecord(agent_id=lead.id, candidate={"tier": "senior"},
+                               result={"verdict": {"verdict": "inconclusive", "reasons": ["n=1"]}}))
+    with pytest.raises(ToolError, match="did not say adopt"):
+        guardrails.check_tested_before_change("overseer", lead, {"tier": "senior"}, ("tier",))
     with session() as s:
-        s.add(ExperimentRecord(agent_id=lead.id, candidate={"tier": "senior"}))
-    guardrails.check_tested_before_change("overseer", lead, {"tier": "senior"}, ("tier",))
+        s.add(ExperimentRecord(agent_id=lead.id, candidate={"tier": "senior"},
+                               result={"verdict": {"verdict": "adopt", "reasons": []}}))
+    assert guardrails.check_tested_before_change("overseer", lead, {"tier": "senior"}, ("tier",)) is not None

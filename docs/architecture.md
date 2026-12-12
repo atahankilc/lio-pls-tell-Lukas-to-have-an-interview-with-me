@@ -576,7 +576,7 @@ seeded. The overseer is the one role that watches the whole company and changes 
 |---|---|---|
 | See | `team_performance`, `agent_performance`, `compare_versions`, `budget_status`, `list_team`, `change_history`, new `company_load` (open and due cases per owner, oldest due, cases without step progress), funnel and eval status (read) | Read-only |
 | Staff | `hire_agent` **from a template only** (`case_owner`, scope = customer + supplier), new `reassign_cases` (move a supplier's open cases with their threads to an owner), `fire_agent` (open cases go back to the account lead) | Guardrails in code: headcount cap, cool-down, budget, reason that cites numbers |
-| Improve | `build_dataset`, `run_experiment`, `update_agent` | Only through the forced loop below |
+| Improve | `build_dataset`, `run_experiment`, `update_agent`, `role_playbook` | Only through the forced loop below; verdict and playbooks in "Experiments that decide" (D-067) |
 | **Not** | `create_evaluator`, `update_evaluator`, `run_evaluators`, gold sets, calibration, datasets of the judges | D-033: the overseer monitors the evals and may not change them. Removed from its tool list and refused in code for its role |
 
 ### When it wakes (code decides, not the model)
@@ -623,6 +623,49 @@ the company. Shown in `GET /api/evals/status` under `overseer`.
    overseer changes a measured field of an agent only after `run_experiment` tried exactly that change
    in the last 48 h. Not yet enforced: that the experiment moved the metric beyond its noise (the
    overseer must say so in its reason).
+
+### Experiments that decide, and role playbooks (D-067)
+
+Why: by 12 Dec the overseer had run five experiments (all "junior tier") and adopted none, each time for
+the right reason: the quality scores rested on one or two mails. Replaying old turns mostly writes
+nothing (the world has moved on, their mail is already out), mutating tools were skipped in dry run so
+the production mail checker never ran, and there was no verdict, only numbers for the model to weigh.
+And a prompt it rewrote would have been overwritten by the next template sync.
+
+- **Items: the agent's open cases, now** (`run_experiment(source="open_cases")`, default; falls back to
+  past turns when the agent owns none). Each open case becomes a Langfuse dataset item in
+  `agent-cases/<agent_id>` (one per case and hour) with the prompt "take the next step on case #N; if it
+  is a mail, write it now". Both arms start from the same state of the world. Dev/holdout split by case.
+- **Mail is rehearsed, not skipped.** In a dry run `send_email` and `reply_email` run every guard and the
+  gate (`autonomy.gate`, checker included); `autonomy.REHEARSAL` (a contextvar) makes the gate append
+  its outcome to a list instead of `mail_checks`/production scores, and the mail service returns a
+  `Rehearsal` right after the gate: nothing is stored, held or sent. The cool-down guard is skipped (a
+  replay sees today's threads). Other mutating tools stay skipped.
+- **Experiment-only scores**: `wrote_mail` (did the agent write on this case) and `mail_gate_pass`
+  (share of its mails the production gate let through), next to the registry's code checks and judges.
+- **Verdict in code** (`experiments.verdict`): deciding measures are code checks, `mail_gate_pass` (it
+  is what stops mail in production) and judges that passed calibration; uncalibrated judges are shown,
+  never decisive. Noise margin per measure: 95 % normal approximation of the difference, at least 0.1;
+  a measure counts only with n ≥ `MIN_SAMPLE_FOR_COMPARISON` (5) in both arms.
+  - `reject`: fewer replays ok, any deciding measure worse beyond noise, or it writes mail on fewer
+    cases (does less of the work).
+  - `inconclusive`: no quality measure besides `no_tool_errors` reached the floor, or no target.
+  - tier/model/effort change: `adopt` when cost per turn ≤ 0.85× with quality held.
+  - playbook/prompt change: needs `target_metric`; better beyond noise on `dev` → `confirm_on_holdout`;
+    on `holdout` → `adopt`.
+- **The guard** (`check_tested_before_change`) now accepts a measured change only after an experiment on
+  exactly that change in the last 48 h whose verdict was `adopt`.
+- **Role playbooks** (`app/management/playbooks.py`, table `role_playbooks`, versions never edited): the
+  working rules a role learned, shown to every agent of the role right after its template prompt
+  ("What this role has learned (playbook vN)"), new hires included. Template syncs touch only the
+  prompt. The overseer reads one with `role_playbook`, tests a whole replacement text as
+  `candidate_changes={"playbook": ...}` and adopts it with `update_agent(changes={"playbook": ...})`,
+  which bumps the config version of every active agent of the role (`registry.bump_version`) and records
+  a `ChangeAttempt` of kind `playbook`. Nobody changes their own role's playbook. A text is refused
+  (in the experiment and at adoption) when it names a case, request or order number, a long number, an
+  amount, an email address, a data identifier, or a person, agent, supplier or customer we know: a
+  lesson for the role holds for any customer (hard rule 2, D-063). At most 12 rules, 2,500 characters.
+- Event `playbook.adopted`; `experiment.completed` carries the verdict.
 
 ## Shortage Radar and Negotiator: step 6 (workstream I, D-043)
 

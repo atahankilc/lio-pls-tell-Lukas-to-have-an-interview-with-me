@@ -61,6 +61,8 @@ async def send_email(ctx: ToolContext, args: SendEmailArgs) -> str:
             **({"offer": args.offer.model_dump()} if args.offer else {}))
     except (service.MailRefused, MailProviderError) as e:
         raise ToolError(str(e)) from e
+    if isinstance(res, service.Rehearsal):
+        return res.message()
     if isinstance(res, MailDraft):
         return _queued(res)
     t, m = res
@@ -86,6 +88,8 @@ async def reply_email(ctx: ToolContext, args: ReplyEmailArgs) -> str:
                                         **({"offer": args.offer.model_dump()} if args.offer else {}))
     except (service.MailRefused, MailProviderError) as e:
         raise ToolError(str(e)) from e
+    if isinstance(res, service.Rehearsal):
+        return res.message()
     if isinstance(res, MailDraft):
         return _queued(res)
     t, m = res

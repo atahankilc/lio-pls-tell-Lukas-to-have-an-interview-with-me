@@ -46,6 +46,15 @@ class Refused(Exception):
     """The mail may not go out; the message says why and what to do instead."""
 
 
+# Rehearsal (D-067): inside a config experiment a mail tool runs every check, the checker included, but nothing is
+# sent, stored or scored on production. Set to a list; each check outcome is appended to it instead of `mail_checks`.
+REHEARSAL: contextvars.ContextVar[list | None] = contextvars.ContextVar("mail_rehearsal", default=None)
+
+
+def rehearsing() -> bool:
+    return REHEARSAL.get() is not None
+
+
 def policy_for(intent: str, customer_id: str | None) -> ActionPolicy | None:
     with session() as s:
         rows = list(s.scalars(select(ActionPolicy).where(ActionPolicy.intent == intent)))
@@ -235,6 +244,11 @@ def mandate_problem(case_id: int | None, offer: dict, body: str) -> str | None:
 
 
 def _record(**kw) -> None:
+    outcomes = REHEARSAL.get()
+    if outcomes is not None:
+        outcomes.append({k: kw.get(k) for k in ("stage", "verdict", "reasons", "intent", "tier", "checks",
+                                                "checker_version", "cost_usd")})
+        return
     with session() as s:
         row = MailCheck(**kw)
         s.add(row)

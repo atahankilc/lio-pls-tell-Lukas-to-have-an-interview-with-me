@@ -137,10 +137,27 @@ class TurnResult:
 
 def _config(a: Agent, override: dict | None) -> dict:
     cfg = {"system_prompt": a.system_prompt, "tier": a.tier, "model": a.model, "effort": a.effort,
-           "max_steps": a.max_steps, "tools": list(a.tools or []), "scope": dict(a.scope or {})}
+           "max_steps": a.max_steps, "tools": list(a.tools or []), "scope": dict(a.scope or {}),
+           "playbook": _playbook(a.role)}
     if override:
         cfg.update({k: v for k, v in override.items() if k in cfg})
     return cfg
+
+
+def _playbook(role: str | None) -> tuple[str, int | str]:
+    """The role's learned rules (D-067) and their version; ("", 0) when it has none."""
+    from app.management import playbooks
+    p = playbooks.current(role)
+    return (p.text, p.version) if p else ("", 0)
+
+
+def _playbook_section(cfg: dict) -> str:
+    from app.management import playbooks
+    pb = cfg.get("playbook")
+    if isinstance(pb, str):  # an experiment's candidate text
+        return playbooks.section(pb, "candidate")
+    text, version = pb or ("", 0)
+    return playbooks.section(text, version)
 
 
 def _identity(a: Agent, cfg: dict) -> str:
@@ -308,6 +325,9 @@ def _tool_trace(name: str, args: dict):
         yield sp
 
 
+REHEARSED_TOOLS = ("send_email", "reply_email")  # run for real in a dry run, up to the moment of sending
+
+
 async def _run_tool(ctx: ToolContext, name: str, args: dict, allowed: set[str]) -> tuple[bool, str]:
     spec = get_tool(name)
     if spec is None or name not in allowed:
@@ -316,8 +336,12 @@ async def _run_tool(ctx: ToolContext, name: str, args: dict, allowed: set[str]) 
         parsed = spec.args_model.model_validate(args or {})
     except Exception as e:
         return False, f"Invalid arguments for {name}: {e}"
+    rehearsal = None
     if ctx.dry_run and spec.mutating:
-        return True, f"(dry run) {name} was not executed; assume it succeeded."
+        if name not in REHEARSED_TOOLS:
+            return True, f"(dry run) {name} was not executed; assume it succeeded."
+        from app.runtime import autonomy
+        rehearsal = autonomy.REHEARSAL.set([])  # every check runs, the checker included; nothing is sent (D-067)
     try:
         out = await spec.fn(ctx, parsed)
     except ToolError as e:
@@ -325,6 +349,10 @@ async def _run_tool(ctx: ToolContext, name: str, args: dict, allowed: set[str]) 
     except Exception as e:
         log.exception("tool %s crashed", name)
         return False, f"{name} failed unexpectedly: {type(e).__name__}: {e}"
+    finally:
+        if rehearsal is not None:
+            from app.runtime import autonomy
+            autonomy.REHEARSAL.reset(rehearsal)
     text = out if isinstance(out, str) else json.dumps(out, default=str, ensure_ascii=False)
     if len(text) > MAX_TOOL_RESULT_CHARS:
         text = text[:MAX_TOOL_RESULT_CHARS] + f"\n[truncated, {len(text) - MAX_TOOL_RESULT_CHARS} more characters; narrow the request]"
@@ -371,7 +399,8 @@ async def run_turn(agent_id: str, trigger: str = "wake", *, messages: list[Messa
 
     tool_defs, missing = _tool_defs(cfg["tools"] + _manager_tools(agent_id))
     allowed = {t["name"] for t in tool_defs}
-    system = "\n\n".join(x for x in [cfg["system_prompt"].strip(), CHARTER, _identity(a, cfg)] if x)
+    system = "\n\n".join(x for x in [cfg["system_prompt"].strip(), _playbook_section(cfg), CHARTER, _identity(a, cfg)]
+                         if x)
     brief, context_refs = _briefing(cfg["scope"].get("customer"), [c for c in [case_id, *due_case_ids] if c])
     context = "\n\n".join(x for x in [brief, _recent_turns(agent_id), _objectives_brief(), _my_cases(agent_id, due_case_ids), new_text] if x)
     if missing:

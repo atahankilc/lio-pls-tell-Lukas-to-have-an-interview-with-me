@@ -39,6 +39,22 @@ _MAX_SCAN_BYTES = 5_000_000
 _SCAN_TTL = 300.0
 
 
+class Rehearsal:
+    """What a mail tool returns inside a config experiment (D-067): the mail passed every check, nothing was sent."""
+
+    def __init__(self, to: str, intent: str):
+        self.to, self.intent = to, intent
+
+    def message(self) -> str:
+        return (f"(rehearsal) the mail to {self.to} ({self.intent}) passed every check; in this replay nothing is sent. "
+                "Assume it went out.")
+
+
+def _rehearsing() -> bool:
+    from app.runtime import autonomy
+    return autonomy.rehearsing()
+
+
 class MailRefused(Exception):
     """A guard rail said no. The text is written for the agent."""
 
@@ -276,7 +292,7 @@ def check_case_party(case_id: int | None, party_kind: str, party_key: str) -> No
 
 def check_cooldown(address: str, thread_id: int | None = None) -> None:
     """No second mail to the same person (or in the same thread) within the cool-down unless they answered."""
-    if cfg.cooldown_seconds <= 0:
+    if cfg.cooldown_seconds <= 0 or _rehearsing():  # a replay sees today's threads, not the original moment
         return
     addr = norm_address(address)
     with session() as s:
@@ -536,6 +552,8 @@ async def send_email(*, agent_id: str, customer_id: str | None, to: str, subject
         await _gate(agent_id=agent_id, customer_id=customer_id, case_id=case_id, thread_id=None, intent=intent,
                     party_kind=party_kind, to_address=addr, to_name=to_name, subject=subject, body=body,
                     via_decision_request=via_decision_request, **({"offer": offer} if offer else {}))
+    if _rehearsing():
+        return Rehearsal(to_name.strip() or addr, intent)
     if not approved and held(intent, customer_id, offer=bool(offer), case_id=case_id, party_kind=party_kind,
                              party_key=slug(party_key).lower(), to_address=addr, agent_id=agent_id):
         check_no_pending_draft(addr)
@@ -608,6 +626,8 @@ async def reply_email(*, agent_id: str, thread_id: int, body: str, intent: str =
                     intent=intent, party_kind=t.kind, to_address=t.counterpart_address, to_name=t.counterpart_name,
                     subject=subject, body=body, thread_intent=t.intent if intent == "reply" else "",
                     thread_text=_thread_text(t.id), **({"offer": offer} if offer else {}))
+    if _rehearsing():
+        return Rehearsal(t.counterpart_name or t.counterpart_address, intent)
     if not approved and held(intent, t.customer_id, thread_intent=t.intent, offer=bool(offer),
                              case_id=case, party_kind=t.kind, party_key=(t.party_key or "").lower(),
                              to_address=t.counterpart_address, agent_id=agent_id):
