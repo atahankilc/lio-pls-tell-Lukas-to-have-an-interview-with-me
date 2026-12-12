@@ -30,7 +30,7 @@ function recent(upTo: number, s: WorldState): Item[] {
   return out;
 }
 
-export function NewsBar({ state, onOpen, log, onLog }: { state: WorldState; onOpen: (t: WorldTarget) => void; log: boolean; onLog: () => void }) {
+export function NewsBar({ state, onOpen }: { state: WorldState; onOpen: (t: WorldTarget) => void }) {
   const [items, setItems] = useState<Item[]>([]);
 
   useEffect(
@@ -57,7 +57,14 @@ export function NewsBar({ state, onOpen, log, onLog }: { state: WorldState; onOp
   const shown = items.filter((x) => x.eventId <= upTo);
   return (
     <div className="newsbar" aria-live="polite" aria-label="What the agents did, newest first">
-      <ol className="news">
+      <ol
+        className="news"
+        onWheel={(e) => {
+          // the bar holds the last 40 lines; the wheel scrolls back through them
+          const el = e.currentTarget;
+          el.scrollLeft += Math.abs(e.deltaY) > Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+        }}
+      >
         {shown.length === 0 && <li className="news-item quiet">{standing(state)}</li>}
         {shown.map((x, i) => (
           <li key={`${x.eventId}-${x.id}`} className={`news-item tone-${x.tone}${i === 0 ? " fresh" : ""}${x.weight >= 4 ? " big" : ""}`}>
@@ -72,9 +79,6 @@ export function NewsBar({ state, onOpen, log, onLog }: { state: WorldState; onOp
           </li>
         ))}
       </ol>
-      <button className={`news-log${log ? " on" : ""}`} onClick={onLog} aria-pressed={log} title="Show the list of recent events">
-        Log
-      </button>
     </div>
   );
 }

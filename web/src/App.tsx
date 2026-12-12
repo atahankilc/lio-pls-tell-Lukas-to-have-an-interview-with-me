@@ -12,7 +12,7 @@ import { CaseFlowView } from "./ui/CaseFlow";
 import { NeedsYouPanel, useNeedsYou } from "./ui/YourTurn";
 import "./ui/caseflow.css";
 import { NewsBar } from "./ui/NewsBar";
-import { clock, usd } from "./ui/describe";
+import { usd } from "./ui/describe";
 
 /* The HUD lives on the left: a dock along the edge, panels open next to it at full height, and the world
    slides right to keep everything in view. */
@@ -33,7 +33,6 @@ export function App() {
   const selected = panel?.kind === "agent" ? panel.id : null;
   const setSelected = useCallback((id: string | null) => setPanel(id ? { kind: "agent", id } : null), []);
   const [auto, setAuto] = useState(true);
-  const [log, setLog] = useState(false);
   const openTarget = useCallback((t: WorldTarget) => {
     if (t.kind === "agent") setPanel({ kind: "agent", id: t.id });
     else if (t.kind === "story") setPanel({ kind: "story", caseId: t.caseId });
@@ -144,9 +143,8 @@ export function App() {
     <div className={`app${panel ? " with-panel" : ""}`} style={{ "--inset": `${inset}px`, "--dock-w": `${DOCK_W}px`, "--panel-w": `${PANEL_W}px`, "--story-w": `${storyW}px` } as CSSProperties}>
       <div className="world" ref={host} />
       <Waybill s={snap.state} />
-      {log && <Feed s={snap.state} onPick={setSelected} />}
       {panel?.kind === "story" && <CaseFlowView key={panel.caseId} caseId={panel.caseId} state={snap.state} onOpen={setPanel} onClose={close} />}
-      {snap.ready && panel?.kind !== "story" && <NewsBar state={snap.state} onOpen={openTarget} log={log} onLog={() => setLog((v) => !v)} />}
+      {snap.ready && panel?.kind !== "story" && <NewsBar state={snap.state} onOpen={openTarget} />}
       <Dock snap={snap} auto={auto} panel={panel} onPanel={setPanel} onRecenter={() => world.current?.recenter()} waiting={needsYou?.total ?? 0} />
       <Timeline snap={snap} />
       <Quiet snap={snap} />
@@ -207,36 +205,6 @@ function Waybill({ s }: { s: WorldState }) {
           </dd>
         </div>
       </dl>
-    </section>
-  );
-}
-
-function Feed({ s, onPick }: { s: WorldState; onPick: (id: string) => void }) {
-  const items = s.feed.slice(-7).reverse();
-  if (!items.length) return null;
-  return (
-    <section className="label feed" aria-label="Latest events">
-      <ol>
-        {items.map((f, i) => {
-          const can = f.agentId && s.agents[f.agentId];
-          const body = (
-            <>
-              <time>{clock(f.ts)}</time>
-              <span className={`verb tone-${f.tone}`}>{f.verb}</span>
-              <span className="text">{f.text}</span>
-            </>
-          );
-          return (
-            <li key={f.id} className={i === 0 ? "new" : ""}>
-              {can ? (
-                <button onClick={() => onPick(f.agentId!)}>{body}</button>
-              ) : (
-                <div className="line">{body}</div>
-              )}
-            </li>
-          );
-        })}
-      </ol>
     </section>
   );
 }
