@@ -409,3 +409,16 @@ negotiation mandate is a structured price ceiling on the chosen decision option,
 on the mail, and a hard check in code refuses an offer above the ceiling; (4) Shortage Radar
 (`stockout_projection`) first, then Negotiator. Part 2 touches `runtime/autonomy.py` and
 `runtime/decisions.py` only after the main session's checker-v6 work, by agreement.
+
+## D-044: Decision options are outcomes (Sat 12 Dec; user)
+Reason: of 39 decided cases, few closed. Agents put "wait / keep collecting evidence / review again on a date"
+to the decider, the decider picked it, and nothing followed (most decided cases had no supplier mail after
+the decision). User: "evet uygula, sonra canlıya al". Now every option in `request_decision` names a
+resolution of the case's type (`resolution`), refused in code otherwise; a later look is the agent's own
+schedule. After the reply the agent carries the option out in the same turn and closes with that
+resolution once its proof exists. Negotiation options: hold = `rejected_contract_held`, up to a ceiling =
+`negotiated`, accept = `accepted_per_clause`. Commits 6c0b8a4, e60d647.
+Also live on the same day, without a new decision: Negotiator part 2 (098fc40, D-043), plan-horizon
+wording and `max_days_past_plan` 14 for `stockout_projection` (e5b0b70; user confirmed 14), calibration
+status reads held-out runs only (a99817c), hired case owners follow their role template on startup
+(9361c88; before this the Negotiator template never reached the four live owners).

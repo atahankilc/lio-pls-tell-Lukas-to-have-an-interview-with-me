@@ -1,6 +1,6 @@
 # Project state
 
-_Last updated: Sat 12 Dec 2026, 09:00. Update this file whenever the state changes._
+_Last updated: Sat 12 Dec 2026, ~17:30 CET. Update this file whenever the state changes._
 
 ## Phase
 
@@ -8,6 +8,36 @@ _Last updated: Sat 12 Dec 2026, 09:00. Update this file whenever the state chang
 built, tested (202 tests) and pushed to GitHub (`main`). The user decided to keep going overnight. API runs on :8000 with the clock on.
 Spend so far (OpenAI): about USD 11 by the company (turns table) plus about USD 7 in
 benchmark runs (separate databases, not in the turns table; C's reports).
+
+## Now (Sat 12 Dec, ~17:30 CET): read this first
+
+- Live company: DB `company_v2`, API on :8000 started by the main session with
+  `MAIL_PROVIDER=resend MAIL_DAILY_CAP=100000 MAIL_PROVIDER_DAILY_QUOTA=1500 MAIL_DRY_RUN=0 MAIL_REQUIRE_APPROVAL=0
+  EVAL_INTERVAL_SECONDS=0`, log in the session scratchpad. Restart = `POST /api/runtime/pause`, wait until
+  `busy` is empty, stop uvicorn, start it again with the same env, `POST /api/runtime/resume`. Schema changes
+  need a manual `ALTER` (no migrations); the test DB `company_test` is reset by dropping the schema.
+- Funnel at ~16:00: 72 cases, first question 53, decision requested 47, decided 39, resolved 4 (2 enforced
+  contract price, USD 3,036 and CNY 14,280; 2 by decision: Hwaseong late-delivery claim USD 164,332 notified,
+  Dongguan increase rejected). No supplier-confirmed resolution yet, no negotiation saving yet. Spend about
+  USD 21 OpenAI.
+- Just live (D-044): decision options must name the resolution they end the case with. Watch whether
+  decided cases now close, and whether a price case reaches a `negotiated` close with a saving.
+- Shortage Radar live (D-043, detectors v6): 5 stock-out cases opened; Nora closed 2 as invalid (projection
+  past the released plan), which led to the plan-horizon wording.
+- Overseer (D-037/D-041): 4 case owners hired (sup-0019, 0010, 0011, 0029). Its first periodic review with
+  one experiment is due around 19:33 CET; check `overseer.woke` events with a `review:` reason and the
+  overseer's turn after it. Note: owner prompts are now re-synced from the template on every startup, so an
+  overseer experiment on an owner's prompt would be overwritten by a restart (Q to settle if it happens).
+- Calibration (D-042): checker-v5 held-out TPR 0.835 / TNR 0.879 on faithful items, not calibrated (7 real
+  bad mails, bar needs 20 on real labels); `finding_supported` v2 not calibrated. All labels are
+  dev-review by Claude subagents (`gold-labeler`), say so when showing numbers. Next: pull new production
+  checks into gold and label them blind.
+- Open with the user: H asks whether to recompute case amounts (exposure instead of order value) in four
+  detectors (late/unconfirmed lines, incoterm/drawing mismatch, contract_expiring, price_above_reference);
+  it changes numbers on live cases. `docs/pitch/business-case.md` quotes old numbers (recall 0.30); parked
+  until product work is done, must not go out as is. F (Nordholz portability) on hold.
+- Sessions: H (Langfuse views, workstream I: Shortage Radar and Negotiator), W (world UI, pushed through
+  facbf8c), G (detectors) report in their briefs under `docs/workstreams/`.
 
 ## What is live (when the API runs)
 
