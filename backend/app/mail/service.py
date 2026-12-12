@@ -765,6 +765,42 @@ def _sole_customer(s) -> str | None:
     return ids[0] if len(ids) == 1 else None
 
 
+AUTO_REPLY_SUBJECT = re.compile(
+    r"(out of (the )?office|automatic reply|auto[- ]?reply|autoreply|abwesenheit|automatische antwort|"
+    r"r[ée]ponse automatique|absence|fuera de la oficina|respuesta autom[áa]tica|risposta automatica|"
+    r"fuori sede|afwezig|automatisch antwoord|nieobecno|odpowied[źz] automatyczna|otomatik yan[ıi]t|"
+    r"delivery status notification|undeliverable|delivery has failed|mail delivery (failed|subsystem)|"
+    r"returned mail|unzustellbar|non remis|não entregue)", re.I)
+AUTO_REPLY_FROM = re.compile(r"^(mailer-daemon|postmaster|no-?reply|noreply)@", re.I)
+DATE_HINT = re.compile(r"[^.\n]*\b(\d{1,2}[./-]\d{1,2}([./-]\d{2,4})?|\d{4}-\d{2}-\d{2}|\d{1,2}\.? ?"
+                       r"(jan|feb|m[äa]r|apr|ma[iy]|jun|jul|aug|sep|o[ck]t|nov|de[cz])[a-z]*)\b[^.\n]*", re.I)
+
+
+def is_auto_reply(msg: InboundMessage) -> bool:
+    """Out of office and delivery failures, by a generic multilingual pattern list and the sender."""
+    return bool(AUTO_REPLY_SUBJECT.search(msg.subject or "") or AUTO_REPLY_FROM.search(msg.from_address or "")
+                or AUTO_REPLY_SUBJECT.search((msg.text or "")[:200]))
+
+
+def _availability_claim(t: MailThread, m: MailMessage, msg: InboundMessage) -> None:
+    """An automatic reply becomes an availability claim on the person it came instead of (D-029)."""
+    if not t.customer_id:
+        return
+    try:
+        from app.knowledge import store
+        hint = DATE_HINT.search(msg.text or "")
+        failed = re.search(r"deliver|zustell|remis|entregue|daemon|postmaster", f"{msg.subject} {msg.from_address}", re.I)
+        who = t.counterpart_address or msg.from_address
+        statement = (f"Mail to {who} could not be delivered ({msg.subject[:120]})." if failed else
+                     f"{who} sent an automatic reply: {msg.subject[:120]}."
+                     + (f" It says: \"{hint.group(0).strip()[:200]}\"" if hint else " No return date stated."))
+        trust = "customer_staff" if t.kind == "customer" else "supplier" if t.kind == "supplier" else "agent_inference"
+        store.add_claim(t.customer_id, "person", who, "availability", statement, source=f"email:{m.id}",
+                        trust=trust, source_kind="mail", by="mail", supersede=True)
+    except Exception:
+        log.warning("availability claim failed", exc_info=True)
+
+
 def ingest(msg: InboundMessage, inbox: MailInbox | None = None) -> MailMessage | None:
     """Store one inbound message, attach it to a thread, tell the world, wake the owner.
 
@@ -785,7 +821,9 @@ def ingest(msg: InboundMessage, inbox: MailInbox | None = None) -> MailMessage |
                            place_id=place_for(party.kind, party.key, cid) if party else None)
             s.add(t)
             s.flush()
-        t.status = "replied"
+        auto = is_auto_reply(msg)
+        if not auto:
+            t.status = "replied"  # an automatic reply does not answer the thread
         t.updated_at = now()
         if not t.provider_thread_id:
             t.provider_thread_id = msg.thread_id
@@ -793,9 +831,12 @@ def ingest(msg: InboundMessage, inbox: MailInbox | None = None) -> MailMessage |
             t.counterpart_name = msg.from_name
         m = MailMessage(thread_id=t.id, direction="in", provider_message_id=msg.message_id,
                         provider_thread_id=msg.thread_id, from_address=msg.from_address,
-                        to_address=msg.to_address, subject=msg.subject[:500], text=msg.text, at=msg.at)
+                        to_address=msg.to_address, subject=msg.subject[:500], text=msg.text, at=msg.at,
+                        auto_reply=auto)
         s.add(m)
         s.flush()
+    if auto:
+        _availability_claim(t, m, msg)
     if t.kind == "supplier" and t.place_id:
         _discover_place(t.place_id, t.party_key, msg.from_address, None, t.customer_id)
     owner = _case_owner(t) or (t.owner_agent_id if _active(t.owner_agent_id) else triage_agent(t.customer_id))
@@ -807,7 +848,9 @@ def ingest(msg: InboundMessage, inbox: MailInbox | None = None) -> MailMessage |
     events.emit("email.received", agent_id=owner, customer_id=t.customer_id, email_id=m.id, thread_id=t.id,
                 party=t.place_id, from_name=who, from_kind=t.kind, subject=m.subject, preview=preview(msg.text))
     if owner:
-        head = (f"Reply in your email thread #{t.id}" if matched else
+        head = (f"Automatic reply (out of office or delivery failure) in your email thread #{t.id}; it does not "
+                f"answer the thread and is noted as an availability fact" if auto else
+                f"Reply in your email thread #{t.id}" if matched else
                 f"New email that matches no existing thread (stored as thread #{t.id}). Decide who should handle it")
         ctx_line = ", ".join(x for x in [f"{t.kind} {t.party_key}" if t.party_key else "",
                                          f"case {t.case_id}" if t.case_id else ""] if x)

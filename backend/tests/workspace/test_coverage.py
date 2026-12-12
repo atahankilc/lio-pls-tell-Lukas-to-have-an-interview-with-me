@@ -135,7 +135,7 @@ def test_coverage_counts_syncs_drops_and_knowledge(ws):
     cov = coverage.coverage(customer)
     assert cov["last_drop"]["added"] == 3 and cov["last_drop"]["changed"] == 1
     assert cov["last_sync"] >= cov["last_drop"]["at"]
-    assert cov["knowledge"] == {"kb_entries": 1, "agent_memories": 2, "agents_with_memories": 1}
+    assert cov["knowledge"] == {"kb_entries": 1, "agent_memories": 2, "agents_with_memories": 1, "claims": 0, "indexed": 0}
 
 
 async def test_coverage_route(ws):

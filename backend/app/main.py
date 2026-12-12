@@ -174,8 +174,10 @@ def list_approvals(status: str | None = "pending"):
         q = select(Approval).order_by(Approval.id.desc())
         if status:
             q = q.where(Approval.status == status)
-        return [{"id": a.id, "case_id": a.case_id, "requested_by": a.requested_by, "approver": a.approver,
-                 "question": a.question, "status": a.status, "answer": a.answer,
+        return [{"id": a.id, "case_id": a.case_id, "requested_by": a.requested_by,
+                 "approver": a.decider_name or a.approver, "question": a.topic or a.question, "status": a.status,
+                 "answer": a.answer, "recommended": a.recommended or None,
+                 "due_at": a.due_at.isoformat() if a.due_at else None,
                  "created_at": a.created_at.isoformat()} for a in s.scalars(q)]
 
 

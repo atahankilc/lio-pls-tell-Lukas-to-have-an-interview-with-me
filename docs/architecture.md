@@ -219,7 +219,121 @@ gets `superseded_by` and `status=superseded`). `authority_for(customer_id, actio
 amount, currency, category)` returns the position, the holder (or the vacancy and the
 deputy) and the source clause, or the exception route.
 
-The `memories` table and its tools stay until step 2 replaces them.
+The `memories` table and its tools are retired by step 2 (below); the table stays for the
+first run's history.
+
+## Knowledge layer: step 2 (foundations §4, §10 step 2)
+
+What agents know about a customer comes from four places, each with its own write path:
+records from ingestion, the company model, claims, and (later) procedures. Agents read
+them; only code and the tools below write them.
+
+### Ingestion: every file read once, outside the agent loop
+
+`app/knowledge/ingest.py`. Runs per customer over files whose checksum has no
+`documents` row yet: after onboarding, after every sync that adds or changes files, and on
+`POST /api/knowledge/{customer_id}/ingest?limit=`. The background run spends money, so it
+runs only while the clock runs; the API call runs at once. Each batch has a file `limit`
+and a USD cap (`INGEST_BATCH`, default 40 files; `INGEST_BUDGET_USD`, default 5 per batch);
+it stops at the cap and says so.
+
+Per file:
+1. **Text.** Tables (CSV) are not transcribed: they stay tables (`load_table`), and get a
+   `documents` row with their columns and row count only. XLSX, DOCX, MD and PDF with a
+   text layer: the text. Scans and images: vision transcription through the existing
+   reader (`workspace/documents.py`, cached by checksum).
+2. **One cheap-model call** (`ingest-document`, tier junior, JSON output): the document
+   type from the registry (or `other`), title, an English summary of two or three
+   sentences, identifiers (orders, order lines, parts, delivery notes, lots, contracts,
+   suppliers, dates, amounts with currency), and the typed records of that type.
+3. **Hard check on every record:** its `quote` must occur in the transcript (after
+   whitespace and case normalising). Records that fail are stored with
+   `quote_verified=false` and never reach the SQL tables.
+4. `document.indexed` event; the turn-independent Langfuse trace carries path, type,
+   record count, cost.
+
+A changed file gets a new `documents` row; the old one gets `current=false`. Tables written
+by the knowledge layer are marked in the table catalogue (`source` starts with `knowledge:`)
+and are not reloaded from files.
+
+Code: `app/knowledge/ingest.py` (ingestion, registry, `doc_<type>` tables, background loop,
+`INGEST_AUTO=0` turns it off), `company_model.py`, `tools.py` (agent tools, search,
+coverage), `briefing.py`, `api.py`; seeds in `app/knowledge/seeds/doc_types.json`.
+
+### Document types: a registry (data)
+
+`doc_types`, seeded from `app/knowledge/seeds/doc_types.json` (portable, no customer
+names). Each type has a description and the fields of its records. Seed types:
+`order_confirmation` (one record per line: order, line, part, quantity, unit price,
+currency, confirmed date, delivery terms, note), `delivery_note` (one per line: note
+number, order, part, quantity, date), `contract` (one per clause: kind, text summary,
+values such as price, currency, valid from/to, notice period, penalty rate),
+`supplier_notice` (kind, effective date, change, deadline, reason), `inspection_report`
+(lot, part, result, disposition), `internal_directive` (owner, due date, ask),
+`org_chart`, `policy`, `contact_list`, `company_profile`, `other`. A new type can be
+proposed by an agent (`propose_doc_type`); it is used from the next ingest on.
+
+**Records become SQL tables.** After each batch, the verified records of each type are
+written into the customer's table database as `doc_<type>` (one column per field plus
+`source_path`, `page`, `quote`), so `sql` joins them with the customer's own tables.
+Finding a mismatch between a confirmation and an order is a join, not a read.
+
+### The company model, from the customer's own documents
+
+`app/knowledge/company_model.py`. When a document of type `org_chart`, `policy`,
+`contact_list` or `company_profile` is indexed or changes (and CSV tables whose header
+looks like a contact list, judged by the same model call), one model call (tier mid)
+reads those sources together and proposes persons, positions (vacant ones included,
+with valid-from dates), reporting lines and authority rules, each with its source file and
+clause. Code writes them through `store` with trust `system`; a later run supersedes rows
+whose source changed. When sources disagree (one names a future holder, another calls the
+position vacant), both rows stay with their sources and validity.
+
+Tools: `who_decides(action_type, amount?, currency?, category?)` (holder or vacancy and
+deputy, the clause, or the exception route) and `company_people(query?)`. Matching: a rule
+with a category applies only when the question names that category; among matching rules the
+one with the category wins, then the tightest value band; with no match, the exception route.
+A joint rule listed from both sides is stored once. The decision
+request's `basis` should quote what `who_decides` returns.
+
+### Claims instead of notes
+
+Base tools `remember`, `recall`, `forget`, `kb_write` are replaced by:
+- `note(subject_kind, subject_key, kind, statement, source, supersedes?)`: writes a claim
+  through `store.add_claim`. **Trust is set by code from the source**, never by the
+  agent: `file:<path>` or `row:<table:key>` → `system`; `email:<id>` → `customer_staff` or
+  `supplier` from the thread's party; anything else → `agent_inference` (confidence 0.5).
+  Kind `authority` is refused here (it comes only from the company model).
+- `knowledge(query?, subject_key?)`: active claims and document summaries matching.
+
+Code writes claims too: an inbound mail recognised as an automatic reply (out of office,
+delivery failure; a generic multilingual pattern list plus the provider's flags) becomes an
+`availability` claim on the sender, with its return date if stated, and does not mark the
+thread as answered.
+
+### What each turn sees (replaces the recency briefing)
+
+| Layer | Content | Cap |
+|---|---|---|
+| Customer card (always) | Who decides what (authority rules → position → holder, vacancies, deputies, the exception route), active claims with criticality ≥ 4, coverage in one line (files indexed, records extracted) | 5,000 characters; over the cap the lowest criticality goes first and the card says how many were left out |
+| Task (the cases and threads of this turn) | Claims whose subject matches the entities on the case (`subject` values, the party key of its threads), and the summaries of documents cited as evidence | 5,000 characters |
+| On demand | `search_documents(query, doc_type?)` (full-text over transcripts and summaries: path, type, summary, snippet), `read_document` (served from the transcript when indexed: no new model call), `sql` over `doc_<type>` and the customer's tables, `knowledge`, `who_decides` | tools |
+
+Each turn stores the claim and document ids it injected (`turns.context_refs`) and opens a
+Langfuse span `briefing` with them, so "injected and then cited" can be measured later.
+
+### Coverage
+
+`GET /api/knowledge/{customer_id}/coverage`: files, indexed, failed, by document type
+(documents, records, unverified records), company model counts (persons, positions,
+vacancies, authority rules), claims by kind and trust, ingestion cost.
+
+### Events added by step 2
+
+| Type | Payload | Emitted by |
+|---|---|---|
+| `document.indexed` | `path`, `doc_type`, `records`, `unverified`, `via` (text/vision/table), `cost_usd` | knowledge |
+| `knowledge.updated` | `what` (claim/person/position/authority_rule), `op` (added/confirmed/superseded), `subject`, `source` | knowledge |
 
 ## Events added by step 1
 

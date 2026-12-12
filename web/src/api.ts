@@ -57,7 +57,17 @@ export interface ApprovalRow {
   question: string;
   status: string;
   answer: string;
+  recommended?: string | null;
+  due_at?: string | null;
   created_at: string;
+}
+
+export interface KnowledgeCoverage {
+  indexed: number;
+  failed: number;
+  pending: number;
+  cost_usd: number;
+  by_type: Record<string, { documents: number; failed: number; records: number; unverified: number; cost: number }>;
 }
 
 export interface PlaceRow {
@@ -326,6 +336,8 @@ export const api = {
   resume: () => post<RuntimeStatus>("/api/runtime/resume"),
   pause: () => post<RuntimeStatus>("/api/runtime/pause"),
   workspaceFiles: (customerId: string) => get<{ count: number }>(`/api/workspace/${encodeURIComponent(customerId)}/files`),
+  knowledgeCoverage: (customerId: string) =>
+    get<KnowledgeCoverage>(`/api/knowledge/${encodeURIComponent(customerId)}/coverage`),
   coverage: (customerId: string) => get<Coverage>(`/api/workspace/${encodeURIComponent(customerId)}/coverage`),
   caseTimeline: (id: number) => get<CaseTimeline>(`/api/runtime/cases/${id}/timeline`),
   objectives: (includeClosed = true) => get<Objective[]>(`/api/runtime/objectives?include_closed=${includeClosed}`),

@@ -5,7 +5,7 @@
    first event at 1x to 60x through the same reducer and the same scene. */
 import { API_URL, allEvents, api, type WorldEvent } from "./api";
 import type { World } from "./scene/World";
-import { emptyState, fold, reduce, seedAgents, seedApprovals, seedCases, seedCoverage, seedDrafts, seedFiles, seedObjectives, seedPlaces, seedThreads, type WorldState } from "./state";
+import { emptyState, fold, reduce, seedAgents, seedApprovals, seedCases, seedCoverage, seedDrafts, seedIntake, seedFiles, seedObjectives, seedPlaces, seedThreads, type WorldState } from "./state";
 
 export type Link = "connecting" | "open" | "lost";
 
@@ -196,6 +196,15 @@ class Director {
     this.coverageTimers.set(
       cid,
       window.setTimeout(() => {
+        api.knowledgeCoverage(cid).then(
+          (k) => {
+            if (typeof k?.indexed !== "number") return;
+            this.live = seedIntake(this.live, cid, k);
+            if (!this.rp) this.view = this.live;
+            this.publish();
+          },
+          () => {},
+        );
         api.coverage(cid).then(
           (c) => {
             if (!c?.totals) return;
@@ -241,8 +250,8 @@ class Director {
     this.live = reduce(before, e);
     for (const fn of this.eventListeners) fn(e);
     if (e.type === "workspace.synced" && (e.payload?.added || e.payload?.removed) && e.customer_id) this.countFiles([e.customer_id]);
-    const touchesCoverage = e.type === "workspace.synced" || e.type === "table.loaded" || e.type === "memory.added" || (e.type === "document.read" && e.payload?.first);
-    if (touchesCoverage) for (const c of e.customer_id ? [e.customer_id] : this.customers) this.loadCoverage(c, 1500);
+    const touchesCoverage = e.type === "workspace.synced" || e.type === "table.loaded" || e.type === "document.indexed" || e.type === "memory.added" || (e.type === "document.read" && e.payload?.first);
+    if (touchesCoverage) for (const c of e.customer_id ? [e.customer_id] : this.customers) this.loadCoverage(c, e.type === "document.indexed" ? 8000 : 1500);
     if (this.rp) return;
     this.view = this.live;
     if (document.hidden) this.stale = true;

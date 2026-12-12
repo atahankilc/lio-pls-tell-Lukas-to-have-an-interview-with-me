@@ -69,7 +69,7 @@ async def test_ceo_hires_from_nothing(company):
     team = await use("list_team")
     assert team["headcount"] == 2 and {t["id"] for t in team["team"]} == {"ceo", "contract-analyst"}
     available = {t["name"]: t for t in await use("list_available_tools")}
-    assert available["remember"]["everyone_has_it"] and available["hire_agent"]["changes_things"]
+    assert available["note"]["everyone_has_it"] and available["hire_agent"]["changes_things"]
 
 
 async def test_headcount_cap(company, monkeypatch):

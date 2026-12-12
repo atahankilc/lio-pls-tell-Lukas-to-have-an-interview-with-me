@@ -30,6 +30,8 @@ class Turn(Base):
     tools_used: Mapped[list] = mapped_column(Json, default=list)
     # Every tool call of the turn: [{name, input, ok, result (first 2000 chars)}].
     tool_call_log: Mapped[list] = mapped_column(Json, default=list)
+    # What the briefing injected (step 2): {"claims": [ids], "documents": [ids]}.
+    context_refs: Mapped[dict] = mapped_column(Json, default=dict)
     input_tokens: Mapped[int] = mapped_column(Integer, default=0)
     output_tokens: Mapped[int] = mapped_column(Integer, default=0)
     cost_usd: Mapped[float] = mapped_column(Float, default=0.0)

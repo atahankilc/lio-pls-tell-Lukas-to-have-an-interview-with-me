@@ -254,3 +254,11 @@ they close. Every new address is registered as a sender in the portal before it 
 subdomain `team.atem-lab.com` (user: "alt domain olsun"), added in Resend on 12 Dec with sending and
 receiving on (region eu-west-1); its DNS records (DKIM TXT, two SPF CNAMEs, one MX) go into GoDaddy.
 Open: the 100/day quota caps how much the agents can mail.
+
+## D-029: Step 2 contracts accepted: ingestion, document types, company model, claims, layered briefing (Sat 12 Dec; user)
+
+The user approved the "Knowledge layer: step 2" section of `docs/architecture.md`: "onaylıyorum,
+koda geç". Every file is read once outside the agent loop with a cheap model and a USD cap per batch;
+records are checked against the transcript and become `doc_<type>` SQL tables; the company model is
+extracted from the customer's own org chart, policy and contacts; claims with code-set trust replace
+`remember`/`kb_write`; each turn sees a capped customer card and task context instead of recent notes.

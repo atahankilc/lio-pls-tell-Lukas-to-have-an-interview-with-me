@@ -168,8 +168,10 @@ def authority_for(customer_id: str, action_type: str, amount: float | None = Non
         rules = list(s.scalars(live(select(AuthorityRule).where(AuthorityRule.customer_id == customer_id), AuthorityRule)))
 
         def fits(r: AuthorityRule) -> bool:
-            if r.action_type != action_type or (r.category and category and r.category != category):
+            if r.action_type != action_type:
                 return False
+            if r.category and r.category.strip().lower() != category.strip().lower():
+                return False  # a category rule applies only when the question names that category
             if amount is not None and r.currency and currency and r.currency != currency:
                 return False
             if amount is not None and r.min_amount is not None and amount < r.min_amount:
@@ -177,8 +179,10 @@ def authority_for(customer_id: str, action_type: str, amount: float | None = Non
             return not (amount is not None and r.max_amount is not None and amount > r.max_amount)
 
         match = [r for r in rules if not r.is_exception_route and fits(r)]
-        rule = (sorted(match, key=lambda r: (bool(r.category), r.min_amount or 0), reverse=True)
-                or [r for r in rules if r.is_exception_route] or [None])[0]
+        # the most specific rule: its category, then the tightest value band (lowest ceiling)
+        match.sort(key=lambda r: (not r.category, r.max_amount if r.max_amount is not None else float("inf"),
+                                  -(r.min_amount or 0)))
+        rule = (match or [r for r in rules if r.is_exception_route] or [None])[0]
         if rule is None:
             return None
         pos = s.get(Position, rule.position_id) if rule.position_id else s.scalars(live(

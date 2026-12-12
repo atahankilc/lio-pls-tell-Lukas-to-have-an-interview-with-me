@@ -44,6 +44,8 @@ def clean_db():
     from app.runtime import cases  # the registries are data that exists in every company (seeded at startup)
     cases.seed_registry()
     cases.seed_policies()
+    from app.knowledge import ingest
+    ingest.seed_doc_types()
     yield
 
 

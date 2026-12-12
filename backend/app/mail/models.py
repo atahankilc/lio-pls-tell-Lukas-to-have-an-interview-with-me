@@ -59,6 +59,7 @@ class MailMessage(Base):
     at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, index=True)  # sent or received
     agent_id: Mapped[str | None] = mapped_column(String(64), nullable=True)  # who sent it (out)
     read_by_agent: Mapped[bool] = mapped_column(Boolean, default=False)  # an agent has seen it (in)
+    auto_reply: Mapped[bool] = mapped_column(Boolean, default=False)  # out of office, delivery failure (in)
     dry_run: Mapped[bool] = mapped_column(Boolean, default=False)  # stored but never handed to the provider
 
 

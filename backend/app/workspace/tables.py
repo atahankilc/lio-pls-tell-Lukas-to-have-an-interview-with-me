@@ -676,6 +676,8 @@ def refresh_tables(customer: Customer) -> tuple[list[str], list[TableInfo]]:
     notes: list[str] = []
     reloaded: list[TableInfo] = []
     for name, source, sheet, fingerprint, options in metas:
+        if source.startswith(DERIVED_PREFIX):
+            continue  # written by the knowledge layer, not loaded from a file
         try:
             current = _fingerprint(customer, _expand(customer, source))
         except ToolError:
@@ -690,6 +692,27 @@ def refresh_tables(customer: Customer) -> tuple[list[str], list[TableInfo]]:
         except ToolError as e:
             notes.append(f"{name}: {source} changed but could not be reloaded ({e})")
     return notes, reloaded
+
+
+DERIVED_PREFIX = "knowledge:"
+
+
+def write_derived(customer_id: str, name: str, columns: list[str], rows: list[tuple], *, source: str, note: str) -> int:
+    """Replace a table written by the knowledge layer (all VARCHAR). It shows in list_tables like any table."""
+    cols = unique_names(columns)
+    with _connect(customer_id) as con:
+        con.execute(f"DROP TABLE IF EXISTS {q(name)}")
+        con.execute(f"CREATE TABLE {q(name)} (" + ", ".join(f"{q(c)} VARCHAR" for c in cols) + ")")
+        if rows:
+            con.executemany(f"INSERT INTO {q(name)} VALUES (" + ", ".join("?" for _ in cols) + ")",
+                            [tuple(None if v is None else str(v) for v in r) for r in rows])
+        sample = [list(r) for r in rows[:3]]
+        info = json.dumps({"columns": [{"name": c, "type": "VARCHAR"} for c in cols], "notes": [note],
+                           "sample": [[None if v is None else str(v) for v in r] for r in sample], "files": []})
+        con.execute(f"DELETE FROM {META} WHERE table_name = ?", [name])
+        con.execute(f"INSERT INTO {META} VALUES (?, ?, NULL, '', now(), ?, ?, '{{}}')",
+                    [name, f"{DERIVED_PREFIX}{source}", len(rows), info])
+    return len(rows)
 
 
 def list_tables(customer: Customer) -> list[TableInfo]:

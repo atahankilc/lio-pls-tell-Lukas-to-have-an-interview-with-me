@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { API_URL, api } from "./api";
+import { API_URL } from "./api";
 import { SPEEDS, director, type Snapshot } from "./director";
 import { World, type WorldTarget } from "./scene/World";
 import { atStake, isOpen, money, nameOf, spend, type WorldState } from "./state";
@@ -84,7 +84,8 @@ export function App() {
       <div className="world" ref={host} />
       <div className="topleft">
         <Waybill s={snap.state} />
-        <Approvals s={snap.state} live={live} onPick={setSelected} onOpen={setPanel} />
+        <Intake s={snap.state} />
+        <Approvals s={snap.state} onPick={setSelected} onOpen={setPanel} />
       </div>
       {log && <Feed s={snap.state} onPick={setSelected} />}
       {panel?.kind === "story" && <CaseStory key={panel.caseId} caseId={panel.caseId} state={snap.state} world={worldObj} onOpen={setPanel} onClose={close} beatHook={beatRef} />}
@@ -140,50 +141,93 @@ function Waybill({ s }: { s: WorldState }) {
   );
 }
 
-function Approvals({ s, live, onPick, onOpen }: { s: WorldState; live: boolean; onPick: (id: string) => void; onOpen: (p: PanelState) => void }) {
+const DOC_TYPE: Record<string, string> = {
+  order_confirmation: "order confirmation", delivery_note: "delivery note", contract: "contract",
+  supplier_notice: "supplier notice", inspection_report: "inspection report", internal_directive: "internal directive",
+  org_chart: "org chart", policy: "policy", contact_list: "contact list", company_profile: "company profile",
+  table: "table", other: "document",
+};
+
+/** Intake: the customer's files being read once, outside the agents (D-029). */
+function Intake({ s }: { s: WorldState }) {
+  const entries = Object.entries(s.intake).filter(([, i]) => i.indexed + i.pending + i.failed > 0);
+  if (!entries.length) return null;
+  return (
+    <>
+      {entries.map(([cid, i]) => {
+        const total = i.indexed + i.failed + i.pending;
+        const pct = total ? Math.round((i.indexed / total) * 100) : 0;
+        const done = i.pending === 0;
+        const name = i.last?.path.split("/").pop() ?? "";
+        return (
+          <section key={cid} className="label intake" aria-label={`Intake for ${cid}`}>
+            <h2>
+              {!done && <span className="pulse" aria-hidden="true" />}
+              Intake · {done ? "all files read" : "reading the customer's files"}
+            </h2>
+            <div className="body">
+              <p className="count">
+                <b>{i.indexed}</b> of {total} files read{i.failed ? `, ${i.failed} failed` : ""}
+              </p>
+              <div className="meter" aria-hidden="true">
+                <i style={{ width: `${pct}%` }} />
+              </div>
+              {!done && name && (
+                <p className="last">
+                  Last: {name} <span>({DOC_TYPE[i.last!.docType] ?? i.last!.docType}{i.last!.via === "vision" ? ", scan" : ""})</span>
+                </p>
+              )}
+              <p className="facts">
+                {i.records} records extracted
+                {i.unverified ? ` · ${i.unverified} not backed by their source, kept out` : ""} · {usd(i.cost)}
+              </p>
+            </div>
+          </section>
+        );
+      })}
+    </>
+  );
+}
+
+function dueText(iso: string | null): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+}
+
+function Approvals({ s, onPick, onOpen }: { s: WorldState; onPick: (id: string) => void; onOpen: (p: PanelState) => void }) {
   const list = Object.values(s.approvals);
   const drafts = Object.values(s.drafts).filter((d) => d.reviewer === "human");
-  const [busy, setBusy] = useState<number | null>(null);
-  const [failed, setFailed] = useState<number | null>(null);
   if (!list.length && !drafts.length) return null;
-  const decide = async (id: number, status: "approved" | "rejected") => {
-    setBusy(id);
-    setFailed(null);
-    try {
-      await api.decide(id, status, status === "approved" ? "Approved from the control room." : "Rejected from the control room.");
-    } catch {
-      setFailed(id);
-    }
-    setBusy(null);
-  };
   return (
-    <section className="label approvals" aria-label="Decisions waiting for a person">
+    <section className="label approvals" aria-label="Decision requests and drafts that wait on a person">
       <h2>
         <span className="pulse" aria-hidden="true" />
-        Waiting for a person
+        Waiting on the customer
       </h2>
       {list.map((a) => (
         <article key={a.id}>
-          <p className="q">{a.question}</p>
+          <p className="q">
+            Decision request to {a.approver}: {a.question}
+          </p>
           <p className="who">
+            Sent by email by{" "}
             {a.agentId && s.agents[a.agentId] ? (
               <button className="linkish" onClick={() => onPick(a.agentId!)}>
                 {nameOf(s, a.agentId)}
               </button>
             ) : (
               nameOf(s, a.agentId)
-            )}{" "}
-            asks {a.approver}
+            )}
+            {a.recommended ? `, recommends ${a.recommended}` : ""}. Waiting for {a.approver}'s reply
+            {a.dueAt ? ` (due ${dueText(a.dueAt)})` : ""}; it is recorded from that mail.
           </p>
-          {live && (
+          {a.caseId != null && (
             <div className="row">
-              <button className="btn solid" disabled={busy === a.id} onClick={() => decide(a.id, "approved")}>
-                Approve
+              <button className="btn" onClick={() => onOpen({ kind: "story", caseId: a.caseId! })}>
+                Open case {a.caseId}
               </button>
-              <button className="btn" disabled={busy === a.id} onClick={() => decide(a.id, "rejected")}>
-                Reject
-              </button>
-              {failed === a.id && <span className="err">Could not send. Try again.</span>}
             </div>
           )}
         </article>

@@ -2,7 +2,7 @@
 
    `reduce(state, event)` never mutates its input, so the same code runs live, folds
    history after a reload, and replays the company's past at any speed. */
-import type { AgentPublic, ApprovalRow, CaseRow, Coverage, MailDraft, Objective, PlaceRow, WorldEvent } from "./api";
+import type { AgentPublic, ApprovalRow, CaseRow, Coverage, KnowledgeCoverage, MailDraft, Objective, PlaceRow, WorldEvent } from "./api";
 
 export interface AgentState {
   id: string;
@@ -50,6 +50,8 @@ export interface ApprovalState {
   approver: string;
   question: string;
   agentId: string | null;
+  dueAt: string | null;
+  recommended: string | null;
 }
 
 export interface DraftState {
@@ -97,6 +99,17 @@ export function objectiveOf(s: WorldState, agentId: string): ObjectiveState | nu
   return mine[0] ?? null;
 }
 
+/** Intake: every file of a customer is read once at ingestion (D-029). Fed by document.indexed. */
+export interface IntakeState {
+  indexed: number;
+  failed: number;
+  pending: number;
+  records: number;
+  unverified: number;
+  cost: number;
+  last: { path: string; docType: string; via: string; at: string } | null;
+}
+
 export interface WorldState {
   agents: Record<string, AgentState>;
   places: Record<string, PlaceState>;
@@ -110,6 +123,7 @@ export interface WorldState {
   docsRead: Record<string, true>; // distinct documents and tables an agent has read
   notes: number; // memories and knowledge-base entries
   coverage: Record<string, Coverage>; // customer id -> what the workspace says we have read (live view only)
+  intake: Record<string, IntakeState>; // customer id -> ingestion progress
   places_meta: Record<string, { country?: string }>;
   drafts: Record<number, DraftState>; // outgoing mail waiting for its reviewer
   threadOwner: Record<string, string>; // mail thread id -> the agent who writes on it
@@ -140,6 +154,7 @@ export function emptyState(): WorldState {
     docsRead: {},
     notes: 0,
     coverage: {},
+    intake: {},
     places_meta: {},
     drafts: {},
     threadOwner: {},
@@ -491,6 +506,8 @@ export function reduce(s: WorldState, e: WorldEvent): WorldState {
         approver: p.approver || "a person at the customer",
         question: p.question || "",
         agentId: id,
+        dueAt: typeof p.due_at === "string" ? p.due_at : null,
+        recommended: typeof p.recommended === "string" ? p.recommended : null,
       };
       s = { ...s, approvals: { ...s.approvals, [a.id]: a } };
       return feed(s, e, "Asks", `${nameOf(s, id)} asks ${a.approver}: ${clip(a.question, 130)}`, "human");
@@ -555,6 +572,23 @@ export function reduce(s: WorldState, e: WorldEvent): WorldState {
       s = { ...s, dataDrops: s.dataDrops + 1 };
       return feed(s, e, "Synced", `New customer data arrived: ${n} file${n === 1 ? "" : "s"} changed`, "quiet");
     }
+    case "document.indexed": {
+      const cid = e.customer_id ?? "";
+      const cur = s.intake[cid] ?? { indexed: 0, failed: 0, pending: 0, records: 0, unverified: 0, cost: 0, last: null };
+      const unverified = Number(p.unverified) || 0;
+      const next: IntakeState = {
+        ...cur,
+        indexed: cur.indexed + 1,
+        pending: Math.max(0, cur.pending - 1),
+        records: cur.records + Math.max(0, (Number(p.records) || 0) - unverified),
+        unverified: cur.unverified + unverified,
+        cost: cur.cost + (Number(p.cost_usd) || 0),
+        last: { path: String(p.path ?? ""), docType: String(p.doc_type ?? ""), via: String(p.via ?? ""), at: e.ts },
+      };
+      const key = `doc:${cid}:${p.path ?? ""}`;
+      s = { ...s, intake: { ...s.intake, [cid]: next } };
+      return s.docsRead[key] ? s : { ...s, docsRead: { ...s.docsRead, [key]: true } };
+    }
     case "document.read":
     case "table.loaded": {
       const key = `${e.type === "table.loaded" ? "table" : "doc"}:${e.customer_id ?? ""}:${p.path ?? p.table ?? p.name ?? ""}`;
@@ -614,6 +648,17 @@ export function seedDrafts(s: WorldState, rows: MailDraft[]): WorldState {
   return { ...s, drafts, threadOwner };
 }
 
+export function seedIntake(s: WorldState, cid: string, c: KnowledgeCoverage): WorldState {
+  const types = Object.values(c.by_type ?? {});
+  const sum = (k: "records" | "unverified") => types.reduce((a, t) => a + (t[k] || 0), 0);
+  const last = s.intake[cid]?.last ?? null;
+  const intake: IntakeState = {
+    indexed: c.indexed, failed: c.failed, pending: c.pending, records: sum("records"), unverified: sum("unverified"),
+    cost: c.cost_usd, last,
+  };
+  return { ...s, intake: { ...s.intake, [cid]: intake } };
+}
+
 export function seedCoverage(s: WorldState, c: Coverage): WorldState {
   return { ...s, coverage: { ...s.coverage, [c.customer_id]: c } };
 }
@@ -642,7 +687,8 @@ export function seedApprovals(s: WorldState, rows: ApprovalRow[]): WorldState {
   const approvals: Record<number, ApprovalState> = {};
   for (const r of rows)
     if (r.status === "pending")
-      approvals[r.id] = { id: r.id, caseId: r.case_id, approver: r.approver, question: r.question, agentId: r.requested_by };
+      approvals[r.id] = { id: r.id, caseId: r.case_id, approver: r.approver, question: r.question, agentId: r.requested_by,
+                         dueAt: r.due_at ?? null, recommended: r.recommended ?? null };
   return { ...s, approvals };
 }
 

@@ -15,8 +15,10 @@ class DocType(Base):
     key: Mapped[str] = mapped_column(String(64), primary_key=True)
     customer_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     description: Mapped[str] = mapped_column(Text, default="")
-    fields: Mapped[dict] = mapped_column(Json, default=dict)  # JSON schema of the typed fields
+    record: Mapped[str] = mapped_column(Text, default="")  # what one record is, e.g. "one per order line"
+    fields: Mapped[list] = mapped_column(Json, default=list)  # field names; they become SQL columns
     status: Mapped[str] = mapped_column(String(16), default="active")  # active | proposed
+    version: Mapped[int] = mapped_column(Integer, default=1)
     created_by: Mapped[str] = mapped_column(String(64), default="seed")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
@@ -36,6 +38,10 @@ class Document(Base):
     text: Mapped[str] = mapped_column(Text, default="")
     identifiers: Mapped[dict] = mapped_column(Json, default=dict)  # {"orders": [...], "parts": [...], ...}
     pages: Mapped[int] = mapped_column(Integer, default=0)
+    via: Mapped[str] = mapped_column(String(16), default="")  # text | vision | table
+    status: Mapped[str] = mapped_column(String(16), default="indexed")  # indexed | failed
+    error: Mapped[str] = mapped_column(Text, default="")
+    notes: Mapped[list] = mapped_column(Json, default=list)
     current: Mapped[bool] = mapped_column(Boolean, default=True)  # False once a newer version of the path exists
     model: Mapped[str] = mapped_column(String(100), default="")
     cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
@@ -53,6 +59,7 @@ class DocRecord(Base):
     page: Mapped[int | None] = mapped_column(Integer, nullable=True)
     fields: Mapped[dict] = mapped_column(Json, default=dict)
     quote: Mapped[str] = mapped_column(Text, default="")
+    quote_verified: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 

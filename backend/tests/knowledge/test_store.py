@@ -78,3 +78,18 @@ def test_role_template_is_portable_and_hires_once(clean_db):
     assert roles.ensure_account_lead("c1") == "lead-c1"
     assert roles.ensure_account_lead("c1") is None
     assert roles.account_lead_of("c1") == "lead-c1"
+
+
+def test_authority_picks_the_most_specific_rule(clean_db):
+    head = store.add_position("c", "Head", source="p.pdf", role_key="head_of_procurement")
+    lead = store.add_position("c", "Lead Metals", source="p.pdf", role_key="category_lead")
+    cpo = store.add_position("c", "CPO", source="p.pdf", role_key="cpo")
+    store.add_authority_rule("c", "order_approval", source="p.pdf", clause="lead", position_id=lead,
+                             category="Metals", max_amount=500000, currency="EUR")
+    store.add_authority_rule("c", "order_approval", source="p.pdf", clause="head", position_id=head,
+                             max_amount=2000000, currency="EUR")
+    store.add_authority_rule("c", "order_approval", source="p.pdf", clause="cpo", position_id=cpo,
+                             max_amount=5000000, currency="EUR")
+    assert store.authority_for("c", "order_approval", 80000, "EUR")["clause"] == "head"  # no category named
+    assert store.authority_for("c", "order_approval", 80000, "EUR", "metals")["clause"] == "lead"
+    assert store.authority_for("c", "order_approval", 3000000, "EUR")["clause"] == "cpo"

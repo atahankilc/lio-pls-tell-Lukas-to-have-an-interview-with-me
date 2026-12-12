@@ -2,7 +2,8 @@
 from sqlalchemy import select
 
 from app.core.db import session
-from app.core.models import Case, Customer, Event, Memory, Message
+from app.core.models import Case, Customer, Event, Message
+from app.knowledge.models import Claim
 from app.runtime import agent as agent_loop
 from app.runtime import llm, messaging, registry
 from app.runtime.llm import LLMResult
@@ -40,7 +41,8 @@ def hire(**kw):
 async def test_turn_uses_tools_remembers_and_answers_human(clean_db, monkeypatch):
     a = hire()
     call, seen = scripted([
-        {"tools": [{"id": "t1", "name": "remember", "input": {"subject": "customer:testco data", "content": "Orders are in two files."}}]},
+        {"tools": [{"id": "t1", "name": "note", "input": {"subject_kind": "customer", "subject_key": "testco", "kind": "note",
+                                                          "statement": "Orders are in two files.", "source": "file:orders.csv"}}]},
         {"tools": [{"id": "t2", "name": "open_case", "input": {
             "type": "price_above_contract", "title": "Paid above contract", "summary": "s",
             "evidence": [{"source": "file.csv row 3", "quote": "4.65 vs 4.20"}], "value_amount": 100.0, "value_currency": "EUR",
@@ -54,7 +56,8 @@ async def test_turn_uses_tools_remembers_and_answers_human(clean_db, monkeypatch
     assert res.status == "ok" and res.summary.startswith("I noted")
     assert abs(res.cost_usd - 0.03) < 1e-9
     with session() as s:
-        assert s.scalars(select(Memory).where(Memory.agent_id == a.id)).one().content == "Orders are in two files."
+        claim = s.scalars(select(Claim)).one()
+        assert (claim.statement, claim.trust, claim.recorded_by) == ("Orders are in two files.", "system", a.id)
         case = s.scalars(select(Case)).one()
         assert case.customer_id == "testco" and case.owner_agent_id == a.id
         reply = s.scalars(select(Message).where(Message.to_id == "human")).one()
@@ -62,7 +65,7 @@ async def test_turn_uses_tools_remembers_and_answers_human(clean_db, monkeypatch
         t = s.get(Turn, res.turn_id)
         assert (t.llm_calls, t.tool_calls, t.tool_errors) == (3, 2, 0)
         types = [e.type for e in s.scalars(select(Event).order_by(Event.id))]
-    for expected in ("agent.hired", "agent.turn_started", "tool.called", "tool.finished", "memory.added", "case.opened",
+    for expected in ("agent.hired", "agent.turn_started", "tool.called", "tool.finished", "knowledge.updated", "case.opened",
                      "message.sent", "agent.turn_finished"):
         assert expected in types
     assert messaging.unread(a.id) == []
@@ -70,14 +73,18 @@ async def test_turn_uses_tools_remembers_and_answers_human(clean_db, monkeypatch
     first = seen[0]
     assert "You analyse." in first["system"] and "How this company works" in first["system"]
     assert "What did you find?" in first["messages"][0]["content"]
-    assert {"remember", "send_message", "open_case"} <= {t["name"] for t in first["tools"]}
+    assert {"note", "who_decides", "search_documents", "send_message", "open_case"} <= {t["name"] for t in first["tools"]}
+    assert "remember" not in {t["name"] for t in first["tools"]}
+    assert "What we know about this customer" in first["messages"][0]["content"]
     # Tool results go back as tool_result blocks.
     assert seen[1]["messages"][-1]["content"][0]["type"] == "tool_result"
 
 
-async def test_memory_is_in_next_turn_and_bad_tool_is_reported(clean_db, monkeypatch):
+async def test_critical_claim_is_in_next_turn_and_bad_tool_is_reported(clean_db, monkeypatch):
     a = hire()
-    call, _ = scripted([{"tools": [{"id": "t1", "name": "remember", "input": {"subject": "x", "content": "the sky is green"}}]},
+    call, _ = scripted([{"tools": [{"id": "t1", "name": "note", "input": {
+        "subject_kind": "part", "subject_key": "P-1", "kind": "safety", "statement": "the sky is green",
+        "source": "case:1"}}]},
                         {"text": "done"}])
     monkeypatch.setattr(llm, "call", call)
     await agent_loop.run_turn(a.id, "wake")
@@ -86,6 +93,10 @@ async def test_memory_is_in_next_turn_and_bad_tool_is_reported(clean_db, monkeyp
     monkeypatch.setattr(llm, "call", call)
     res = await agent_loop.run_turn(a.id, "wake")
     assert "the sky is green" in seen[0]["messages"][0]["content"]
+    assert "agent_inference" in seen[0]["messages"][0]["content"]  # trust comes from the source, not the agent
+    with session() as s:
+        t = s.get(Turn, res.turn_id)
+        assert t.context_refs["claims"]
     assert "done" in seen[0]["messages"][0]["content"]  # previous closing note
     assert res.tool_calls[0]["ok"] is False
     assert seen[1]["messages"][-1]["content"][0]["is_error"] is True

@@ -1,9 +1,9 @@
 """The agent loop: one turn of one agent.
 
 A turn starts from what is new for the agent (messages, a due duty), gives it its
-identity, its memory and its tools, and lets it work until it yields. Between
-turns an agent keeps nothing but its memory, its cases and its message threads.
-That is deliberate: what an agent knows next time is what it chose to write down.
+identity, the knowledge briefing and its tools, and lets it work until it yields.
+Between turns an agent keeps its cases, its message and mail threads, and what the
+knowledge layer holds (documents, the company model, claims).
 """
 import contextlib
 import json
@@ -18,7 +18,7 @@ from app.core.config import settings
 from app.core.db import session
 from app.core.models import Agent, Case, Customer, Message, now
 from app.core.tools import ToolContext, ToolError, get_tool
-from app.runtime import llm, memory, messaging
+from app.runtime import llm, messaging
 from app.runtime.models import Turn
 from app.runtime.tools_builtin import BASE_TOOLS
 
@@ -42,6 +42,15 @@ what proves it is done and what to ask the supplier for.
 wait, work on another case.
 - Close with close_case and a resolution of the type. A decision by the right person, including "do nothing", is a \
 valid close. Informing someone is never a close, and neither is waiting.
+
+## What we know
+- Every file of the customer is read once when it arrives: search_documents finds it, read_document serves the \
+transcript, and the records of order confirmations, delivery notes, contracts and notices are SQL tables named \
+doc_<type> that join with the customer's own tables. Compare with a query, not by reading documents one by one.
+- Who decides what comes from the customer's own approval rules and org chart: who_decides and company_people. The \
+card at the top of your context shows them and what is not known.
+- Write facts you learn with note and their source (file:, row:, email:<id>); trust follows from the source. A note \
+is about a supplier, person, part, contract or order, not about your work: your work lives on cases.
 
 ## Who we ask, and what
 - Facts about a supplier come from the supplier: confirmation, ship date, corrected price, credit note, 8D, capacity, \
@@ -225,6 +234,18 @@ def _tool_defs(names: list[str]) -> tuple[list[dict], list[str]]:
     return defs, missing
 
 
+def _briefing(customer_id: str | None, case_ids: list[int]) -> tuple[str, dict]:
+    """The knowledge-layer briefing (D-029); without a customer, a short note."""
+    if not customer_id:
+        return "", {}
+    try:
+        from app.knowledge import briefing
+        return briefing.for_turn(customer_id, list(dict.fromkeys(case_ids)))
+    except Exception:  # a broken briefing must not stop work
+        log.warning("briefing failed", exc_info=True)
+        return "", {}
+
+
 @contextlib.contextmanager
 def _turn_trace(a: Agent, trigger: str, case_id: int | None, thread_id: str | None):
     """Open the per-turn Langfuse trace if tracing is available; otherwise a no-op."""
@@ -315,14 +336,16 @@ async def run_turn(agent_id: str, trigger: str = "wake", *, messages: list[Messa
     tool_defs, missing = _tool_defs(cfg["tools"] + _manager_tools(agent_id))
     allowed = {t["name"] for t in tool_defs}
     system = "\n\n".join(x for x in [cfg["system_prompt"].strip(), CHARTER, _identity(a, cfg)] if x)
-    context = "\n\n".join(x for x in [memory.briefing(agent_id), _recent_turns(agent_id), _objectives_brief(), _my_cases(agent_id, due_case_ids), new_text] if x)
+    brief, context_refs = _briefing(cfg["scope"].get("customer"), [c for c in [case_id, *due_case_ids] if c])
+    context = "\n\n".join(x for x in [brief, _recent_turns(agent_id), _objectives_brief(), _my_cases(agent_id, due_case_ids), new_text] if x)
     if missing:
         context += f"\n\n(Note: these tools in your config are not installed yet: {missing}. Work with what you have.)"
     convo: list[dict] = [{"role": "user", "content": context}]
 
     with session() as s:
         t = Turn(agent_id=agent_id, agent_version=a.version, trigger="experiment" if dry_run else trigger, model=str(model),
-                 tier=cfg["tier"], case_id=case_id, thread_id=thread_id, input_text=new_text, dry_run=dry_run)
+                 tier=cfg["tier"], case_id=case_id, thread_id=thread_id, input_text=new_text, dry_run=dry_run,
+                 context_refs=context_refs)
         s.add(t)
         s.flush()
         turn_id = t.id
@@ -344,6 +367,8 @@ async def run_turn(agent_id: str, trigger: str = "wake", *, messages: list[Messa
             if tr is not None:
                 res.trace_id = getattr(tr, "trace_id", None)
                 trace_url = getattr(tr, "url", None)
+            with _tool_trace("briefing", context_refs):
+                pass  # records which claims and documents this turn was shown
             max_steps = cfg.get("max_steps") or MAX_STEPS.get(cfg["tier"], 20)
             for step in range(max_steps):
                 _shorten_old_results(convo)

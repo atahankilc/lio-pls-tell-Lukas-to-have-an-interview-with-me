@@ -1,4 +1,4 @@
-"""Tools every agent has: memory, talking to colleagues, cases, decision requests.
+"""Tools every agent has (knowledge tools live in app.knowledge.tools): talking to colleagues, cases, decision requests.
 
 These are the base kit. An agent's config lists additional tools (data, email,
 management). Nothing here knows anything about a particular customer.
@@ -9,72 +9,13 @@ from sqlalchemy import select
 from app.core.db import session
 from app.core.models import Agent, Case, now
 from app.core.tools import ToolContext, ToolError, tool
-from app.runtime import cases, decisions, memory, messaging
+from app.runtime import cases, decisions, messaging
 
-BASE_TOOLS = ["remember", "recall", "forget", "kb_write", "send_message", "list_colleagues",
+BASE_TOOLS = ["note", "knowledge", "who_decides", "company_people", "search_documents", "propose_doc_type",
+              "send_message", "list_colleagues",
               "open_case", "update_case", "close_case", "list_cases", "get_case", "list_case_types",
               "propose_case_type", "request_decision", "record_decision", "continue_later",
               "list_objectives", "set_objective"]
-
-
-# ---------- memory ----------
-
-class RememberArgs(BaseModel):
-    subject: str = Field(description='What this is about, as a short key you will search by later, e.g. "supplier:<name>", "person:<name>", "customer:<id> data", "skill:contracts"')
-    content: str = Field(description="The thing worth knowing next time, in one or two self-contained sentences")
-    kind: str = Field(default="fact", description="fact | lesson | preference | contact_note")
-    source: str = Field(default="", description="Where you learned it: file path, email thread, case id")
-
-
-@tool("remember", "Save something to your own long-term memory. Your memory is the only thing you keep between turns: "
-      "write down what you learn about data, people, suppliers and what works. Be specific and brief.", RememberArgs)
-async def remember(ctx: ToolContext, args: RememberArgs) -> str:
-    if ctx.dry_run:
-        return "(dry run) noted"
-    mid = memory.add(ctx.agent_id, args.subject, args.content, args.kind, args.source, ctx.customer_id)
-    return f"remembered (#{mid})"
-
-
-class RecallArgs(BaseModel):
-    query: str = Field(default="", description="Keywords to look for")
-    subject: str | None = Field(default=None, description="Restrict to a subject key or part of one")
-
-
-@tool("recall", "Search your own memory and the company knowledge base. Your most recent memories are already in your "
-      "context; use this to dig for older or specific ones.", RecallArgs)
-async def recall(ctx: ToolContext, args: RecallArgs) -> str:
-    rows = memory.search(ctx.agent_id, args.query, args.subject, limit=25)
-    if not rows:
-        return "nothing found"
-    return "\n".join(f"#{m.id} [{'company' if m.agent_id is None else 'own'}] [{m.subject}] {m.content}"
-                     + (f" (source: {m.source})" if m.source else "") for m in rows)
-
-
-class ForgetArgs(BaseModel):
-    memory_id: int
-
-
-@tool("forget", "Delete one of your own memories that turned out to be wrong or outdated.", ForgetArgs)
-async def forget(ctx: ToolContext, args: ForgetArgs) -> str:
-    if ctx.dry_run:
-        return "(dry run) would forget"
-    return "forgotten" if memory.forget(args.memory_id, ctx.agent_id) else "not found among your memories"
-
-
-class KbWriteArgs(BaseModel):
-    subject: str = Field(description="Short key, as in remember")
-    content: str = Field(description="A fact the whole company should know, verified, self-contained")
-    source: str = Field(default="", description="Where it comes from")
-
-
-@tool("kb_write", "Add a verified fact to the shared company knowledge base, visible to every colleague. Use it for "
-      "things others will need (how a customer's data is organised, how a supplier behaves, who decides what), not for "
-      "your private working notes.", KbWriteArgs)
-async def kb_write(ctx: ToolContext, args: KbWriteArgs) -> str:
-    if ctx.dry_run:
-        return "(dry run) would add to the knowledge base"
-    mid = memory.add(None, args.subject, args.content, "fact", args.source, ctx.customer_id, by=ctx.agent_id)
-    return f"added to the knowledge base (#{mid})"
 
 
 # ---------- colleagues ----------
@@ -95,7 +36,7 @@ class SendMessageArgs(BaseModel):
       "turn.", SendMessageArgs, mutating=True)
 async def send_message(ctx: ToolContext, args: SendMessageArgs) -> str:
     if args.to == ctx.agent_id:
-        raise ToolError("you cannot message yourself; use remember for notes")
+        raise ToolError("you cannot message yourself; use note for facts and continue_later to come back")
     if args.kind not in ("task", "chat", "report"):
         raise ToolError("kind must be task, chat or report")
     if args.to != "human":
@@ -396,8 +337,9 @@ class RequestDecisionArgs(BaseModel):
     case_id: int
     decider_name: str = Field(description="The person who decides, by name")
     decider_address: str = Field(description="Their email address exactly as in the customer's data or as they wrote to us")
-    basis: str = Field(description="Why this person decides: the policy clause, their own statement ('this comes to me'), "
-                       "or the org chart. They may redirect you; do not ask anyone who is authorised")
+    basis: str = Field(description="Why this person decides: the clause who_decides returns, their own earlier statement "
+                       "('this comes to me'), or the org chart. When the position is vacant, say so and why you ask "
+                       "the deputy or the exception route. They may redirect you")
     topic: str = Field(description="Short topic for the subject line")
     options: list[OptionArg] = Field(description="One to three options we can carry out; 'Do nothing' is added as the last option")
     do_nothing_effect: str = Field(description="What happens if nobody acts")
@@ -490,7 +432,7 @@ class SetObjectiveArgs(BaseModel):
     progress: str | None = Field(default=None, description="Where it stands now, one or two plain sentences the customer can read")
     next_step: str | None = None
     waiting_for: str | None = Field(default=None, description="Who or what it waits for and until when, as one plain sentence "
-                                    "the customer can read (e.g. 'Dr. Vogt to confirm whether the renewal is signed, by "
+                                    "the customer can read (e.g. 'the head of purchasing to confirm whether the renewal is signed, by "
                                     "Monday 14 December'); empty if not waiting")
     case_ids: list[int] | None = None
     customer_id: str | None = None

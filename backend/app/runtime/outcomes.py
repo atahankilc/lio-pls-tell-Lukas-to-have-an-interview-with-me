@@ -65,7 +65,7 @@ def report(customer_id: str | None = None, since: str | None = None) -> dict:
             by_resolution[c.resolution] = by_resolution.get(c.resolution, 0) + 1
 
     def answered(a: Approval) -> bool:
-        return any(m.thread_id == a.mail_thread_id and m.at >= a.created_at for m in in_mails)
+        return any(m.thread_id == a.mail_thread_id and m.at >= a.created_at and not m.auto_reply for m in in_mails)
     sent = [a for a in aps if a.mail_thread_id]
     decided = [a for a in aps if a.status == "decided"]
     to_decision = [_minutes(a.created_at, a.decided_at) for a in decided if a.decided_at]
@@ -74,7 +74,7 @@ def report(customer_id: str | None = None, since: str | None = None) -> dict:
         return threads[m.thread_id].kind if m.thread_id in threads else "unknown"
     sup_out = [m for m in out_mails if kind(m) == "supplier"]
     sup_threads_out = {m.thread_id for m in sup_out}
-    sup_answered = {m.thread_id for m in in_mails if m.thread_id in sup_threads_out}
+    sup_answered = {m.thread_id for m in in_mails if m.thread_id in sup_threads_out and not m.auto_reply}
     cust_out = [m for m in out_mails if kind(m) == "customer"]
     intents: dict[str, int] = {}
     for c in checks:

@@ -1,6 +1,6 @@
 # Project state
 
-_Last updated: Sat 12 Dec 2026, 01:50. Update this file whenever the state changes._
+_Last updated: Sat 12 Dec 2026, 09:00. Update this file whenever the state changes._
 
 ## Phase
 
@@ -63,6 +63,24 @@ user's word. First measurements (00:21–00:45 UTC): 9 cases, 6 awaiting supplie
 went out because the checker saw only the case card (fixed in checker-v3: it now sees the case's other
 threads). The mail provider caps new recipients (Q-050). Next: measure decision requests with checker-v3,
 then step 2 (knowledge foundation).
+
+Step-1 result with checker-v3 (00:21–01:05 UTC): 13 cases (9 awaiting supplier, 1 executing a decision,
+3 evidenced), 0 closed, 0 stalled; 1 decision request sent, answered in 4.2 min and recorded (option A);
+22 supplier mails, 9 of 10 supplier threads answered; checker refused 9 of 16 (some right, some strict on
+"one clear ask"; to be measured on a labelled set in step 4, not loosened by eye); USD 1.23 for 20 turns.
+Committed as 58f83bc (not pushed).
+
+**Sat 12 Dec, foundations step 2 (knowledge foundation) built, D-029.** Contract in
+`docs/architecture.md` ("Knowledge layer: step 2"). Ingestion reads every file once outside the agent
+loop (junior model, quote check, `doc_<type>` SQL tables, background loop while the clock runs, USD cap per
+batch); document-type registry (`app/knowledge/seeds/doc_types.json`); company model from the customer's
+own org chart, policy and contacts (`who_decides`, `company_people`); claims with trust set from the
+source replace `remember`/`recall`/`forget`/`kb_write` (`note`, `knowledge`); automatic replies become
+availability claims and do not count as answers; the layered briefing (customer card + task context,
+5,000 characters each) replaces the recency notes, and turns store `context_refs`; coverage endpoint
+`GET /api/knowledge/{customer}/coverage`. Tests: 238 green. UI: Intake card (ingestion progress), "understood" counts indexed files, decision-request box shows who and when and has no approve/reject buttons (the customer decides by mail). `company_v2` was migrated by hand (two
+columns added, the empty knowledge tables recreated). Run: full ingestion of the portal data, then the
+company runs on it.
 
 Earlier notes (before the retrospective):
 

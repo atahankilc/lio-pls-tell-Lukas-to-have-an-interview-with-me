@@ -85,11 +85,19 @@ def coverage(customer: Customer) -> dict:
         mem = s.scalar(select(func.count(Memory.id)).where(Memory.customer_id == cid, Memory.agent_id.is_not(None)))
         mem_agents = s.scalar(select(func.count(func.distinct(Memory.agent_id))).where(
             Memory.customer_id == cid, Memory.agent_id.is_not(None)))
+        from app.knowledge.models import Claim, Document
+        indexed = set(s.execute(select(Document.path, Document.checksum).where(
+            Document.customer_id == cid, Document.status == "indexed")).all())
+        claims = s.scalar(select(func.count(Claim.id)).where(Claim.customer_id == cid, Claim.status == "active"))
 
     # What was opened, by path: the versions and how.
     opened_sha: dict[str, set[str]] = defaultdict(set)
     read_paths, table_paths = set(), set()
     last_open: dict[str, datetime] = {}
+    # Read at ingestion (D-029): every indexed version counts as read, like an agent's own read.
+    for path, sha in indexed:
+        opened_sha[path].add(sha)
+        read_paths.add(path)
     for o in opens:
         opened_sha[o.path].add(o.sha256)
         (table_paths if o.how == "table" else read_paths).add(o.path)
@@ -160,7 +168,8 @@ def coverage(customer: Customer) -> dict:
         "last_sync": last_sync.ts.isoformat() if last_sync else None,
         "last_drop": ({"at": drop.ts.isoformat(), **{k: drop.payload.get(k, 0) for k in ("added", "changed", "removed")}}
                       if drop else None),
-        "knowledge": {"kb_entries": kb or 0, "agent_memories": mem or 0, "agents_with_memories": mem_agents or 0},
+        "knowledge": {"kb_entries": (kb or 0) + (claims or 0), "agent_memories": mem or 0,
+                      "agents_with_memories": mem_agents or 0, "claims": claims or 0, "indexed": len(indexed)},
     }
 
 
