@@ -173,6 +173,39 @@ async def test_no_decision_request_to_someone_out_of_office(world):
     assert "email thread #" in out
 
 
+async def test_mail_is_filed_under_the_right_case(world):
+    agent, fake = world
+    cid = await open_case(agent, subject={"supplier": "S-1"})
+    await call("send_email", ctx(agent), to=SUPPLIER, subject="Order 7 price", body="Please confirm 4.20.",
+               to_name="Sam Supplier", party_kind="supplier", party_key="S-1", case_id=cid, intent="info_request")
+    other = await open_case(agent, title="Order 8 late", subject={"supplier": "S-2"})
+    with session() as s:  # S-2 is a supplier we have written to before
+        s.add(MailThread(customer_id="testco", counterpart_address="x@two.test", kind="supplier", party_key="s-2",
+                         subject="old", status="waiting"))
+    age_outbound()
+    with pytest.raises(ToolError, match="is about supplier s-2"):
+        await call("send_email", ctx(agent), to=SUPPLIER, subject="Quote", body="Please quote 2027 volumes.",
+                   to_name="Sam Supplier", party_kind="supplier", party_key="S-1", case_id=other, intent="info_request")
+    # a reply is checked against its thread's own case, whatever case the agent was working on
+    with session() as s:
+        thread = s.scalars(select(MailThread).where(MailThread.case_id == cid)).one()
+    seen = []
+    orig = autonomy.gate
+
+    async def spy(**kw):
+        seen.append(kw["case_id"])
+        return await orig(**kw)
+    import app.runtime.autonomy as am
+    am.gate = spy
+    try:
+        await service.reply_email(agent_id=agent.id, thread_id=thread.id, body="Any news on the price?", case_id=other)
+    except service.MailRefused:
+        pass
+    finally:
+        am.gate = orig
+    assert seen == [cid]
+
+
 # ---------- decision requests ----------
 
 async def test_decision_request_goes_out_in_the_format_and_closes_by_mail(world):

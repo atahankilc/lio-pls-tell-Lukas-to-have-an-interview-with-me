@@ -254,6 +254,26 @@ def check_budget() -> None:
                           "be sent now. Note what you wanted to send and tell your manager it is waiting.")
 
 
+def check_case_party(case_id: int | None, party_kind: str, party_key: str) -> None:
+    """A supplier mail filed under a case must go to that case's supplier (a quote request to one supplier under
+    another supplier's late-delivery case confuses the case and its checks)."""
+    if not case_id or party_kind != "supplier":
+        return
+    from app.overseer.staffing import _threads_by_case, supplier_of
+    with session() as s:
+        c = s.get(Case, case_id)
+    if c is None:
+        return
+    want = (supplier_of(c, _threads_by_case([c.id]).get(c.id, [])) or "").lower()
+    got = slug(party_key).lower()
+    with session() as s:  # only a supplier key we know (a name or "every supplier" is not checked)
+        known = set(s.scalars(select(MailThread.party_key).where(MailThread.customer_id == c.customer_id,
+                                                                 MailThread.kind == "supplier")))
+    if want in known and got and want != got:
+        raise MailRefused(f"Case #{case_id} is about supplier {want}; this mail goes to {got}. File it under a case of "
+                          f"{got} (open one if the matter is new), or send it without a case if it is general.")
+
+
 def check_cooldown(address: str, thread_id: int | None = None) -> None:
     """No second mail to the same person (or in the same thread) within the cool-down unless they answered."""
     if cfg.cooldown_seconds <= 0:
@@ -493,6 +513,7 @@ async def send_email(*, agent_id: str, customer_id: str | None, to: str, subject
         raise MailRefused("Subject and body are both required.")
     addr = norm_address(to)
     check_recipient(addr, customer_id)
+    check_case_party(case_id, party_kind, party_key)
     check_budget()
     check_cooldown(addr)
     provider, inbox = _live_inbox(agent_id)
@@ -556,7 +577,8 @@ async def reply_email(*, agent_id: str, thread_id: int, body: str, intent: str =
     text = compose(body, agent, customer)
     subject = t.subject if norm_subject(t.subject) != t.subject.lower() else f"Re: {t.subject}"
     if not approved:
-        await _gate(agent_id=agent_id, customer_id=t.customer_id, case_id=case_id or t.case_id, thread_id=t.id,
+        # the thread's own case wins: a reply belongs to what the thread is about, not to the case at hand
+        await _gate(agent_id=agent_id, customer_id=t.customer_id, case_id=t.case_id or case_id, thread_id=t.id,
                     intent=intent, party_kind=t.kind, to_address=t.counterpart_address, to_name=t.counterpart_name,
                     subject=subject, body=body, thread_intent=t.intent if intent == "reply" else "",
                     thread_text=_thread_text(t.id))
