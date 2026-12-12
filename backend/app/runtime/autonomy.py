@@ -202,7 +202,8 @@ async def judge_mail(user: str, *, agent_id: str | None = None, metadata: dict |
     from app.runtime import llm
     try:
         r = await llm.call(model=CHECKER_MODEL, system=CHECKER_SYSTEM, messages=[{"role": "user", "content": user}],
-                           name="mail-check", agent_id=agent_id, json_schema=CHECKER_SCHEMA, max_tokens=4000,
+                           name="calibration-mail-check" if (metadata or {}).get("calibration") else "mail-check",
+                           agent_id=agent_id, json_schema=CHECKER_SCHEMA, max_tokens=4000,
                            metadata={"checker_version": CHECKER_VERSION, **(metadata or {})})
         out = json.loads(r.text)
         out["cost_usd"], out["trace_id"] = r.cost_usd, r.trace_id

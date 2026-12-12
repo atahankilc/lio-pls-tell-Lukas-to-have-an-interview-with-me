@@ -77,7 +77,7 @@ async def verdict(judge: str, work: str) -> tuple[str | None, str, float]:
     from app.runtime import llm
     e = next(e for e in list_evaluators() if e.name == judge)
     r = await llm.call(model=e.tier or "junior", system=JUDGE_SYSTEM.format(rubric=e.prompt.strip()),
-                       messages=[{"role": "user", "content": f"<work>\n{work}\n</work>"}], name=f"judge-{e.name}",
+                       messages=[{"role": "user", "content": f"<work>\n{work}\n</work>"}], name=f"calibration-judge-{e.name}",
                        json_schema=JUDGE_SCHEMA, max_tokens=8000,
                        metadata={"evaluator": e.name, "evaluator_version": e.version, "calibration": True})
     try:
