@@ -100,36 +100,68 @@ class Memory(Base):
 
 
 class Case(Base):
-    """A unit of procurement work the company is handling for a customer."""
+    """A unit of procurement work for a customer. One owner, the only writer; it ends in a resolution.
+
+    The lifecycle and exit rules are in docs/architecture.md (Operating model). `status` is derived
+    from `stage` and `waiting_on` by app.runtime.cases; agents never set it.
+    """
 
     __tablename__ = "cases"
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     customer_id: Mapped[str] = mapped_column(String(64), index=True)
-    type: Mapped[str] = mapped_column(String(64))  # free text key chosen by agents, e.g. "price_above_contract"
+    type: Mapped[str] = mapped_column(String(64))  # a key in the case_types registry
     title: Mapped[str] = mapped_column(String(300))
-    status: Mapped[str] = mapped_column(String(32), default="open")  # open | waiting_supplier | waiting_approval | resolved | dropped
+    status: Mapped[str] = mapped_column(String(32), default="open")  # derived: open | waiting_* | resolved | dropped
+    stage: Mapped[str] = mapped_column(String(16), default="evidenced")  # detected ... closed
     owner_agent_id: Mapped[str | None] = mapped_column(String(64), index=True, nullable=True)
     subject: Mapped[dict] = mapped_column(Json, default=dict)  # entity references found in the data
     evidence: Mapped[list] = mapped_column(Json, default=list)  # [{"source": path, "quote": str, ...}]
     summary: Mapped[str] = mapped_column(Text, default="")
     value_amount: Mapped[float | None] = mapped_column(nullable=True)  # money at stake
     value_currency: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    next_action: Mapped[str] = mapped_column(Text, default="")
+    next_action_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    waiting_on: Mapped[str] = mapped_column(String(16), default="")  # "" | supplier | decision | customer | data
+    wait_reason: Mapped[str] = mapped_column(Text, default="")
+    deadline_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    resolution: Mapped[str] = mapped_column(String(64), default="")
+    closing_proof: Mapped[dict] = mapped_column(Json, default=dict)
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    idle_wakes: Mapped[int] = mapped_column(Integer, default=0)
     created_by: Mapped[str] = mapped_column(String(64), default="system")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
 
 
 class Approval(Base):
-    """A decision only a human at the customer may take. Agents request, never grant."""
+    """A decision request to a named person at the customer. Agents request; the person decides by mail.
+
+    Kept under its old name because the UI, the timeline and the events use it.
+    """
 
     __tablename__ = "approvals"
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     case_id: Mapped[int | None] = mapped_column(ForeignKey("cases.id"), nullable=True)
+    customer_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     requested_by: Mapped[str] = mapped_column(String(64))
-    approver: Mapped[str] = mapped_column(String(200))  # person or role at the customer
-    question: Mapped[str] = mapped_column(Text)
-    status: Mapped[str] = mapped_column(String(16), default="pending")  # pending | approved | rejected
-    answer: Mapped[str] = mapped_column(Text, default="")
+    approver: Mapped[str] = mapped_column(String(200))  # display: the decider's name
+    decider_name: Mapped[str] = mapped_column(String(200), default="")
+    decider_address: Mapped[str] = mapped_column(String(320), default="")
+    basis: Mapped[str] = mapped_column(Text, default="")  # why this person decides
+    topic: Mapped[str] = mapped_column(String(300), default="")
+    question: Mapped[str] = mapped_column(Text)  # the rendered request
+    options: Mapped[list] = mapped_column(Json, default=list)  # [{"key", "action", "effect"}]
+    recommended: Mapped[str] = mapped_column(String(8), default="")
+    why_now: Mapped[str] = mapped_column(Text, default="")
+    after_reply: Mapped[str] = mapped_column(Text, default="")
+    evidence: Mapped[list] = mapped_column(Json, default=list)
+    due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    mail_thread_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    status: Mapped[str] = mapped_column(String(16), default="pending")  # pending | decided | redirected | withdrawn
+    chosen: Mapped[str] = mapped_column(String(16), default="")
+    decided_by: Mapped[str] = mapped_column(String(200), default="")
+    decision_email_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    answer: Mapped[str] = mapped_column(Text, default="")  # the decider's words (quote)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 

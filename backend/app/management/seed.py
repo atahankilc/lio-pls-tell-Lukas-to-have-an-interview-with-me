@@ -118,4 +118,8 @@ def startup_seed() -> None:
     refreshed = evaluators.refresh_defaults()
     if refreshed:
         log.info("default evaluators moved to the current prompt: %s", refreshed)
-    ensure_ceo()
+    # D-028: a fresh company starts with an account lead per customer (app.runtime.roles); the CEO is
+    # not seeded until the overseer replaces it (foundations step 5). SEED_CEO=1 brings it back.
+    import os
+    if os.environ.get("SEED_CEO") == "1":
+        ensure_ceo()

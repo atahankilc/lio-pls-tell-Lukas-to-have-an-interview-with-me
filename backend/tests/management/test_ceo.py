@@ -32,6 +32,12 @@ async def use(tool_name, /, ctx=CEO, **args):
         return out
 
 
+@pytest.fixture(autouse=True)
+def _seed_ceo(monkeypatch):
+    """D-028: a fresh company has no CEO; these tests are about the CEO (step 5 replaces it with the overseer)."""
+    monkeypatch.setenv("SEED_CEO", "1")
+
+
 @pytest.fixture
 def company(clean_db):
     seed.startup_seed()
@@ -379,17 +385,14 @@ async def test_performance_shows_mail_autonomy_and_draft_outcomes(company):
                             text="b", created_at=t0, decided_by="ceo" if minutes else "",
                             note="Name the order." if status == "rejected" else "",
                             decided_at=t0 + timedelta(minutes=minutes) if minutes else None))
-    sen = (await use("agent_performance", agent_id=senior.id))["mail"]
-    assert (sen["autonomy"], sen["source"]) == ("send", "tier default (senior)")
-    blo = (await use("agent_performance", agent_id=blocked.id))["mail"]
-    assert blo["autonomy"] == "review" and blo["source"].startswith("explicit override")
+    # D-023: nobody's mail waits for a manager any more; drafts held by the founder's brake are still counted.
     jun = (await use("agent_performance", agent_id=junior.id))["mail"]
-    assert (jun["autonomy"], jun["reviewer"]) == ("review", "ceo")
+    assert jun["autonomy"] == "send" and jun["reviewer"] == "founder (human)"
     author = jun["as_author"]
     assert (author["approved"], author["rejected"], author["pending"], author["approval_rate"]) == (2, 1, 1, 0.667)
     assert author["recent_rejections"][0]["note"] == "Name the order."
     boss = (await use("agent_performance", agent_id="ceo"))["mail"]["as_reviewer"]
-    assert (boss["decided"], boss["approved"], boss["rejected"], boss["waiting_on_it_now"]) == (3, 2, 1, 1)
+    assert (boss["decided"], boss["approved"], boss["rejected"], boss["waiting_on_it_now"]) == (3, 2, 1, 0)  # pending mail waits for the founder now
     assert boss["wait_avg_minutes"] == 20.0 and boss["wait_median_minutes"] == 20.0
 
 

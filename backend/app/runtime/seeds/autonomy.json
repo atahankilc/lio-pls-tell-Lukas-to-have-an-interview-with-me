@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "note": "Autonomy tier per mail intent (D-023). 0 = hard checks only; 1 = hard checks plus the clean-context checker; 2 = needs a recorded decision on the case, plus the checker. Tiers move down only through the overseer.",
+  "policies": [
+    {"intent": "status_request", "tier": 0},
+    {"intent": "reply", "tier": 0},
+    {"intent": "info_request", "tier": 1},
+    {"intent": "question", "tier": 1},
+    {"intent": "decision_request", "tier": 1},
+    {"intent": "commitment", "tier": 2}
+  ]
+}

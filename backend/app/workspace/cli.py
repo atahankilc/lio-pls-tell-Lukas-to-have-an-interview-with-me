@@ -45,7 +45,8 @@ def main(argv: list[str] | None = None) -> int:
         except onboarding.OnboardingError as e:
             parser.error(str(e))
         print(f"customer {r['id']!r} ({r['name']}) from {r['source']['kind']} at {r['workspace_path']}: "
-              f"{r['files']} files" + ("; the CEO has been asked to staff it" if r["ceo_told"] else "; no CEO to tell"))
+              f"{r['files']} files" + (f"; account lead {r['account_lead']} hired" if r.get("account_lead")
+                                        else "; the CEO has been asked to staff it" if r["ceo_told"] else "; nobody to tell"))
     elif args.cmd == "sync":
         r = asyncio.run(sync.sync_customer(args.id, force=args.force))
         print(f"{r.source}: {r.total} files, {len(r.added)} added, {len(r.changed)} changed, "

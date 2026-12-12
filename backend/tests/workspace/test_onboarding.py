@@ -30,16 +30,23 @@ def ceo_tasks():
         return [m.body for m in s.scalars(select(Message).where(Message.to_id == "ceo", Message.kind == "task"))]
 
 
-async def test_onboard_a_folder_customer_and_tell_the_ceo(ceo, tmp_path, monkeypatch):
+async def test_onboard_a_folder_customer_and_staff_it_with_an_account_lead(ceo, tmp_path, monkeypatch):
     monkeypatch.setenv("WORKSPACE_DB_DIR", str(tmp_path / "duck"))
     sync.reset()
     made = build_demo(tmp_path / "nordholz")
     assert 10 <= len(made) <= 20
     r = await onboarding.onboard("nordholz", "Nordholz Möbelwerk", {"kind": "folder", "path": str(tmp_path / "nordholz")})
-    assert r["files"] == len(made) and r["source"] == {"kind": "folder"} and r["ceo_told"]
+    assert r["files"] == len(made) and r["source"] == {"kind": "folder"} and not r["ceo_told"]
+    assert r["account_lead"] == "lead-nordholz"  # D-028: a template hire, not a CEO task
     assert evs("customer.onboarded") == [("nordholz", {"name": "Nordholz Möbelwerk", "files": len(made),
                                                        "source": "folder", "by": "human"})]
-    assert ceo_tasks() == [f"New customer Nordholz Möbelwerk (nordholz): {len(made)} files. Staff it."]
+    assert ceo_tasks() == []
+    with session() as s:
+        lead = s.get(Agent, "lead-nordholz")
+        first = s.scalars(select(Message).where(Message.to_id == "lead-nordholz")).one()
+    assert lead.role == "account_lead" and lead.scope == {"customer": "nordholz"} and "send_email" in lead.tools
+    assert "Nordholz Möbelwerk" in lead.system_prompt and "{" not in lead.system_prompt
+    assert first.kind == "task" and "account lead" in first.body
     with pytest.raises(onboarding.OnboardingError, match="already exists"):
         await onboarding.onboard("nordholz", "Again", {"kind": "folder", "path": str(tmp_path / "nordholz")})
 
@@ -133,5 +140,5 @@ def test_cli(ceo, tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("WORKSPACE_DB_DIR", str(tmp_path / "duck"))
     build_demo(tmp_path / "demo")
     assert cli_main(["add-customer", "nordholz", "Nordholz", str(tmp_path / "demo")]) == 0
-    assert "the CEO has been asked to staff it" in capsys.readouterr().out
-    assert len(ceo_tasks()) == 1
+    assert "account lead lead-nordholz" in capsys.readouterr().out
+    assert ceo_tasks() == []

@@ -1,0 +1,365 @@
+"""The operating model (D-022, D-023): case types and exit rules, decision requests that close by mail,
+autonomy by the risk of the action, the clock's wake rules. Fake mail provider, no model calls."""
+from datetime import timedelta
+
+import pytest
+from sqlalchemy import select
+
+from app.core.db import session
+from app.core.models import Approval, Case, Message, now
+from app.core.tools import ToolError
+from app.mail import service
+from app.mail.models import MailMessage, MailThread
+from app.runtime import autonomy, cases, messaging, scheduler
+from app.runtime.models import MailCheck
+from tests.mail.test_mail import STAFF, SUPPLIER, age_outbound, call, ctx, world  # noqa: F401  (fixture)
+
+
+def in_hours(h: float) -> str:
+    return (now() + timedelta(hours=h)).isoformat()
+
+
+async def open_case(agent, **kw):
+    args = dict(type="price_above_contract", title="Order 7 above contract", summary="Price 4.65 vs contract 4.20.",
+                evidence=[{"source": "people/list.csv", "quote": "4.65"}], value_amount=450.0, value_currency="EUR",
+                next_action="Ask the supplier for a corrected confirmation")
+    args.update(kw)
+    out = await call("open_case", ctx(agent), **args)
+    return int(out.split("#")[1].split()[0])
+
+
+def case(cid) -> Case:
+    with session() as s:
+        return s.get(Case, cid)
+
+
+DECISION = dict(decider_name="Bea Buyer", decider_address=STAFF, basis="the purchasing policy routes price deviations to "
+                "the category lead", topic="Order 7 price", options=[
+                    {"action": "Reject the price and ask for a corrected confirmation", "effect": "saves 450 EUR"},
+                    {"action": "Accept for this order only", "effect": "pays 450 EUR more once"}],
+                do_nothing_effect="the order is invoiced at 4.65", recommended="A", why_now="invoice runs Friday",
+                after_reply="I write to the supplier with your decision", evidence=[
+                    {"source": "people/list.csv", "quote": "4.65 confirmed vs 4.20 contract"}])
+
+
+# ---------- registry and lifecycle ----------
+
+async def test_registry_is_seeded_and_unknown_types_are_refused(world):
+    agent, _ = world
+    keys = {t.key for t in cases.list_types("testco")}
+    assert {"price_above_contract", "contract_renewal", "late_or_unconfirmed_order"} <= keys
+    with pytest.raises(ToolError, match="unknown case type"):
+        await open_case(agent, type="paid_loss")
+    out = await call("list_case_types", ctx(agent))
+    assert "price_above_contract" in out and "Ask the supplier for" in out
+    from app.core.tools import get_tool
+    spec = get_tool("propose_case_type")
+    await spec.fn(ctx(agent), spec.args_model(
+        key="missing_certificate", name="Missing certificate", description="d",
+        resolutions=[{"code": "received", "label": "Certificate received", "proof": "evidence"}],
+        decider_roles=["quality"], closing_evidence="The certificate is on file."))
+    cid = await open_case(agent, type="missing_certificate")
+    assert case(cid).type == "missing_certificate"
+
+
+async def test_open_case_is_dated_and_derives_status(world):
+    agent, _ = world
+    cid = await open_case(agent)
+    c = case(cid)
+    assert (c.stage, c.status, c.owner_agent_id) == ("evidenced", "open", agent.id)
+    assert c.next_action_at <= now() and c.next_action.startswith("Ask the supplier")
+    assert cases.derive_status("awaiting", "supplier", "") == "waiting_supplier"
+    assert cases.derive_status("awaiting", "decision", "") == "waiting_approval"
+    assert cases.derive_status("closed", "", "invalid") == "dropped"
+    assert cases.derive_status("closed", "", "corrected") == "resolved"
+
+
+async def test_waits_are_dated_and_short(world):
+    agent, _ = world
+    cid = await open_case(agent)
+    with pytest.raises(ToolError, match="4 hours"):
+        await call("update_case", ctx(agent), case_id=cid, stage="awaiting", waiting_on="supplier", next_action_at=in_hours(9))
+    with pytest.raises(ToolError, match="waiting_on"):
+        await call("update_case", ctx(agent), case_id=cid, stage="awaiting", next_action_at=in_hours(1))
+    await call("update_case", ctx(agent), case_id=cid, stage="awaiting", waiting_on="supplier", next_action_at=in_hours(9),
+               wait_reason="the supplier promised the corrected confirmation by Tuesday")
+    assert case(cid).status == "waiting_supplier"
+    with pytest.raises(ToolError, match="close_case"):
+        await call("update_case", ctx(agent), case_id=cid, stage="closed")
+
+
+async def test_only_the_owner_writes(world):
+    agent, _ = world
+    from app.runtime import registry
+    from app.runtime.registry import AgentSpec
+    other = registry.hire_agent(AgentSpec(name="O", title="t", role="r", system_prompt="x", scope={"customer": "testco"}))
+    cid = await open_case(agent)
+    with pytest.raises(ToolError, match="only the owner"):
+        await call("update_case", ctx(other), case_id=cid, next_action="x")
+    with pytest.raises(ToolError, match="only the owner"):
+        await call("close_case", ctx(other), case_id=cid, resolution="invalid", summary="s",
+                   evidence=[{"kind": "file", "ref": "people/list.csv"}])
+
+
+async def test_close_needs_a_resolution_of_the_type_and_real_proof(world):
+    agent, _ = world
+    cid = await open_case(agent)
+    with pytest.raises(ToolError, match="not a resolution"):
+        await call("close_case", ctx(agent), case_id=cid, resolution="informed", summary="told the buyer")
+    with pytest.raises(ToolError, match="recorded decision"):
+        await call("close_case", ctx(agent), case_id=cid, resolution="accepted_once", summary="s")
+    with pytest.raises(ToolError, match="resolves"):
+        await call("close_case", ctx(agent), case_id=cid, resolution="corrected", summary="s",
+                   evidence=[{"kind": "file", "ref": "nowhere.pdf"}])
+    out = await call("close_case", ctx(agent), case_id=cid, resolution="corrected", summary="Supplier corrected the price.",
+                     evidence=[{"kind": "file", "ref": "people/list.csv", "quote": "corrected"}])
+    c = case(cid)
+    assert "closed" in out and (c.stage, c.status, c.resolution, c.next_action_at) == ("closed", "resolved", "corrected", None)
+    assert c.closing_proof["evidence"][0]["ref"] == "people/list.csv"
+    other = await open_case(agent)
+    await call("close_case", ctx(agent), case_id=other, resolution="duplicate", summary="same", duplicate_of=cid)
+    assert case(other).status == "dropped"
+
+
+# ---------- decision requests ----------
+
+async def test_decision_request_goes_out_in_the_format_and_closes_by_mail(world):
+    agent, fake = world
+    cid = await open_case(agent)
+    out = await call("request_decision", ctx(agent), case_id=cid, due_at=in_hours(24), **DECISION)
+    assert "email thread #" in out
+    sent = fake.sent[0]
+    assert sent["to"] == STAFF and sent["subject"].startswith("DECISION by ") and sent["subject"].endswith("(A/B/C)")
+    text = sent["text"]
+    assert text.startswith("Recommend A: Reject the price") and 'Reply "A", "B" or "C".' in text
+    assert "C) Do nothing: the order is invoiced at 4.65" in text and "After your reply I will:" in text
+    assert "If this is not yours to decide" in text and ".." not in text and "\nWhy you: the purchasing policy" in text
+    with session() as s:
+        a = s.scalars(select(Approval)).one()
+        t = s.get(MailThread, a.mail_thread_id)
+    assert (a.status, a.recommended, t.kind, t.intent) == ("pending", "A", "customer", "decision_request")
+    c = case(cid)
+    assert (c.stage, c.waiting_on, c.status) == ("awaiting", "decision", "waiting_approval")
+    assert c.next_action_at <= now() + timedelta(minutes=61)
+    with pytest.raises(ToolError, match="already has a pending"):
+        await call("request_decision", ctx(agent), case_id=cid, due_at=in_hours(24), **DECISION)
+
+    # the reply wakes the case owner with the options next to it
+    fake.deliver(STAFF, "Re: " + sent["subject"], "A - go ahead and reject it.\nBea", thread_id=sent["thread_id"],
+                 from_name="Bea Buyer")
+    assert await service.poll_once() == 1
+    wake = messaging.unread(agent.id)[-1]
+    assert f"decision request #{a.id}" in wake.body and "record_decision" in wake.body and wake.meta["case_id"] == cid
+    with session() as s:
+        email = s.scalars(select(MailMessage).where(MailMessage.direction == "in")).one()
+    with pytest.raises(ToolError, match="own words"):
+        await call("record_decision", ctx(agent), approval_id=a.id, option="A", email_id=email.id, quote="yes do it")
+    with pytest.raises(ToolError, match="option must be"):
+        await call("record_decision", ctx(agent), approval_id=a.id, option="Z", email_id=email.id, quote="A - go ahead")
+    out = await call("record_decision", ctx(agent), approval_id=a.id, option="a", email_id=email.id,
+                     quote="A - go ahead and reject it.")
+    assert "chose A" in out
+    c = case(cid)
+    assert (c.stage, c.waiting_on) == ("decided", "") and c.next_action.startswith("Carry out option A")
+    with session() as s:
+        a = s.get(Approval, a.id)
+    assert (a.status, a.chosen, a.decided_by, a.decision_email_id) == ("decided", "A", STAFF, email.id)
+
+    # now the commitment to the supplier is allowed, and the case closes by decision
+    age_outbound()
+    await call("send_email", ctx(agent), to=SUPPLIER, subject="Order 7 price", body="We reject 4.65; please correct to 4.20.",
+               to_name="Sam Supplier", party_kind="supplier", party_key="S-1", intent="commitment", case_id=cid)
+    await call("close_case", ctx(agent), case_id=cid, resolution="partial", summary="Rejected as decided.")
+    assert case(cid).closing_proof["option"] == "A"
+
+
+async def test_redirect_and_a_new_request(world):
+    agent, fake = world
+    cid = await open_case(agent)
+    await call("request_decision", ctx(agent), case_id=cid, due_at=in_hours(24), **DECISION)
+    fake.deliver(STAFF, "Re: x", "Not mine, this goes to the head of procurement.", thread_id=fake.sent[0]["thread_id"])
+    await service.poll_once()
+    with session() as s:
+        a = s.scalars(select(Approval)).one()
+        email = s.scalars(select(MailMessage).where(MailMessage.direction == "in")).one()
+    await call("record_decision", ctx(agent), approval_id=a.id, option="redirect", email_id=email.id,
+               quote="Not mine, this goes to the head of procurement.")
+    assert case(cid).stage == "routed"
+    age_outbound()
+    await call("request_decision", ctx(agent), case_id=cid, due_at=in_hours(24), **DECISION)  # a new one is allowed
+
+
+async def test_the_founder_decides_from_the_ui(world):
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+    agent, _ = world
+    cid = await open_case(agent)
+    await call("request_decision", ctx(agent), case_id=cid, due_at=in_hours(24), **DECISION)
+    with TestClient(app) as c:
+        r = c.post("/api/runtime/approvals/1/decide", json={"status": "approved", "answer": "go"})
+        assert r.status_code == 200 and r.json()["option"] == "A"
+        assert c.post("/api/runtime/approvals/1/decide", json={"option": "B"}).status_code == 400
+    assert case(cid).stage == "decided"
+    assert any("option A" in m.body for m in messaging.unread(agent.id))
+
+
+# ---------- autonomy by the risk of the action ----------
+
+async def test_hard_checks_by_intent(world):
+    agent, fake = world
+    cid = await open_case(agent)
+    with pytest.raises(ToolError, match="goes to supplier"):
+        await call("send_email", ctx(agent), to=STAFF, subject="s", body="b", to_name="Bea", party_kind="customer",
+                   party_key="bea", intent="status_request")
+    with pytest.raises(ToolError, match="request_decision"):
+        await call("send_email", ctx(agent), to=STAFF, subject="s", body="b", to_name="Bea", party_kind="customer",
+                   party_key="bea", intent="decision_request")
+    with pytest.raises(ToolError, match="no recorded decision"):
+        await call("send_email", ctx(agent), to=SUPPLIER, subject="s", body="We accept.", to_name="Sam",
+                   party_kind="supplier", party_key="S-1", intent="commitment", case_id=cid)
+    with pytest.raises(ToolError, match="intent must be"):
+        await call("send_email", ctx(agent), to=SUPPLIER, subject="s", body="b", to_name="Sam", party_kind="supplier",
+                   party_key="S-1", intent="chat")
+    assert fake.sent == []
+    with session() as s:
+        rows = list(s.scalars(select(MailCheck)))
+    assert len(rows) == 4 and all(r.verdict == "fail" and r.stage == "hard" for r in rows)
+
+
+async def test_tiers_decide_whether_the_checker_runs(world, monkeypatch):
+    agent, fake = world
+    asked = []
+
+    async def checker(**kw):
+        asked.append(kw["intent"])
+        return {"verdict": "fail" if "accept" in kw["body"] else "pass", "checks": {"one_clear_ask": True},
+                "reasons": "it accepts a price", "cost_usd": 0.001, "trace_id": None}
+    monkeypatch.setattr(autonomy, "check", checker)
+    await call("send_email", ctx(agent), to=SUPPLIER, subject="Status", body="When will order 7 ship?", to_name="Sam",
+               party_kind="supplier", party_key="S-1", intent="status_request")
+    assert asked == []  # tier 0
+    age_outbound()
+    with pytest.raises(ToolError, match="checker stopped"):
+        await call("send_email", ctx(agent), to=SUPPLIER, subject="Price", body="We accept 4.65.", to_name="Sam",
+                   party_kind="supplier", party_key="S-2", intent="info_request")
+    assert asked == ["info_request"] and len(fake.sent) == 1
+    with session() as s:
+        last = s.scalars(select(MailCheck).order_by(MailCheck.id.desc())).first()
+    assert (last.stage, last.verdict, last.tier, last.checker_version) == ("checker", "fail", 1, autonomy.CHECKER_VERSION)
+
+
+async def test_a_reply_in_a_decision_thread_is_checked(world, monkeypatch):
+    agent, fake = world
+    cid = await open_case(agent)
+    await call("request_decision", ctx(agent), case_id=cid, due_at=in_hours(24), **DECISION)
+    fake.deliver(STAFF, "Re: x", "What is the contract price exactly?", thread_id=fake.sent[0]["thread_id"])
+    await service.poll_once()
+    asked = []
+
+    async def checker(**kw):
+        asked.append(kw["intent"])
+        return {"verdict": "pass", "checks": {}, "reasons": "", "cost_usd": 0.0, "trace_id": None}
+    monkeypatch.setattr(autonomy, "check", checker)
+    with session() as s:
+        tid = s.scalars(select(Approval)).one().mail_thread_id
+    await call("reply_email", ctx(agent), thread_id=tid, body="4.20 EUR per piece, clause 4.")
+    assert asked == ["reply"]  # plain replies are tier 0, but this thread carries a decision request
+
+
+@pytest.mark.real_checker
+async def test_checker_fails_closed(clean_db, monkeypatch):
+    from app.runtime import llm
+
+    async def broken(**kw):
+        raise RuntimeError("no key")
+    monkeypatch.setattr(llm, "call", broken)
+    out = await autonomy.check(intent="info_request", party_kind="supplier", to_name="Sam", to_address=SUPPLIER,
+                               subject="s", body="b", case_id=None, thread_text="", decision=None, agent_id=None)
+    assert out["verdict"] == "fail" and "could not run" in out["reasons"]
+
+
+# ---------- the clock ----------
+
+async def test_due_cases_wake_their_owner_and_idle_turns_stall(world):
+    agent, _ = world
+    cid = await open_case(agent)
+    messaging.mark_read([m.id for m in messaging.unread(agent.id)])
+    trigger, _, duty, due = scheduler.next_wake(agent)
+    assert (trigger, duty, due) == ("case", None, [cid])
+    started = now()
+    for i in range(cases.STALL_AFTER):
+        before = scheduler._case_snapshot([cid])
+        stalled = scheduler.guard_idle_cases([cid], before, started)
+        assert case(cid).next_action_at > now() + timedelta(minutes=29)
+        with session() as s:
+            s.get(Case, cid).next_action_at = now() - timedelta(seconds=1)
+    assert stalled == [cid] and case(cid).idle_wakes == cases.STALL_AFTER
+    assert "(stalled)" in cases.case_card(cid)
+    # a turn that moves the case resets the count
+    await call("update_case", ctx(agent), case_id=cid, next_action="Write to the supplier", next_action_at=in_hours(1))
+    assert case(cid).idle_wakes == 0 and scheduler.next_wake(agent) is None
+
+
+async def test_due_case_turn_shows_the_case_card(world, monkeypatch):
+    from app.runtime import agent as agent_loop
+    from app.runtime import llm
+    from tests.runtime.test_agent_loop import scripted
+    agent, _ = world
+    cid = await open_case(agent)
+    call_, seen = scripted([{"text": "Wrote to the supplier."}])
+    monkeypatch.setattr(llm, "call", call_)
+    res = await agent_loop.run_turn(agent.id, "case", due_case_ids=[cid])
+    ctx_text = seen[0]["messages"][0]["content"]
+    assert "Cases due now" in ctx_text and f"Case #{cid}" in ctx_text and "How this type ends" in ctx_text
+    assert "office hours" in seen[0]["system"] and "verify authority" not in seen[0]["system"].lower()
+    with session() as s:
+        from app.runtime.models import Turn
+        assert s.get(Turn, res.turn_id).case_id == cid
+
+
+async def test_continue_later_is_capped():
+    from app.core.tools import get_tool
+    with pytest.raises(Exception):
+        get_tool("continue_later").args_model(minutes=600, note="Monday")
+
+
+async def test_outcomes_report(world):
+    from app.runtime import outcomes
+    agent, fake = world
+    cid = await open_case(agent)
+    await call("request_decision", ctx(agent), case_id=cid, due_at=in_hours(24), **DECISION)
+    r = outcomes.report("testco")
+    assert r["cases"]["total"] == 1 and r["cases"]["with_external_mail"] == 1
+    assert r["decision_requests"]["sent"] == 1 and r["mail"]["to_customer_staff"] == 1
+    assert r["mail"]["cleared_by_intent"] == {"decision_request": 1}
+
+
+def test_no_message_wakes_after_report(world):
+    agent, _ = world
+    messaging.mark_read([m.id for m in messaging.unread(agent.id)])
+    messaging.send_message("system", agent.id, "fyi", kind="report")
+    assert scheduler.next_wake(agent) is None
+    with session() as s:
+        assert s.scalars(select(Message).where(Message.to_id == agent.id)).first() is not None
+
+
+@pytest.mark.real_checker
+async def test_checker_sees_the_case_mail_of_other_threads(world, monkeypatch):
+    from app.runtime import llm
+    agent, fake = world
+    cid = await open_case(agent)
+    await call("send_email", ctx(agent), to=SUPPLIER, subject="Order 7 price", body="Please send a corrected confirmation.",
+               to_name="Sam", party_kind="supplier", party_key="S-1", intent="status_request", case_id=cid)
+    fake.deliver(SUPPLIER, "Re: Order 7 price", "We offer a credit note of 450 EUR instead.", thread_id=fake.sent[0]["thread_id"])
+    await service.poll_once()
+    seen = []
+
+    async def fake_llm(**kw):
+        from app.runtime.llm import LLMResult
+        seen.append(kw["messages"][0]["content"])
+        return LLMResult(text='{"checks": {}, "verdict": "pass", "reasons": ""}', tool_calls=[], stop_reason="end",
+                         model="fake", input_tokens=1, output_tokens=1, cost_usd=0.0)
+    monkeypatch.setattr(llm, "call", fake_llm)
+    await call("request_decision", ctx(agent), case_id=cid, due_at=in_hours(24), **DECISION)
+    assert "credit note of 450 EUR" in seen[0] and "other threads" in seen[0]

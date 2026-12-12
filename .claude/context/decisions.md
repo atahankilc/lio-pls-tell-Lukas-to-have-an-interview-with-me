@@ -223,3 +223,34 @@ draft decisions and the sync history; build the new foundations; start a fresh c
 earlier conversations but none of the old notes. Langfuse keeps the first run as the "before". A full
 dump of the first run is in `data/db-archive/` (local). Planning has no hour estimates (the user:
 "zaman sınırı 1 haftaymış gibi düşün").
+
+## D-028: Step 1 contracts accepted; the step-1 run (Sat 12 Dec; user)
+
+The user approved the operating-model and knowledge-schema contracts in `docs/architecture.md`
+("Operating model", "Knowledge layer: schema"): "onaylıyorum, öneriler ok". With it:
+- The fresh company starts with one account lead per customer from a repo role template; the CEO
+  is not seeded until the overseer (step 5).
+- The step-1 run uses a new, separate database that carries over only the earlier mail threads and
+  messages, so agents know the conversations without the old notes and cases.
+- Agents' mail goes out directly in that run (`MAIL_REQUIRE_APPROVAL=0`), controlled by the
+  action-risk tiers and the checker: "ilk mailler direkt gitsin".
+Consequence: D-018's manager review of drafts is no longer used (D-023).
+
+## D-029: Mail moves from AgentMail to Resend Inboxes on the Atem domain (Sat 12 Dec; user, on Claude's proposal)
+
+The user: "evet, Resend'e geçelim". Replaces D-013. The user already sends the atem-lab site's
+contact mail through Resend; the domain is verified there (sending only, receiving not yet on).
+Verified 12 Dec from Resend docs and the dashboard:
+- Resend **Inboxes**: an address on our own verified domain, with threads stored and grouped by
+  Resend, list/retrieve threads and emails, reply-in-thread (`POST .../threads/{id}/emails/{id}/reply`;
+  Resend sets In-Reply-To/References). Polling works, no public webhook URL needed. Needs receiving
+  (MX) enabled on the domain.
+- Free plan: 3 inboxes, 100 mails/day and 3,000/month, **sent and received both count**, shared with
+  the site's contact form (which uses almost none). 3 domains (1 used); a subdomain is a separate
+  domain entry. 10 requests/s per team. No new-account recipient cap like AgentMail's (Q-050).
+- The root domain has no MX record today, so receiving can be turned on without breaking other mail.
+Consequence: a `ResendInboxProvider` behind `MailProvider`; AgentMail threads stay readable until
+they close. Every new address is registered as a sender in the portal before it sends. Inboxes live on the
+subdomain `team.atem-lab.com` (user: "alt domain olsun"), added in Resend on 12 Dec with sending and
+receiving on (region eu-west-1); its DNS records (DKIM TXT, two SPF CNAMEs, one MX) go into GoDaddy.
+Open: the 100/day quota caps how much the agents can mail.

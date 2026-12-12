@@ -41,7 +41,7 @@ def discovered():
 
 async def test_first_mail_names_the_place_after_the_supplier(ws):
     agent, _ = ws
-    await call("send_email", ctx(agent), to=CONTACT, subject="Crates", body="Hello.", to_name="Anna Lund",
+    await call("send_email", ctx(agent), intent="status_request", to=CONTACT, subject="Crates", body="Hello.", to_name="Anna Lund",
                party_kind="supplier", party_key="V-501")
     assert discovered() == [{"place": "supplier:v-501", "kind": "supplier", "name": "North Crates", "country": "NO"}]
 
@@ -49,7 +49,7 @@ async def test_first_mail_names_the_place_after_the_supplier(ws):
 async def test_unknown_supplier_falls_back_to_the_domain(ws):
     agent, _ = ws
     service.cfg.allowlist = "bob@other-vendor.test"
-    await call("send_email", ctx(agent), to="bob@other-vendor.test", subject="Hi", body="Hello.", to_name="Bob Smith",
+    await call("send_email", ctx(agent), intent="status_request", to="bob@other-vendor.test", subject="Hi", body="Hello.", to_name="Bob Smith",
                party_kind="supplier", party_key="ZZ-9")
     assert discovered()[0]["name"] == "other-vendor.test"
 

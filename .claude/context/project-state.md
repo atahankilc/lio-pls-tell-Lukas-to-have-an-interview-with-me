@@ -1,6 +1,6 @@
 # Project state
 
-_Last updated: Sat 12 Dec 2026, 00:45. Update this file whenever the state changes._
+_Last updated: Sat 12 Dec 2026, 01:50. Update this file whenever the state changes._
 
 ## Phase
 
@@ -48,13 +48,21 @@ in their `docs/workstreams/*.md` brief; a fresh session continues from that brie
 
 ## Next
 
-**Sat 12 Dec, after the first run: retrospective and redesign.** The first run produced no
-outcomes (11 cases, 0 resolved, 0 decision requests). Findings with IDs:
-`docs/acme/private/retro-2026-12-12.md` (local). Research-backed redesign, waiting for the
-founder's decisions: `docs/design/foundations.md`. **Accepted by the founder (D-019 to D-027).**
-Work follows foundations §10, step 1 first (operating model in code). A full DB dump of the first run is in
-`data/db-archive/` (local). The founder asked: no hour estimates or deadline framing; plan as
-if there were a week.
+**Sat 12 Dec, foundations step 1 (operating model in code) is built and running.** Contracts in
+`docs/architecture.md` ("Operating model", "Knowledge layer: schema"), accepted as D-028. Built:
+case-type registry with exit rules (`app/runtime/cases.py`, `seeds/case_types.json`), decision requests
+that close by mail (`decisions.py`, `request_decision` / `record_decision`), autonomy by mail intent with
+a clean-context checker (`autonomy.py`, `mail_checks`), due-case wakes and the idle/stall guard in the
+scheduler, the new charter, the account-lead role template (`roles/account_lead.md`), outcome numbers
+(`GET /api/runtime/outcomes`), knowledge schema and write rules (`app/knowledge/`). Tests: 232 green.
+
+The step-1 run uses database `company_v2` (fresh company, only the mail history carried over) on :8000
+with `MAIL_DRY_RUN=0 MAIL_REQUIRE_APPROVAL=0 EVAL_INTERVAL_SECONDS=0`; the old API was stopped on the
+user's word. First measurements (00:21–00:45 UTC): 9 cases, 6 awaiting supplier with dated follow-ups,
+12 supplier mails, 5 of 6 supplier threads answered, 0 internal messages, USD 0.72; 0 decision requests
+went out because the checker saw only the case card (fixed in checker-v3: it now sees the case's other
+threads). The mail provider caps new recipients (Q-050). Next: measure decision requests with checker-v3,
+then step 2 (knowledge foundation).
 
 Earlier notes (before the retrospective):
 

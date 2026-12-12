@@ -69,3 +69,59 @@ class Objective(Base):
     created_by: Mapped[str] = mapped_column(String(64), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
+
+
+class CaseType(Base):
+    """The case-type registry: how a kind of case ends. Data, not code; seeded from seeds/case_types.json."""
+
+    __tablename__ = "case_types"
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    customer_id: Mapped[str | None] = mapped_column(String(64), nullable=True)  # NULL = portable
+    name: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str] = mapped_column(Text, default="")
+    resolutions: Mapped[list] = mapped_column(Json, default=list)  # [{"code", "label", "proof": decision|evidence|either}]
+    decider_roles: Mapped[list] = mapped_column(Json, default=list)
+    closing_evidence: Mapped[str] = mapped_column(Text, default="")
+    ask_supplier_for: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(16), default="active")  # active | proposed
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    source: Mapped[str] = mapped_column(String(64), default="seed")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class ActionPolicy(Base):
+    """Autonomy tier per mail intent (D-023). customer_id NULL = the default for every customer."""
+
+    __tablename__ = "action_policies"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    customer_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    intent: Mapped[str] = mapped_column(String(32))
+    tier: Mapped[int] = mapped_column(Integer)
+    set_by: Mapped[str] = mapped_column(String(64), default="seed")
+    reason: Mapped[str] = mapped_column(Text, default="")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
+
+
+class MailCheck(Base):
+    """Every send decision: hard checks and the clean-context checker. Eval material."""
+
+    __tablename__ = "mail_checks"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    agent_id: Mapped[str] = mapped_column(String(64), index=True)
+    customer_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    case_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    thread_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    intent: Mapped[str] = mapped_column(String(32))
+    tier: Mapped[int] = mapped_column(Integer)
+    to_address: Mapped[str] = mapped_column(String(320), default="")
+    party_kind: Mapped[str] = mapped_column(String(16), default="")
+    subject: Mapped[str] = mapped_column(String(500), default="")
+    body: Mapped[str] = mapped_column(Text, default="")
+    stage: Mapped[str] = mapped_column(String(16))  # hard | checker
+    verdict: Mapped[str] = mapped_column(String(8))  # pass | fail
+    checks: Mapped[dict] = mapped_column(Json, default=dict)
+    reasons: Mapped[str] = mapped_column(Text, default="")
+    checker_version: Mapped[str] = mapped_column(String(32), default="")
+    trace_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)

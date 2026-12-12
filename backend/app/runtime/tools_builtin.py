@@ -1,4 +1,4 @@
-"""Tools every agent has: memory, talking to colleagues, cases, approvals.
+"""Tools every agent has: memory, talking to colleagues, cases, decision requests.
 
 These are the base kit. An agent's config lists additional tools (data, email,
 management). Nothing here knows anything about a particular customer.
@@ -7,12 +7,13 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from app.core.db import session
-from app.core.models import Agent, Approval, Case
+from app.core.models import Agent, Case, now
 from app.core.tools import ToolContext, ToolError, tool
-from app.runtime import memory, messaging
+from app.runtime import cases, decisions, memory, messaging
 
 BASE_TOOLS = ["remember", "recall", "forget", "kb_write", "send_message", "list_colleagues",
-              "open_case", "update_case", "list_cases", "get_case", "request_approval", "continue_later",
+              "open_case", "update_case", "close_case", "list_cases", "get_case", "list_case_types",
+              "propose_case_type", "request_decision", "record_decision", "continue_later",
               "list_objectives", "set_objective"]
 
 
@@ -126,7 +127,7 @@ async def list_colleagues(ctx: ToolContext, args: NoArgs) -> str:
     return "\n".join(out) or "nobody"
 
 
-# ---------- cases ----------
+# ---------- cases (D-022: one owner, a registry of types, an exit rule) ----------
 
 class EvidenceItem(BaseModel):
     source: str = Field(description="File path, table and row key, or email thread the evidence comes from")
@@ -134,64 +135,106 @@ class EvidenceItem(BaseModel):
 
 
 class OpenCaseArgs(BaseModel):
-    type: str = Field(description="Short snake_case key for the kind of problem; reuse existing keys when one fits")
+    type: str = Field(description="A case type key from list_case_types. If none fits, propose one with propose_case_type first")
     title: str = Field(description="One line a busy buyer understands")
-    summary: str = Field(description="What is wrong, what it costs, what should happen next")
+    summary: str = Field(description="What is wrong, the evidence, what it costs, what should happen")
     evidence: list[EvidenceItem] = Field(default_factory=list, description="Every claim needs a source. No evidence, no case.")
     value_amount: float | None = Field(default=None, description="Money at stake as one number (exposure, overpayment, claim). Give it whenever it can be computed from the data; if not, say why in the summary")
     value_currency: str | None = Field(default=None, description="ISO currency code of value_amount")
     subject: dict = Field(default_factory=dict, description="Entities involved, with the identifiers used in the data")
+    next_action: str = Field(description="The first thing you will do to move it to a resolution (usually: write to the supplier)")
+    next_action_at: str | None = Field(default=None, description="ISO time for it; default now")
+    deadline_at: str | None = Field(default=None, description="A deadline from the data (contract end, notice deadline, due date), ISO")
     owner: str | None = Field(default=None, description="Colleague id who should own it; default is you")
 
 
-@tool("open_case", "Open a case: one concrete problem you found for a customer, with evidence and money at stake. A case is "
-      "how the company tracks work from finding to resolution. Check list_cases first so you do not open a duplicate.",
-      OpenCaseArgs, mutating=True)
+def _case_types_hint(customer_id: str | None) -> str:
+    return ", ".join(t.key for t in cases.list_types(customer_id))
+
+
+@tool("open_case", "Open a case: one concrete problem you found for a customer, with evidence and money at stake. A case "
+      "is a record that ends in a resolution of its type (list_case_types). Check list_cases first so you do not open "
+      "a duplicate.", OpenCaseArgs, mutating=True)
 async def open_case(ctx: ToolContext, args: OpenCaseArgs) -> str:
     if not ctx.customer_id:
-        raise ToolError("you have no customer in your scope; ask your manager which customer this is for")
+        raise ToolError("you have no customer in your scope")
     if not args.evidence:
         raise ToolError("a case needs at least one piece of evidence with its source")
+    key = args.type.strip().lower()
+    if cases.get_type(key, ctx.customer_id) is None:
+        raise ToolError(f"unknown case type {key!r}. Types: {_case_types_hint(ctx.customer_id)}. If none fits, "
+                        "propose_case_type first.")
+    nxt = cases.parse_when(args.next_action_at) or now()
+    cases.check_schedule(nxt, "")
     with session() as s:
-        c = Case(customer_id=ctx.customer_id, type=args.type.strip().lower(), title=args.title[:300], summary=args.summary,
+        c = Case(customer_id=ctx.customer_id, type=key, title=args.title[:300], summary=args.summary,
                  evidence=[e.model_dump() for e in args.evidence], value_amount=args.value_amount,
-                 value_currency=(args.value_currency or None), subject=args.subject,
-                 owner_agent_id=args.owner or ctx.agent_id, created_by=ctx.agent_id)
+                 value_currency=(args.value_currency or None), subject=args.subject, stage="evidenced",
+                 next_action=args.next_action, next_action_at=nxt, deadline_at=cases.parse_when(args.deadline_at),
+                 owner_agent_id=args.owner or ctx.agent_id, created_by=ctx.agent_id, status="open")
         s.add(c)
         s.flush()
         cid = c.id
-    ctx.emit("case.opened", case_id=cid, case_type=args.type, title=args.title[:300], value_amount=args.value_amount,
+    ctx.emit("case.opened", case_id=cid, case_type=key, title=args.title[:300], value_amount=args.value_amount,
              value_currency=args.value_currency, owner=args.owner or ctx.agent_id)
     if args.owner and args.owner != ctx.agent_id:
         messaging.send_message(ctx.agent_id, args.owner, f"I opened case #{cid} and assigned it to you: {args.title}\n\n{args.summary}",
                                kind="task", meta={"case_id": cid})
-    return f"case #{cid} opened"
+    return f"case #{cid} opened ({key}); next action due {nxt.astimezone().strftime('%H:%M')}"
 
 
 class UpdateCaseArgs(BaseModel):
     case_id: int
-    status: str | None = Field(default=None, description="open | waiting_supplier | waiting_approval | resolved | dropped")
-    summary: str | None = Field(default=None, description="New summary of where the case stands (replaces the old one)")
+    stage: str | None = Field(default=None, description="detected | evidenced | routed | action_out | awaiting | decided | "
+                              "executing | verified. Closing is close_case")
+    next_action: str | None = Field(default=None, description="What you do next")
+    next_action_at: str | None = Field(default=None, description="ISO time when; this wakes you. Within 4 hours unless wait_reason")
+    waiting_on: str | None = Field(default=None, description='"" | supplier | decision | customer | data')
+    wait_reason: str | None = Field(default=None, description="Required for waits beyond 4 hours: the date a counterpart gave or the date in the data")
+    deadline_at: str | None = None
+    summary: str | None = Field(default=None, description="New summary of the finding (replaces the old one)")
     add_evidence: list[EvidenceItem] = Field(default_factory=list)
     value_amount: float | None = None
     value_currency: str | None = None
     owner: str | None = Field(default=None, description="Hand the case to another colleague")
 
 
-STATUSES = ("open", "waiting_supplier", "waiting_approval", "resolved", "dropped")
-
-
-@tool("update_case", "Update a case: status, summary, new evidence, amount, or hand it to a colleague.", UpdateCaseArgs,
-      mutating=True)
+@tool("update_case", "Move a case: stage, next action and when, what it waits on, new evidence, amount, or hand it "
+      "over. Only the owner writes to a case.", UpdateCaseArgs, mutating=True)
 async def update_case(ctx: ToolContext, args: UpdateCaseArgs) -> str:
-    if args.status and args.status not in STATUSES:
-        raise ToolError(f"status must be one of {STATUSES}")
+    if args.stage == "closed":
+        raise ToolError("close a case with close_case and a resolution of its type")
+    if args.stage and args.stage not in cases.STAGES:
+        raise ToolError(f"stage must be one of {cases.STAGES[:-1]}")
+    if args.waiting_on is not None and args.waiting_on not in cases.WAITING_ON:
+        raise ToolError(f"waiting_on must be one of {cases.WAITING_ON}")
     with session() as s:
         c = s.get(Case, args.case_id)
         if c is None:
             raise ToolError(f"no case #{args.case_id}")
-        if args.status:
-            c.status = args.status
+        if c.stage == "closed":
+            raise ToolError(f"case #{c.id} is closed ({c.resolution})")
+        if c.owner_agent_id and c.owner_agent_id != ctx.agent_id:
+            raise ToolError(f"case #{c.id} is owned by {c.owner_agent_id}; only the owner writes to it")
+        nxt = cases.parse_when(args.next_action_at) if args.next_action_at else None
+        reason = args.wait_reason if args.wait_reason is not None else (c.wait_reason if nxt is None else "")
+        if nxt:
+            cases.check_schedule(nxt, reason or "")
+        stage = args.stage or c.stage
+        waiting = args.waiting_on if args.waiting_on is not None else c.waiting_on
+        if stage == "awaiting" and (not waiting or not (nxt or c.next_action_at)):
+            raise ToolError("awaiting needs waiting_on and next_action_at (when you follow up)")
+        if stage != "awaiting" and args.waiting_on is None and args.stage:
+            waiting = ""
+        c.stage, c.waiting_on = stage, waiting
+        if nxt:
+            c.next_action_at, c.wait_reason = nxt, reason or ""
+        elif args.wait_reason is not None:
+            c.wait_reason = args.wait_reason
+        if args.next_action:
+            c.next_action = args.next_action
+        if args.deadline_at:
+            c.deadline_at = cases.parse_when(args.deadline_at)
         if args.summary:
             c.summary = args.summary
         if args.add_evidence:
@@ -201,28 +244,76 @@ async def update_case(ctx: ToolContext, args: UpdateCaseArgs) -> str:
         handed = args.owner and args.owner != c.owner_agent_id
         if args.owner:
             c.owner_agent_id = args.owner
-        status, summary, title = c.status, c.summary, c.title
-    ctx.emit("case.updated", case_id=args.case_id, status=status, summary=summary[:300])
+        c.idle_wakes = 0
+        c.status = cases.derive_status(c.stage, c.waiting_on, c.resolution)
+        status, summary, title, stage = c.status, c.summary, c.title, c.stage
+        due = c.next_action_at
+    decisions.emit_case(args.case_id, ctx.agent_id)
     if handed:
         messaging.send_message(ctx.agent_id, args.owner, f"Case #{args.case_id} is yours now: {title}\n\n{summary}",
                                kind="task", meta={"case_id": args.case_id})
-    return f"case #{args.case_id} updated ({status})"
+    return (f"case #{args.case_id} updated: stage {stage} ({status})"
+            + (f", next action due {due.astimezone().strftime('%a %H:%M')}" if due else ""))
+
+
+class ProofItem(BaseModel):
+    kind: str = Field(description="file (a workspace path), mail (an inbound email id on a thread of this case) or row ('table:key')")
+    ref: str = Field(description="The path, the email id, or table:key")
+    quote: str = Field(default="", description="What it shows")
+
+
+class CloseCaseArgs(BaseModel):
+    case_id: int
+    resolution: str = Field(description="A resolution code of the case's type, or invalid / duplicate")
+    summary: str = Field(description="The outcome in one or two sentences the customer understands")
+    evidence: list[ProofItem] = Field(default_factory=list, description="What shows the outcome")
+    duplicate_of: int | None = None
+
+
+@tool("close_case", "Close a case with a resolution of its type. Resolutions that close by decision need a decision "
+      "recorded with record_decision; resolutions that close by evidence need a file, an inbound mail of this case or "
+      "a table row that shows it. Telling someone is never a resolution.", CloseCaseArgs, mutating=True)
+async def close_case(ctx: ToolContext, args: CloseCaseArgs) -> str:
+    with session() as s:
+        c = s.get(Case, args.case_id)
+    if c is None:
+        raise ToolError(f"no case #{args.case_id}")
+    if c.stage == "closed":
+        raise ToolError(f"case #{c.id} is already closed ({c.resolution})")
+    if c.owner_agent_id and c.owner_agent_id != ctx.agent_id:
+        raise ToolError(f"case #{c.id} is owned by {c.owner_agent_id}; only the owner closes it")
+    proof = cases.check_proof(c, args.resolution.strip(), {"evidence": [e.model_dump() for e in args.evidence],
+                                                          "duplicate_of": args.duplicate_of})
+    with session() as s:
+        c = s.get(Case, args.case_id)
+        c.stage, c.resolution, c.closing_proof, c.closed_at = "closed", args.resolution.strip(), proof, now()
+        c.waiting_on, c.next_action, c.next_action_at = "", "", None
+        c.summary = args.summary or c.summary
+        c.status = cases.derive_status(c.stage, c.waiting_on, c.resolution)
+        value, cur = c.value_amount, c.value_currency
+    ctx.emit("case.closed", case_id=args.case_id, resolution=args.resolution.strip(), proof=proof["kind"],
+             value_amount=value, value_currency=cur)
+    decisions.emit_case(args.case_id, ctx.agent_id)
+    return f"case #{args.case_id} closed: {args.resolution.strip()}"
 
 
 class ListCasesArgs(BaseModel):
-    status: str | None = Field(default=None, description="Filter by status")
+    stage: str | None = Field(default=None, description="Filter by stage")
+    open_only: bool = Field(default=True, description="Leave out closed cases")
     mine: bool = Field(default=False, description="Only cases you own")
     type: str | None = None
 
 
-@tool("list_cases", "List cases with id, type, status, owner, amount and title.", ListCasesArgs)
+@tool("list_cases", "List cases with id, type, stage, owner, amount, next action and title.", ListCasesArgs)
 async def list_cases(ctx: ToolContext, args: ListCasesArgs) -> str:
     with session() as s:
         q = select(Case).order_by(Case.updated_at.desc()).limit(60)
         if ctx.customer_id:
             q = q.where(Case.customer_id == ctx.customer_id)
-        if args.status:
-            q = q.where(Case.status == args.status)
+        if args.stage:
+            q = q.where(Case.stage == args.stage)
+        elif args.open_only:
+            q = q.where(Case.stage != "closed")
         if args.mine:
             q = q.where(Case.owner_agent_id == ctx.agent_id)
         if args.type:
@@ -230,62 +321,130 @@ async def list_cases(ctx: ToolContext, args: ListCasesArgs) -> str:
         rows = list(s.scalars(q))
     if not rows:
         return "no cases"
-    return "\n".join(f"#{c.id} [{c.type}] {c.status} owner={c.owner_agent_id} "
-                     f"{'' if c.value_amount is None else f'{c.value_amount:,.0f} {c.value_currency or ''} '}{c.title}" for c in rows)
+    return "\n".join(f"#{c.id} [{c.type}] {c.stage}{'/' + c.resolution if c.resolution else ''} owner={c.owner_agent_id} "
+                     f"{'' if c.value_amount is None else f'{c.value_amount:,.0f} {c.value_currency or ""} '}{c.title}"
+                     + (f" | next: {c.next_action[:80]} @ {c.next_action_at.astimezone().strftime('%a %H:%M')}"
+                        if c.next_action_at else "") for c in rows)
 
 
 class GetCaseArgs(BaseModel):
     case_id: int
 
 
-@tool("get_case", "Read one case in full: summary, evidence, approvals.", GetCaseArgs)
+@tool("get_case", "Read one case in full: how its type ends, stage, next action, evidence, decision requests, mail threads.",
+      GetCaseArgs)
 async def get_case(ctx: ToolContext, args: GetCaseArgs) -> str:
     with session() as s:
-        c = s.get(Case, args.case_id)
-        if c is None:
+        if s.get(Case, args.case_id) is None:
             raise ToolError(f"no case #{args.case_id}")
-        aps = list(s.scalars(select(Approval).where(Approval.case_id == c.id)))
-        ev = "\n".join(f"  - {e.get('source')}: {e.get('quote')}" for e in (c.evidence or []))
-        ap = "\n".join(f"  - #{a.id} to {a.approver}: {a.status}. Q: {a.question} A: {a.answer or '-'}" for a in aps)
-        return (f"Case #{c.id} [{c.type}] {c.status}, owner {c.owner_agent_id}, customer {c.customer_id}\n{c.title}\n"
-                f"Amount: {c.value_amount} {c.value_currency or ''}\nSubject: {c.subject}\nSummary: {c.summary}\n"
-                f"Evidence:\n{ev or '  (none)'}\nApprovals:\n{ap or '  (none)'}")
+    return cases.case_card(args.case_id)
 
 
-class RequestApprovalArgs(BaseModel):
-    case_id: int
-    approver: str = Field(description="The person or role at the customer who is allowed to decide this, per the customer's own rules")
-    question: str = Field(description="The decision you need, answerable with yes or no, with the facts they need to decide")
+class NoArgsCT(BaseModel):
+    pass
 
 
-@tool("request_approval", "Record that a decision is needed from a human at the customer. You never approve orders, "
-      "prices, supplier releases or commercial changes yourself. This creates the approval record; you still have to "
-      "reach the person (for example by email) and record their answer on the case.", RequestApprovalArgs, mutating=True)
-async def request_approval(ctx: ToolContext, args: RequestApprovalArgs) -> str:
+@tool("list_case_types", "The case types this company handles and how each one ends: resolutions, who decides (by "
+      "role), what proves it is done, what to ask the supplier for.", NoArgsCT)
+async def list_case_types(ctx: ToolContext, args: NoArgsCT) -> str:
+    return "\n".join(cases.type_line(t) for t in cases.list_types(ctx.customer_id)) or "no case types"
+
+
+class ResolutionDef(BaseModel):
+    code: str
+    label: str
+    proof: str = Field(description="decision | evidence | either")
+
+
+class ProposeCaseTypeArgs(BaseModel):
+    key: str = Field(description="snake_case, generic (no customer, supplier or part names)")
+    name: str
+    description: str
+    resolutions: list[ResolutionDef]
+    decider_roles: list[str] = Field(description="Role keys, e.g. buyer, category_lead, quality, head_of_procurement")
+    closing_evidence: str
+    ask_supplier_for: str = ""
+
+
+@tool("propose_case_type", "Add a case type when no existing one fits. It is usable at once and reviewed later. Keep it "
+      "generic: it should fit any manufacturer.", ProposeCaseTypeArgs, mutating=True)
+async def propose_case_type(ctx: ToolContext, args: ProposeCaseTypeArgs) -> str:
+    from app.runtime.models import CaseType
+    key = args.key.strip().lower()
+    if not key.replace("_", "").isalnum():
+        raise ToolError("key must be snake_case")
+    if not args.resolutions or any(r.proof not in ("decision", "evidence", "either") for r in args.resolutions):
+        raise ToolError("give at least one resolution; proof is decision, evidence or either")
     with session() as s:
-        c = s.get(Case, args.case_id)
-        if c is None:
-            raise ToolError(f"no case #{args.case_id}")
-        a = Approval(case_id=args.case_id, requested_by=ctx.agent_id, approver=args.approver, question=args.question)
-        s.add(a)
-        c.status = "waiting_approval"
-        s.flush()
-        aid = a.id
-    ctx.emit("approval.requested", approval_id=aid, case_id=args.case_id, approver=args.approver, question=args.question[:300])
-    ctx.emit("case.updated", case_id=args.case_id, status="waiting_approval", summary="")
-    return f"approval #{aid} requested from {args.approver}"
+        if s.get(CaseType, key) is not None:
+            raise ToolError(f"type {key!r} exists already")
+        s.add(CaseType(key=key, customer_id=ctx.customer_id, name=args.name, description=args.description,
+                       resolutions=[r.model_dump() for r in args.resolutions], decider_roles=args.decider_roles,
+                       closing_evidence=args.closing_evidence, ask_supplier_for=args.ask_supplier_for,
+                       status="proposed", source=ctx.agent_id))
+    return f"case type {key} proposed and usable now"
+
+
+# ---------- decisions: asked by mail, recorded from the reply ----------
+
+class OptionArg(BaseModel):
+    action: str = Field(description="Something our agents can carry out after the reply, e.g. 'Reject the increase citing clause 7'")
+    effect: str = Field(description="What it means in money, days or risk")
+
+
+class RequestDecisionArgs(BaseModel):
+    case_id: int
+    decider_name: str = Field(description="The person who decides, by name")
+    decider_address: str = Field(description="Their email address exactly as in the customer's data or as they wrote to us")
+    basis: str = Field(description="Why this person decides: the policy clause, their own statement ('this comes to me'), "
+                       "or the org chart. They may redirect you; do not ask anyone who is authorised")
+    topic: str = Field(description="Short topic for the subject line")
+    options: list[OptionArg] = Field(description="One to three options we can carry out; 'Do nothing' is added as the last option")
+    do_nothing_effect: str = Field(description="What happens if nobody acts")
+    recommended: str = Field(description="Letter of the option you recommend (A, B, ...)")
+    why_now: str = Field(description="The deadline and the cost of waiting")
+    after_reply: str = Field(description="The concrete next action we take once they answer")
+    evidence: list[EvidenceItem] = Field(description="One to three facts with their sources")
+    due_at: str = Field(description="By when we need the decision (ISO)")
+
+
+@tool("request_decision", "Ask one named person at the customer for one decision, by email, in the decision format "
+      "(recommendation first, lettered options with effects, what we do after the reply, evidence). The mail is written "
+      "for you from these fields. The reply wakes you; record it with record_decision.", RequestDecisionArgs,
+      mutating=True)
+async def request_decision(ctx: ToolContext, args: RequestDecisionArgs) -> str:
+    return await decisions.request(agent_id=ctx.agent_id, case_id=args.case_id, decider_name=args.decider_name,
+                                   decider_address=args.decider_address, basis=args.basis, topic=args.topic,
+                                   options=[o.model_dump() for o in args.options],
+                                   do_nothing_effect=args.do_nothing_effect, recommended=args.recommended,
+                                   why_now=args.why_now, after_reply=args.after_reply,
+                                   evidence=[e.model_dump() for e in args.evidence], due_at=args.due_at)
+
+
+class RecordDecisionArgs(BaseModel):
+    approval_id: int = Field(description="The decision request's number")
+    option: str = Field(description="The letter they chose, or 'redirect' if they named someone else who decides")
+    email_id: int = Field(description="The id of their reply email (given in the wake message)")
+    quote: str = Field(description="Their words, copied exactly from that email")
+
+
+@tool("record_decision", "Record the decision a person at the customer made in their reply to a decision request. "
+      "Only what they wrote counts: the quote must be in their email.", RecordDecisionArgs, mutating=True)
+async def record_decision(ctx: ToolContext, args: RecordDecisionArgs) -> str:
+    return decisions.record(agent_id=ctx.agent_id, approval_id=args.approval_id, option=args.option,
+                            email_id=args.email_id, quote=args.quote)
 
 
 # ---------- own schedule ----------
 
 class ContinueLaterArgs(BaseModel):
-    minutes: int = Field(ge=2, le=4320, description="When to be woken again, in minutes from now")
+    minutes: int = Field(ge=1, le=240, description="When to be woken again, in minutes from now (at most 240). Waits on a "
+                         "case belong on the case: update_case next_action_at")
     note: str = Field(description="What you will do then; you will be shown this note")
 
 
-@tool("continue_later", "Wake yourself up later to continue unfinished work or to act on a deadline. Nothing else "
-      "wakes you unless a message arrives, so use this whenever your work is not finished. Replaces your earlier "
-      "follow-up.", ContinueLaterArgs, mutating=True)
+@tool("continue_later", "Wake yourself later for work that is not on a case. Case follow-ups are set on the case "
+      "(next_action_at) and wake you by themselves. Replaces your earlier follow-up.", ContinueLaterArgs, mutating=True)
 async def continue_later(ctx: ToolContext, args: ContinueLaterArgs) -> str:
     messaging.schedule_followup(ctx.agent_id, args.minutes, args.note)
     return f"You will be woken in {args.minutes} minutes."

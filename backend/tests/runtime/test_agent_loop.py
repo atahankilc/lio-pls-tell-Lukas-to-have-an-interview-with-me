@@ -43,7 +43,8 @@ async def test_turn_uses_tools_remembers_and_answers_human(clean_db, monkeypatch
         {"tools": [{"id": "t1", "name": "remember", "input": {"subject": "customer:testco data", "content": "Orders are in two files."}}]},
         {"tools": [{"id": "t2", "name": "open_case", "input": {
             "type": "price_above_contract", "title": "Paid above contract", "summary": "s",
-            "evidence": [{"source": "file.csv row 3", "quote": "4.65 vs 4.20"}], "value_amount": 100.0, "value_currency": "EUR"}}]},
+            "evidence": [{"source": "file.csv row 3", "quote": "4.65 vs 4.20"}], "value_amount": 100.0, "value_currency": "EUR",
+            "next_action": "Ask the supplier for a corrected confirmation"}}]},
         {"text": "I noted the file layout and opened one case."},
     ])
     monkeypatch.setattr(llm, "call", call)
@@ -140,16 +141,12 @@ def test_reports_do_not_wake_but_ride_along(clean_db):
     assert [m.kind for m in messaging.unread(a.id)] == ["report", "task"]
 
 
-async def test_managers_get_review_tools_when_installed(clean_db, monkeypatch):
-    from app.core import tools as core_tools
+async def test_managers_no_longer_get_review_tools(clean_db):
+    """D-023: mail is cleared by the risk of the action, not by the author's manager."""
     boss = hire()
-    worker = registry.hire_agent(AgentSpec(name="W", title="Worker", role="worker", system_prompt="w",
-                                           manager_id=boss.id, scope={"customer": "testco"}), by="test")
-    installed = {n: object() for n in agent_loop.MANAGER_TOOLS}
-    real_get = core_tools.get_tool
-    monkeypatch.setattr(agent_loop, "get_tool", lambda n: installed.get(n) or real_get(n))
-    assert agent_loop._manager_tools(boss.id) == agent_loop.MANAGER_TOOLS
-    assert agent_loop._manager_tools(worker.id) == []
+    registry.hire_agent(AgentSpec(name="W", title="Worker", role="worker", system_prompt="w",
+                                  manager_id=boss.id, scope={"customer": "testco"}), by="test")
+    assert agent_loop._manager_tools(boss.id) == []
 
 
 def test_duty_waits_until_something_happened(clean_db):
@@ -228,7 +225,8 @@ async def test_case_timeline_tells_the_story(clean_db, monkeypatch):
     call, _ = scripted([
         {"tools": [{"id": "t1", "name": "open_case", "input": {
             "type": "price_above_contract", "title": "Paid above contract", "summary": "s",
-            "evidence": [{"source": "f.csv", "quote": "q"}], "value_amount": 100.0, "value_currency": "EUR"}}]},
+            "evidence": [{"source": "f.csv", "quote": "q"}], "value_amount": 100.0, "value_currency": "EUR",
+            "next_action": "Write to the supplier"}}]},
         {"tools": [{"id": "t2", "name": "send_message", "input": {"to": "human", "body": "Case #1 needs a decision.",
                                                                     "kind": "task"}}]},
         {"text": "done"}])

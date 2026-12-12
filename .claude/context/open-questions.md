@@ -16,7 +16,7 @@ Schäfer, on site Sat about 10:00 to 12:00), or **docs**.
 | Q-003 | Is Sunday a live demo in front of the jury, or only the video? | Lio |
 | Q-004 | Is a public GitHub repo fine for the code (data excluded)? | Lio |
 | Q-005 | How is the Langfuse challenge submitted and judged (separate form, access to our project, part of the video)? | Langfuse |
-| Q-006 | Email provider. Needs: send from an address registered in the portal, and read the replies. Researched 11 Dec: **Resend** needs a domain we own (DNS verify for sending, MX for receiving; free plan 100 mails/day and received mail counts). **AgentMail** gives instant `@agentmail.to` inboxes with no domain, threads and reply API, polling without a public URL; free plan 3 inboxes, 100 sends/day, adds a footer; its policy forbids cold outreach. Claude recommends AgentMail unless the user has a domain with DNS access. Mail goes behind an interface so the provider can be swapped. | user |
+| Q-006 | **Decided: D-029 (Resend Inboxes).** Email provider. Needs: send from an address registered in the portal, and read the replies. Researched 11 Dec: **Resend** needs a domain we own (DNS verify for sending, MX for receiving; free plan 100 mails/day and received mail counts). **AgentMail** gives instant `@agentmail.to` inboxes with no domain, threads and reply API, polling without a public URL; free plan 3 inboxes, 100 sends/day, adds a footer; its policy forbids cold outreach. Claude recommends AgentMail unless the user has a domain with DNS access. Mail goes behind an interface so the provider can be swapped. | user |
 
 - **Q-044** Do the in-character inboxes remember earlier mails (across threads, or only the quoted
   thread), and do the organisers read or weigh the mail teams send? The brief and deck say nothing
@@ -56,6 +56,12 @@ Schäfer, on site Sat about 10:00 to 12:00), or **docs**.
 | Q-041 | Startup name, brand, business model. | user |
 | Q-042 | Stack and architecture. | user |
 | Q-043 | What is our eval story: what do we measure, on which dataset, and what improvement do we show? | user |
+
+## Operations (step 1 run, Sat 12 Dec)
+
+| ID | Question | Ask |
+|---|---|---|
+| Q-050 | **Superseded by D-029 (Resend).** The mail provider (AgentMail) caps a new account at 10 distinct recipients in its first 24 hours, 25 in its first week; the cap rises to 25 at 19:28 UTC on 12 Dec. Suppliers not yet written to cannot be reached until then. Wait, ask the provider for a raise, or add a second sending account? | user |
 
 ## Answered
 

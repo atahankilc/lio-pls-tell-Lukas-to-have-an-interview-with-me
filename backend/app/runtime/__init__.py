@@ -16,5 +16,21 @@ from app.runtime import (  # noqa: F401
 )
 from app.runtime.api import router  # noqa: F401
 
-startup = scheduler.startup
+
+
+def startup() -> None:
+    """Seed the registries (case types, autonomy tiers), staff every customer with an account lead, start the clock."""
+    import logging
+
+    from app.core.config import settings
+    from app.runtime import cases, roles
+    log = logging.getLogger("runtime")
+    n, m = cases.seed_registry(), cases.seed_policies()
+    if n or m:
+        log.info("seeded %d case types and %d autonomy policies", n, m)
+    if not settings.mock_world:
+        roles.ensure_account_leads()
+    scheduler.startup()
+
+
 shutdown = scheduler.shutdown

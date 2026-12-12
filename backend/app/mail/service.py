@@ -262,24 +262,32 @@ def needs_approval() -> bool:
 
 
 def mail_autonomy(agent: Agent | None) -> str:
-    """"send" (goes out without review) or "review" (the manager reviews first).
-
-    The one place this rule lives:
-    1. `scope.mail_autonomy` set on the agent wins: a manager can block a senior report
-       ("review") or delegate to a junior one ("send").
-    2. Otherwise seniority decides: tier "senior" sends; "mid" and "junior" are reviewed.
-    """
-    if agent is None:
-        return "review"
-    explicit = str((agent.scope or {}).get("mail_autonomy", "")).strip().lower()
-    if explicit in ("send", "review"):
-        return explicit
-    return "send" if (agent.tier or "").lower() == "senior" else "review"
+    """Kept for the management module's reports. Since D-023 mail is not reviewed by managers:
+    the risk of the action decides (app.runtime.autonomy), and the founder's brake holds everything."""
+    return "send"
 
 
 def needs_review(agent: Agent | None) -> bool:
-    """Does this agent's outgoing mail wait for its manager (or the founder) before it goes out?"""
-    return needs_approval() and mail_autonomy(agent) != "send"
+    """Does this mail wait for the founder? Only while the founder's brake (MAIL_REQUIRE_APPROVAL) is on."""
+    return needs_approval()
+
+
+def _thread_text(thread_id: int | None, limit: int = 6) -> str:
+    if not thread_id:
+        return ""
+    with session() as s:
+        msgs = list(s.scalars(select(MailMessage).where(MailMessage.thread_id == thread_id)
+                              .order_by(MailMessage.id.desc()).limit(limit)))
+    return "\n\n".join(f"[{'we' if m.direction == 'out' else 'they'} wrote, {m.at.isoformat(timespec='minutes')}]\n"
+                        f"{m.text[:1500]}" for m in reversed(msgs))
+
+
+async def _gate(**kw) -> int:
+    from app.runtime import autonomy
+    try:
+        return await autonomy.gate(**kw)
+    except autonomy.Refused as e:
+        raise MailRefused(str(e)) from e
 
 
 # ---------- who reviews: the org chart ----------
@@ -296,10 +304,7 @@ def chain_above(agent_id: str) -> list[str]:
 
 
 def reviewer_for(agent_id: str) -> str | None:
-    """Who reviews this author's mail: the nearest active manager. None = the founder, in the UI."""
-    for m in chain_above(agent_id):
-        if _active(m):
-            return m
+    """Who reviews held mail: always the founder (None) since D-023."""
     return None
 
 
@@ -404,7 +409,8 @@ def _live_inbox(agent_id: str) -> tuple[MailProvider | None, MailInbox | None]:
 
 async def send_email(*, agent_id: str, customer_id: str | None, to: str, subject: str, body: str, to_name: str,
                      party_kind: str, party_key: str, case_id: int | None = None,
-                     signature_text: str | None = None,
+                     signature_text: str | None = None, intent: str = "info_request",
+                     via_decision_request: bool = False,
                      approved: bool = False) -> tuple[MailThread, MailMessage] | MailDraft:
     """Start a thread. Raises MailRefused when a guard rail says no.
 
@@ -426,9 +432,13 @@ async def send_email(*, agent_id: str, customer_id: str | None, to: str, subject
     customer, agent = _customer_and_agent(customer_id, agent_id)
     text = compose(body, agent, customer, signature_text)
     subject = " ".join(subject.split())[:300]
+    if not approved:
+        await _gate(agent_id=agent_id, customer_id=customer_id, case_id=case_id, thread_id=None, intent=intent,
+                    party_kind=party_kind, to_address=addr, to_name=to_name, subject=subject, body=body,
+                    via_decision_request=via_decision_request)
     if needs_review(agent) and not approved:
         check_no_pending_draft(addr)
-        return _draft(MailDraft(op="send", agent_id=agent_id, customer_id=customer_id, to_address=addr,
+        return _draft(MailDraft(op="send", intent=intent, agent_id=agent_id, customer_id=customer_id, to_address=addr,
                                 to_name=to_name.strip(), party_kind=party_kind, party_key=slug(party_key),
                                 case_id=case_id, subject=subject, body=body.rstrip(), text=text),
                       place_for(party_kind, party_key, customer_id))
@@ -439,7 +449,7 @@ async def send_email(*, agent_id: str, customer_id: str | None, to: str, subject
         t = MailThread(customer_id=customer_id, inbox_id=inbox.id if inbox else None,
                        provider_thread_id=ref.thread_id if ref else None, counterpart_address=addr,
                        counterpart_name=to_name.strip(), kind=party_kind, party_key=slug(party_key), place_id=place,
-                       owner_agent_id=agent_id, case_id=case_id, subject=subject, status="waiting")
+                       owner_agent_id=agent_id, case_id=case_id, subject=subject, status="waiting", intent=intent)
         s.add(t)
         s.flush()
         m = MailMessage(thread_id=t.id, direction="out", provider_message_id=ref.message_id if ref else None,
@@ -457,7 +467,7 @@ async def send_email(*, agent_id: str, customer_id: str | None, to: str, subject
     return t, m
 
 
-async def reply_email(*, agent_id: str, thread_id: int, body: str,
+async def reply_email(*, agent_id: str, thread_id: int, body: str, intent: str = "reply", case_id: int | None = None,
                       approved: bool = False) -> tuple[MailThread, MailMessage] | MailDraft:
     if not body.strip():
         raise MailRefused("The body is empty.")
@@ -476,9 +486,14 @@ async def reply_email(*, agent_id: str, thread_id: int, body: str,
     customer, agent = _customer_and_agent(t.customer_id, agent_id)
     text = compose(body, agent, customer)
     subject = t.subject if norm_subject(t.subject) != t.subject.lower() else f"Re: {t.subject}"
+    if not approved:
+        await _gate(agent_id=agent_id, customer_id=t.customer_id, case_id=case_id or t.case_id, thread_id=t.id,
+                    intent=intent, party_kind=t.kind, to_address=t.counterpart_address, to_name=t.counterpart_name,
+                    subject=subject, body=body, thread_intent=t.intent if intent == "reply" else "",
+                    thread_text=_thread_text(t.id))
     if needs_review(agent) and not approved:
         check_no_pending_draft(t.counterpart_address, thread_id=t.id)
-        return _draft(MailDraft(op="reply", agent_id=agent_id, customer_id=t.customer_id, thread_id=t.id,
+        return _draft(MailDraft(op="reply", intent=intent, agent_id=agent_id, customer_id=t.customer_id, thread_id=t.id,
                                 to_address=t.counterpart_address, to_name=t.counterpart_name, party_kind=t.kind,
                                 party_key=t.party_key, case_id=t.case_id, subject=subject, body=body.rstrip(),
                                 text=text), t.place_id)
@@ -494,6 +509,10 @@ async def reply_email(*, agent_id: str, thread_id: int, body: str,
         t = s.get(MailThread, thread_id)
         t.status = "waiting"
         t.updated_at = now()
+        if intent != "reply":
+            t.intent = intent
+        if case_id and not t.case_id:
+            t.case_id = case_id
         if ref and not t.provider_thread_id:
             t.provider_thread_id = ref.thread_id
         if not t.owner_agent_id:
@@ -630,11 +649,15 @@ async def decide_draft(draft_id: int, *, approve: bool, by: str = "human", note:
     t = m = None
     if approve:
         if d.op == "reply":
-            t, m = await reply_email(agent_id=d.agent_id, thread_id=d.thread_id, body=d.body, approved=True)
+            t, m = await reply_email(agent_id=d.agent_id, thread_id=d.thread_id, body=d.body, intent=d.intent or "reply",
+                                     approved=True)
         else:
             t, m = await send_email(agent_id=d.agent_id, customer_id=d.customer_id, to=d.to_address, subject=d.subject,
                                     body=d.body, to_name=d.to_name, party_kind=d.party_kind, party_key=d.party_key,
-                                    case_id=d.case_id, approved=True)
+                                    case_id=d.case_id, intent=d.intent or "info_request", approved=True)
+    if m is not None and d.intent == "decision_request":
+        from app.runtime import decisions
+        decisions.link_draft_thread(d.case_id, t.id)
     with session() as s:
         d = s.get(MailDraft, draft_id)
         d.status = "approved" if approve else "rejected"
@@ -668,10 +691,37 @@ def _active(agent_id: str | None) -> bool:
         return a is not None and a.status == "active"
 
 
-def triage_agent() -> str | None:
-    """The agent whose role is closest to mail triage, else the CEO, else nobody."""
+def _case_owner(t: MailThread) -> str | None:
+    """The owner of the case this thread belongs to (directly, or as a decision request's thread)."""
+    from app.core.models import Approval
+    with session() as s:
+        cid = t.case_id or s.scalar(select(Approval.case_id).where(Approval.mail_thread_id == t.id))
+        c = s.get(Case, cid) if cid else None
+    return c.owner_agent_id if c is not None and _active(c.owner_agent_id) else None
+
+
+def _decision_note(thread_id: int, email_id: int) -> str:
+    """For a reply on a decision request's thread: the options next to the reply, and what to do."""
+    from app.core.models import Approval
+    with session() as s:
+        a = s.scalars(select(Approval).where(Approval.mail_thread_id == thread_id, Approval.status == "pending")).first()
+    if a is None:
+        return ""
+    opts = "; ".join(f"{o.get('key')}) {o.get('action')}" for o in a.options or [])
+    return (f"This thread carries decision request #{a.id} on case #{a.case_id} (options: {opts}; recommended "
+            f"{a.recommended}). If the reply decides, call record_decision(approval_id={a.id}, option=<key>, "
+            f"email_id={email_id}, quote=<their words>). If they name someone else, record option \"redirect\" and "
+            "send a new request to that person. If they ask something back, answer in the thread.")
+
+
+def triage_agent(customer_id: str | None = None) -> str | None:
+    """The customer's account lead; else the agent whose role is closest to mail triage; else the CEO."""
     with session() as s:
         agents = list(s.scalars(select(Agent).where(Agent.status == "active").order_by(Agent.created_at)))
+    leads = [a for a in agents if a.role == "account_lead"]
+    lead = next((a for a in leads if (a.scope or {}).get("customer") == customer_id), None) or (leads or [None])[0]
+    if lead is not None:
+        return lead.id
 
     def score(a: Agent) -> int:
         text = f"{a.role} {a.title}".lower()
@@ -748,7 +798,7 @@ def ingest(msg: InboundMessage, inbox: MailInbox | None = None) -> MailMessage |
         s.flush()
     if t.kind == "supplier" and t.place_id:
         _discover_place(t.place_id, t.party_key, msg.from_address, None, t.customer_id)
-    owner = t.owner_agent_id if _active(t.owner_agent_id) else triage_agent()
+    owner = _case_owner(t) or (t.owner_agent_id if _active(t.owner_agent_id) else triage_agent(t.customer_id))
     if owner and owner != t.owner_agent_id:
         with session() as s:
             s.get(MailThread, t.id).owner_agent_id = owner
@@ -768,6 +818,7 @@ def ingest(msg: InboundMessage, inbox: MailInbox | None = None) -> MailMessage |
             UNTRUSTED_NOTE,
             quote_untrusted(msg.text),
             f"read_email_thread({t.id}) shows the whole exchange; reply_email({t.id}, ...) answers it.",
+            _decision_note(t.id, m.id),
         ])
         messaging.send_message("system", owner, body, kind="wake", thread_id=f"mail-{t.id}",
                                meta={"thread": t.id, "email_id": m.id, "case_id": t.case_id})

@@ -1,4 +1,4 @@
-"""The clock. Wakes agents that have unread messages or a duty that is due.
+"""The clock. Wakes agents for inbound mail and messages, due cases, follow-ups and duties.
 
 The scheduler starts PAUSED so that starting the API never spends money by
 itself. Resume it from the UI or with POST /api/runtime/resume.
@@ -90,17 +90,78 @@ def spend_by_provider() -> dict[str, float]:
     return out
 
 
-async def _run(agent_id: str, trigger: str, msgs, duty) -> None:
+def _case_snapshot(case_ids: list[int]) -> dict[int, tuple]:
+    from app.core.models import Case
+    with session() as s:
+        return {c.id: (c.stage, c.next_action, c.next_action_at, len(c.evidence or []), c.summary)
+                for c in s.scalars(select(Case).where(Case.id.in_(case_ids or [-1])))}
+
+
+def _mail_on_cases_since(case_ids: list[int], since) -> set[int]:
+    from app.core.models import Approval
+    from app.mail.models import MailMessage, MailThread
+    with session() as s:
+        rows = s.execute(select(MailThread.id, MailThread.case_id).join(MailMessage, MailMessage.thread_id == MailThread.id)
+                         .where(MailMessage.direction == "out", MailMessage.at >= since)).all()
+        linked = dict(s.execute(select(Approval.mail_thread_id, Approval.case_id)
+                                .where(Approval.case_id.in_(case_ids or [-1]))).all())
+    return {cid for tid, cid in rows if cid in case_ids} | {linked[tid] for tid, _ in rows if tid in linked}
+
+
+def guard_idle_cases(case_ids: list[int], before: dict[int, tuple], since) -> list[int]:
+    """A case turn that changed nothing on a due case pushes it 30 minutes and counts an idle wake."""
+    from app.core.models import Case
+    from app.runtime import cases, decisions
+    moved = _mail_on_cases_since(case_ids, since)
+    after = _case_snapshot(case_ids)
+    stalled = []
+    for cid in case_ids:
+        if cid in moved or after.get(cid) != before.get(cid):
+            continue
+        with session() as s:
+            c = s.get(Case, cid)
+            if c is None or c.stage == "closed":
+                continue
+            c.idle_wakes = (c.idle_wakes or 0) + 1
+            c.next_action_at = now() + cases.IDLE_PUSH
+            if c.idle_wakes >= cases.STALL_AFTER:
+                stalled.append(cid)
+        decisions.emit_case(cid, None)
+    return stalled
+
+
+async def _run(agent_id: str, trigger: str, msgs, duty, case_ids: list[int] | None = None) -> None:
     assert _sem is not None
+    case_ids = case_ids or []
+    before = _case_snapshot(case_ids)
+    started = now()
     try:
         async with _sem:
-            await agent_loop.run_turn(agent_id, trigger, messages=msgs, duty=duty)
+            await agent_loop.run_turn(agent_id, trigger, messages=msgs, duty=duty, due_case_ids=case_ids)
             events.emit("budget.updated", spent_usd=spend_by_provider(), limit_usd=budget_limits())
+        if case_ids:
+            guard_idle_cases(case_ids, before, started)
     except Exception as e:  # never let one agent kill the clock
         log.exception("turn crashed for %s", agent_id)
         state["last_error"] = f"{agent_id}: {e}"
     finally:
         _busy.discard(agent_id)
+
+
+def next_wake(a: Agent) -> tuple[str, list, str | None, list[int]] | None:
+    """What wakes this agent now, in the order of docs/architecture.md (The clock): inbound mail and messages,
+    due cases, follow-ups (part of messages), duties."""
+    from app.runtime import cases
+    msgs = messaging.unread(a.id) if messaging.has_wake(a.id) else []
+    due = [c.id for c in cases.due_cases(a.id, 3)]
+    if msgs:
+        return "message", msgs, None, due
+    if due:
+        return "case", messaging.unread(a.id), None, due
+    duty = _due_duty(a)
+    if duty:
+        return "duty", messaging.unread(a.id), duty, []
+    return None
 
 
 async def _tick() -> None:
@@ -109,15 +170,12 @@ async def _tick() -> None:
     for a in agents:
         if a.id in _busy:
             continue
-        # Quiet messages (reports) never wake an agent; they ride along with the next wake.
-        msgs = messaging.unread(a.id) if messaging.has_wake(a.id) else []
-        duty = None if msgs else _due_duty(a)
-        if duty:
-            msgs = messaging.unread(a.id)
-        if not msgs and not duty:
+        w = next_wake(a)
+        if w is None:
             continue
+        trigger, msgs, duty, case_ids = w
         _busy.add(a.id)
-        t = asyncio.get_running_loop().create_task(_run(a.id, "message" if msgs else "duty", msgs, duty))
+        t = asyncio.get_running_loop().create_task(_run(a.id, trigger, msgs, duty, case_ids))
         _tasks.add(t)
         t.add_done_callback(_tasks.discard)
 

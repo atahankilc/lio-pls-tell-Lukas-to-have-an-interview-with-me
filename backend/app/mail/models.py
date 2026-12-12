@@ -40,6 +40,7 @@ class MailThread(Base):
     case_id: Mapped[int | None] = mapped_column(Integer, index=True, nullable=True)
     subject: Mapped[str] = mapped_column(String(500), default="")
     status: Mapped[str] = mapped_column(String(16), default="waiting")  # waiting (for them) | replied (our move) | closed
+    intent: Mapped[str] = mapped_column(String(32), default="")  # the last outgoing mail's intent (D-023)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
 
@@ -62,11 +63,12 @@ class MailMessage(Base):
 
 
 class MailDraft(Base):
-    """An outgoing mail an agent wrote that waits for a human to approve it."""
+    """An outgoing mail held for the founder (MAIL_REQUIRE_APPROVAL, the founder's brake). It passed the gate."""
 
     __tablename__ = "mail_drafts"
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     op: Mapped[str] = mapped_column(String(8))  # send | reply
+    intent: Mapped[str] = mapped_column(String(32), default="")  # cleared by the gate when drafted
     status: Mapped[str] = mapped_column(String(16), default="pending", index=True)  # pending | approved | rejected
     agent_id: Mapped[str] = mapped_column(String(64), index=True)
     customer_id: Mapped[str | None] = mapped_column(String(64), nullable=True)

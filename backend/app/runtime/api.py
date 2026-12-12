@@ -5,7 +5,7 @@ from sqlalchemy import select
 
 from app.core import events
 from app.core.db import session
-from app.core.models import Approval, Case, now
+from app.core.models import Approval
 from app.runtime import messaging, scheduler
 from app.runtime.models import Turn
 
@@ -44,29 +44,43 @@ def turns(agent_id: str | None = None, limit: int = 100):
 
 
 class Decision(BaseModel):
-    status: str  # approved | rejected
+    option: str | None = None  # the chosen option's letter
+    status: str | None = None  # legacy: approved = the recommended option, rejected = do nothing
     answer: str = ""
 
 
 @router.post("/approvals/{approval_id}/decide")
 def decide(approval_id: int, body: Decision):
-    """A human decides an approval from the UI. The requesting agent is told."""
-    if body.status not in ("approved", "rejected"):
-        raise HTTPException(400, "status must be approved or rejected")
+    """The founder decides a decision request from the UI, standing in for the decider. The owner is told."""
+    from app.core.tools import ToolError
+    from app.runtime import decisions
     with session() as s:
         a = s.get(Approval, approval_id)
         if a is None:
             raise HTTPException(404, "no such approval")
-        a.status, a.answer, a.decided_at = body.status, body.answer, now()
-        case = s.get(Case, a.case_id) if a.case_id else None
-        requested_by, case_id, question = a.requested_by, a.case_id, a.question
-        customer_id = case.customer_id if case else None
-    events.emit("approval.decided", agent_id=requested_by, customer_id=customer_id, approval_id=approval_id,
-                case_id=case_id, status=body.status, answer=body.answer)
-    messaging.send_message("human", requested_by,
-                           f"Decision on approval #{approval_id} (case #{case_id}): {body.status.upper()}. "
-                           f"{body.answer}\nQuestion was: {question}", kind="task", meta={"case_id": case_id})
-    return {"ok": True}
+        opts = [o["key"] for o in a.options or []]
+        recommended = a.recommended
+    option = body.option
+    if option is None and body.status in ("approved", "rejected"):
+        option = recommended if body.status == "approved" else (opts[-1] if opts else None)
+    try:
+        out = decisions.decide_by_human(approval_id, option, body.answer)
+    except ToolError as e:
+        raise HTTPException(400, str(e)) from e
+    events.emit("approval.decided", agent_id=out["requested_by"], customer_id=out["customer_id"],
+                approval_id=approval_id, case_id=out["case_id"], status="decided", option=out["option"],
+                answer=body.answer)
+    messaging.send_message("human", out["requested_by"],
+                           f"Decision on request #{approval_id} (case #{out['case_id']}): option {out['option'] or '-'}. "
+                           f"{body.answer}\nRequest was: {out['question']}", kind="task", meta={"case_id": out["case_id"]})
+    return {"ok": True, "option": out["option"]}
+
+
+@router.get("/outcomes")
+def outcomes(customer_id: str | None = None, since: str | None = None):
+    """Outcome numbers per docs/architecture.md (Outcome numbers): what each step's run is measured on."""
+    from app.runtime import outcomes as oc
+    return oc.report(customer_id, since)
 
 
 @router.get("/objectives")

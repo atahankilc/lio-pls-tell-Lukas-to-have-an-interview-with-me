@@ -156,12 +156,14 @@ async def onboard(customer_id: str, name: str, source: dict, *, by: str = "human
     n = len(files.known_files(customer_id))
     events.emit("customer.onboarded", customer_id=customer_id, name=name.strip(), files=n,
                 source=stored["kind"], by=by)
-    ceo = _ceo()
+    from app.runtime import roles  # D-028: every customer gets an account lead from the role template
+    lead = roles.ensure_account_lead(customer_id)
+    ceo = None if lead else _ceo()
     if ceo:
         messaging.send_message("system", ceo, f"New customer {name.strip()} ({customer_id}): {n} files. Staff it.",
                                kind="task", meta={"source": "customer.onboarded", "customer_id": customer_id})
     return {"id": customer_id, "name": name.strip(), "workspace_path": str(root), "source": stored, "files": n,
-            "sync": result.counts(), "ceo_told": bool(ceo)}
+            "sync": result.counts(), "ceo_told": bool(ceo), "account_lead": lead}
 
 
 def _ceo() -> str | None:

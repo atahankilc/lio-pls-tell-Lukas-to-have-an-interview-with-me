@@ -11,6 +11,7 @@ workstream needs to touch, and only to add one line.
 """
 MODULES = [
     "app.runtime",      # agent loop, LLM layer, memory, messaging, scheduler
+    "app.knowledge",    # knowledge layer: documents, company model, claims (D-020, D-021)
     "app.workspace",    # customer data: files, tables, documents
     "app.mail",         # email in and out
     "app.management",   # CEO loop: reviews, hiring, retuning, evals

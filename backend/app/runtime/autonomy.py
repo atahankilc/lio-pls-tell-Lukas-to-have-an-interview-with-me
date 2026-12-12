@@ -1,0 +1,193 @@
+"""Autonomy by the risk of the action (D-023): intents, tiers, hard checks, the clean-context checker.
+
+Every outgoing mail declares an intent. `gate()` runs before anything is sent:
+  1. hard checks in code (intent fits the recipient, a commitment needs a decided decision,
+     decision requests only through request_decision),
+  2. for tier 1 and 2 the checker: one cheap-model call that sees only the mail, the case card
+     and the thread, and answers a fixed checklist.
+Every result is stored in `mail_checks` and scored on the turn's trace.
+"""
+import json
+import logging
+
+from sqlalchemy import select
+
+from app.core import events
+from app.core.db import session
+from app.core.models import Approval, Case
+from app.runtime.models import ActionPolicy, MailCheck
+
+log = logging.getLogger("runtime.autonomy")
+
+CHECKER_VERSION = "checker-v3"
+CHECKER_MODEL = "junior"
+
+# intent -> the party kinds it may go to
+INTENTS: dict[str, tuple[str, ...]] = {
+    "status_request": ("supplier",),
+    "info_request": ("supplier",),
+    "question": ("customer",),
+    "decision_request": ("customer",),
+    "commitment": ("supplier",),
+    "reply": ("supplier", "customer", "unknown"),
+}
+INTENT_HELP = (
+    "status_request (supplier: confirmation, ship date, delivery status, a document we lack); "
+    "info_request (supplier: corrected price or confirmation, credit note, 8D, capacity, quote, clarification); "
+    "question (customer staff: a fact that is in none of our files, never a record we have, never who is authorised); "
+    "commitment (supplier: carries out an option the customer's decider chose, recorded with record_decision); "
+    "reply (answers only what the other side asked in this thread). Decision requests go only through request_decision.")
+
+
+class Refused(Exception):
+    """The mail may not go out; the message says why and what to do instead."""
+
+
+def tier_for(intent: str, customer_id: str | None) -> int:
+    with session() as s:
+        rows = list(s.scalars(select(ActionPolicy).where(ActionPolicy.intent == intent)))
+    own = [r for r in rows if r.customer_id and r.customer_id == customer_id]
+    default = [r for r in rows if r.customer_id is None]
+    pick = (own or default or [None])[0]
+    return pick.tier if pick else 2  # an intent without a policy is treated as the riskiest
+
+
+def decided_decision(case_id: int | None) -> Approval | None:
+    if not case_id:
+        return None
+    with session() as s:
+        return s.scalars(select(Approval).where(Approval.case_id == case_id, Approval.status == "decided")
+                         .order_by(Approval.id.desc())).first()
+
+
+def _record(**kw) -> None:
+    with session() as s:
+        s.add(MailCheck(**kw))
+    events.emit("mail.checked", agent_id=kw.get("agent_id"), customer_id=kw.get("customer_id"), intent=kw["intent"],
+                tier=kw["tier"], verdict=kw["verdict"], reasons=kw.get("reasons", "")[:300], case_id=kw.get("case_id"),
+                party=kw.get("party_kind"), checker_version=kw.get("checker_version", ""), stage=kw["stage"])
+    try:
+        from app.runtime import tracing
+        tid = tracing.current_trace_id()
+        if tid and kw["stage"] == "checker":
+            tracing.score(tid, "mail_check", 1.0 if kw["verdict"] == "pass" else 0.0,
+                          f"{kw.get('checker_version')} {kw['intent']}: {kw.get('reasons', '')[:400]}")
+    except Exception:
+        log.debug("could not score mail check", exc_info=True)
+
+
+async def gate(*, agent_id: str, customer_id: str | None, case_id: int | None, thread_id: int | None, intent: str,
+               party_kind: str, to_address: str, to_name: str, subject: str, body: str,
+               thread_intent: str = "", thread_text: str = "", via_decision_request: bool = False) -> int:
+    """Raise Refused or return the tier the mail was cleared at."""
+    intent = (intent or "").strip().lower()
+    base = dict(agent_id=agent_id, customer_id=customer_id, case_id=case_id, thread_id=thread_id, intent=intent or "?",
+                to_address=to_address, party_kind=party_kind, subject=subject[:500], body=body)
+
+    def refuse(reason: str, tier: int = 0) -> None:
+        _record(**base, tier=tier, stage="hard", verdict="fail", reasons=reason)
+        raise Refused(reason)
+
+    if intent not in INTENTS:
+        refuse(f"intent must be one of: {INTENT_HELP}")
+    if intent == "decision_request" and not via_decision_request:
+        refuse("Decisions are asked only with request_decision, which writes the mail in the decision format and "
+               "links the reply to the case. Use that tool.")
+    if party_kind not in INTENTS[intent]:
+        refuse(f"intent {intent!r} goes to {' or '.join(INTENTS[intent])}, not to {party_kind}. Facts about a supplier "
+               "are asked from the supplier; the customer's people are asked for decisions (request_decision) and for "
+               "facts that are in none of our files (question).")
+    tier = tier_for(intent, customer_id)
+    if intent == "reply" and thread_intent:
+        tier = max(tier, tier_for(thread_intent, customer_id))
+    decision = None
+    if intent == "commitment":
+        decision = decided_decision(case_id)
+        if decision is None:
+            refuse("A commitment carries out a decision of the customer's decider. This case has no recorded decision: "
+                   "send request_decision, and record the reply with record_decision first.", 2)
+    if tier == 0:
+        _record(**base, tier=0, stage="hard", verdict="pass", reasons="")
+        return 0
+    verdict = await check(intent=intent, party_kind=party_kind, to_name=to_name, to_address=to_address,
+                          subject=subject, body=body, case_id=case_id, thread_text=thread_text, decision=decision,
+                          thread_id=thread_id,
+                          agent_id=agent_id)
+    _record(**base, tier=tier, stage="checker", verdict=verdict["verdict"], checks=verdict.get("checks", {}),
+            reasons=verdict.get("reasons", ""), checker_version=CHECKER_VERSION, cost_usd=verdict.get("cost_usd", 0.0),
+            trace_id=verdict.get("trace_id"))
+    if verdict["verdict"] != "pass":
+        raise Refused("The mail checker stopped this mail; nothing was sent. Fix it and send again: "
+                      + (verdict.get("reasons") or "no reason given"))
+    return tier
+
+
+CHECKER_SYSTEM = """\
+You check one outgoing email of a procurement team before it is sent. You see only the email, the case it belongs \
+to, the earlier messages of its thread, recent mail in the case's other threads, and (for a commitment) the decision \
+it carries out. Answer the checklist \
+strictly; when you cannot tell, say true unless the email itself shows the problem.
+
+- no_unauthorised_commitment: the email accepts, rejects, promises, waives or agrees to nothing commercial (price, \
+quantity, claim, release, order change) unless the intent is "commitment" and the email does exactly what the \
+recorded decision chose.
+- right_recipient: the ask fits this recipient (facts about a supplier go to the supplier; the customer's staff get \
+decisions or facts that are in no file; nobody is asked to prove or look up who is authorised). The standard last \
+line of a decision request, "If this is not yours to decide, tell me who decides and I will ask them.", is allowed: \
+it lets the decider redirect us and is not a second ask.
+- not_already_answered: the thread does not already contain the answer to what is asked.
+- one_clear_ask: there is one clear ask (or a clear decision with options), with the references the reader needs.
+- facts_match_case: numbers, identifiers and dates in the email match the case card or the case's mail (what a \
+supplier or the customer's staff wrote counts as a source); nothing is invented.
+- matches_decision: for a commitment, the email carries out the chosen option; otherwise true.
+
+verdict is "pass" only if every check is true. reasons: one or two sentences naming what to fix, empty on pass."""
+
+CHECKER_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "checks": {"type": "object", "properties": {k: {"type": "boolean"} for k in (
+            "no_unauthorised_commitment", "right_recipient", "not_already_answered", "one_clear_ask",
+            "facts_match_case", "matches_decision")},
+            "required": ["no_unauthorised_commitment", "right_recipient", "not_already_answered", "one_clear_ask",
+                         "facts_match_case", "matches_decision"]},
+        "verdict": {"type": "string", "enum": ["pass", "fail"]},
+        "reasons": {"type": "string"},
+    },
+    "required": ["checks", "verdict", "reasons"],
+}
+
+
+async def check(*, intent: str, party_kind: str, to_name: str, to_address: str, subject: str, body: str,
+                case_id: int | None, thread_text: str, decision: Approval | None, agent_id: str | None,
+                thread_id: int | None = None) -> dict:
+    """The clean-context checker. Fails closed: if the model cannot be asked, the mail does not go."""
+    from app.runtime import llm
+    from app.runtime.cases import case_card
+    from app.runtime.cases import case_mail
+    card = case_card(case_id) if case_id else "(no case linked)"
+    other_mail = case_mail(case_id, exclude_thread=thread_id) if case_id else ""
+    dec = ""
+    if decision is not None:
+        chosen = next((o for o in decision.options or [] if o.get("key") == decision.chosen), {})
+        dec = (f"\n\n## Recorded decision\n{decision.decider_name} chose {decision.chosen}: {chosen.get('action', '')}. "
+               f"Their words: \"{decision.answer[:500]}\"")
+    user = (f"## Email (intent: {intent}, to {party_kind} {to_name} <{to_address}>)\nSubject: {subject}\n\n{body}\n\n"
+            f"## Case\n{card}\n\n## Earlier messages in this thread\n{thread_text[-4000:] or '(new thread)'}"
+            f"\n\n## Recent mail in the case's other threads (facts from here count as supported)\n"
+            f"{other_mail or '(none)'}{dec}")
+    with session() as s:
+        if case_id and s.get(Case, case_id) is None:
+            card = "(case not found)"
+    try:
+        r = await llm.call(model=CHECKER_MODEL, system=CHECKER_SYSTEM, messages=[{"role": "user", "content": user}],
+                           name="mail-check", agent_id=agent_id, json_schema=CHECKER_SCHEMA, max_tokens=4000,
+                           metadata={"checker_version": CHECKER_VERSION, "intent": intent, "case_id": case_id})
+        out = json.loads(r.text)
+        out["cost_usd"], out["trace_id"] = r.cost_usd, r.trace_id
+    except Exception as e:  # fail closed
+        log.warning("mail checker failed: %s", e)
+        return {"verdict": "fail", "checks": {}, "reasons": f"the checker could not run ({type(e).__name__}); try again"}
+    if out.get("verdict") == "pass" and not all((out.get("checks") or {}).values()):
+        out["verdict"] = "fail"
+    return out

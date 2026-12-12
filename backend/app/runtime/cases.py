@@ -1,0 +1,284 @@
+"""Cases end in an outcome (D-022): the case-type registry, lifecycle rules, exit checks.
+
+The registry is data (`case_types`, seeded from seeds/case_types.json). This module holds
+only the generic rules from docs/architecture.md (Operating model); nothing here knows a
+customer.
+"""
+import json
+from datetime import datetime, timedelta
+from pathlib import Path
+
+from sqlalchemy import or_, select
+
+from app.core.db import session
+from app.core.models import Approval, Case, Customer, now
+from app.core.tools import ToolError
+from app.runtime.models import ActionPolicy, CaseType
+
+SEEDS = Path(__file__).parent / "seeds"
+
+STAGES = ("detected", "evidenced", "routed", "action_out", "awaiting", "decided", "executing", "verified", "closed")
+WAITING_ON = ("", "supplier", "decision", "customer", "data")
+GENERIC_RESOLUTIONS = [
+    {"code": "invalid", "label": "The finding was wrong", "proof": "evidence"},
+    {"code": "duplicate", "label": "Duplicate of another case", "proof": "case"},
+]
+LONG_WAIT = timedelta(hours=4)
+IDLE_PUSH = timedelta(minutes=30)
+STALL_AFTER = 3
+
+
+# ---------- seeding ----------
+
+def seed_registry() -> int:
+    """Upsert the portable case types when the seed file's version is newer. Returns rows written."""
+    data = json.loads((SEEDS / "case_types.json").read_text())
+    version = int(data.get("version", 1))
+    n = 0
+    with session() as s:
+        for t in data["types"]:
+            row = s.get(CaseType, t["key"])
+            if row is not None and (row.source != "seed" or row.version >= version):
+                continue
+            if row is None:
+                row = CaseType(key=t["key"])
+                s.add(row)
+            row.customer_id, row.name, row.description = None, t["name"], t.get("description", "")
+            row.resolutions, row.decider_roles = t["resolutions"], t.get("decider_roles", [])
+            row.closing_evidence, row.ask_supplier_for = t.get("closing_evidence", ""), t.get("ask_supplier_for", "")
+            row.status, row.version, row.source = "active", version, "seed"
+            n += 1
+    return n
+
+
+def seed_policies() -> int:
+    """Default autonomy tiers per intent; existing defaults (customer_id NULL) are left as they are."""
+    data = json.loads((SEEDS / "autonomy.json").read_text())
+    n = 0
+    with session() as s:
+        have = set(s.scalars(select(ActionPolicy.intent).where(ActionPolicy.customer_id.is_(None))))
+        for p in data["policies"]:
+            if p["intent"] not in have:
+                s.add(ActionPolicy(customer_id=None, intent=p["intent"], tier=int(p["tier"]), set_by="seed",
+                                   reason="default from seeds/autonomy.json"))
+                n += 1
+    return n
+
+
+# ---------- registry ----------
+
+def list_types(customer_id: str | None) -> list[CaseType]:
+    with session() as s:
+        q = select(CaseType).where(or_(CaseType.customer_id.is_(None), CaseType.customer_id == customer_id))
+        return list(s.scalars(q.order_by(CaseType.key)))
+
+
+def get_type(key: str, customer_id: str | None) -> CaseType | None:
+    with session() as s:
+        t = s.get(CaseType, key)
+    if t is None or (t.customer_id and t.customer_id != customer_id):
+        return None
+    return t
+
+
+def resolutions_of(t: CaseType | None) -> list[dict]:
+    return list(t.resolutions if t else []) + GENERIC_RESOLUTIONS
+
+
+def type_line(t: CaseType) -> str:
+    res = ", ".join(f"{r['code']} ({r['proof']})" for r in t.resolutions)
+    return (f"- {t.key}{' [proposed]' if t.status == 'proposed' else ''}: {t.name}. {t.description} "
+            f"Resolutions: {res}. Decides: {', '.join(t.decider_roles) or '-'}. Done when: {t.closing_evidence} "
+            f"Ask the supplier for: {t.ask_supplier_for or '-'}")
+
+
+# ---------- lifecycle ----------
+
+def derive_status(stage: str, waiting_on: str, resolution: str) -> str:
+    if stage == "closed":
+        return "dropped" if resolution in ("invalid", "duplicate") else "resolved"
+    if stage == "awaiting" or waiting_on:
+        return {"supplier": "waiting_supplier", "decision": "waiting_approval",
+                "customer": "waiting_customer", "data": "waiting_data"}.get(waiting_on, "open")
+    return "open"
+
+
+def parse_when(value: str | None) -> datetime | None:
+    """ISO date or datetime; a naive value is read as UTC."""
+    if not value:
+        return None
+    try:
+        d = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    except ValueError as e:
+        raise ToolError(f"{value!r} is not an ISO date or time (e.g. 2026-12-14T09:00:00+01:00)") from e
+    if d.tzinfo is None:
+        from datetime import UTC
+        d = d.replace(tzinfo=UTC)
+    return d
+
+
+def check_schedule(next_action_at: datetime | None, wait_reason: str) -> None:
+    if next_action_at and next_action_at - now() > LONG_WAIT and not wait_reason.strip():
+        raise ToolError("next_action_at is more than 4 hours ahead. Counterparts answer in minutes at any hour; "
+                        "follow up sooner, or give wait_reason: the date a counterpart gave or the date in the data.")
+
+
+# ---------- exit check ----------
+
+def _file_exists(customer_id: str, rel: str) -> bool:
+    with session() as s:
+        c = s.get(Customer, customer_id)
+    if c is None:
+        return False
+    root = Path(c.workspace_path)
+    if not root.is_absolute():
+        from app.core.config import REPO_ROOT
+        root = REPO_ROOT / root
+    p = (root / rel.strip().lstrip("/")).resolve()
+    return p.exists() and (root.resolve() in p.parents)
+
+
+def _mail_on_case(case: Case, email_id: int) -> bool:
+    from app.mail.models import MailMessage, MailThread
+    with session() as s:
+        m = s.get(MailMessage, email_id)
+        if m is None or m.direction != "in":
+            return False
+        t = s.get(MailThread, m.thread_id)
+        if t is None:
+            return False
+        if t.case_id == case.id:
+            return True
+        return s.scalar(select(Approval.id).where(Approval.case_id == case.id, Approval.mail_thread_id == t.id)) is not None
+
+
+def _table_exists(customer_id: str, table: str) -> bool:
+    try:
+        from app.workspace import files, tables
+        return any(t.name == table for t in tables.list_tables(files.get_customer(customer_id)))
+    except Exception:
+        return False
+
+
+def check_proof(case: Case, resolution: str, proof: dict) -> dict:
+    """Raise ToolError unless the proof satisfies the resolution's rule. Returns the stored proof."""
+    t = get_type(case.type, case.customer_id)
+    res = {r["code"]: r for r in resolutions_of(t)}
+    if resolution not in res:
+        raise ToolError(f"{resolution!r} is not a resolution of type {case.type}. Allowed: {sorted(res)}. "
+                        "Telling someone is not a resolution.")
+    need = res[resolution]["proof"]
+    stored: dict = {"kind": need}
+    if need == "case":
+        other = proof.get("duplicate_of")
+        with session() as s:
+            o = s.get(Case, other) if isinstance(other, int) else None
+        if o is None or o.id == case.id or o.customer_id != case.customer_id:
+            raise ToolError("a duplicate needs duplicate_of: the id of the other case of the same customer")
+        return {"kind": "case", "duplicate_of": o.id}
+    decision = None
+    with session() as s:
+        decision = s.scalars(select(Approval).where(Approval.case_id == case.id, Approval.status == "decided")
+                             .order_by(Approval.id.desc())).first()
+    ok_items = []
+    bad = []
+    for e in proof.get("evidence") or []:
+        kind, ref = e.get("kind"), str(e.get("ref") or "")
+        if kind == "file" and _file_exists(case.customer_id, ref) or kind == "mail" and ref.isdigit() and _mail_on_case(case, int(ref)) or kind == "row" and ":" in ref and _table_exists(case.customer_id, ref.split(":", 1)[0]):
+            ok_items.append(e)
+        else:
+            bad.append(f"{kind}:{ref}")
+    if need == "decision" and decision is None:
+        raise ToolError(f"{resolution!r} closes by a recorded decision; this case has none. Send request_decision "
+                        "and record the reply with record_decision first.")
+    if need == "evidence" and not ok_items:
+        raise ToolError("this resolution needs evidence that resolves to something real: kind 'file' (a workspace "
+                        "path that exists), 'mail' (an inbound email id on a thread of this case) or 'row' "
+                        "('table:key' of a loaded table)." + (f" Not found: {bad}" if bad else ""))
+    if need == "either" and decision is None and not ok_items:
+        raise ToolError("this resolution needs a recorded decision on the case or evidence that resolves (file, "
+                        "inbound mail of this case, or table row)." + (f" Not found: {bad}" if bad else ""))
+    stored["evidence"] = ok_items
+    if decision is not None:
+        stored["decision_id"] = decision.id
+        stored["option"] = decision.chosen
+    return stored
+
+
+# ---------- what a turn sees ----------
+
+def due_cases(agent_id: str, limit: int = 3) -> list[Case]:
+    with session() as s:
+        q = (select(Case).where(Case.owner_agent_id == agent_id, Case.stage != "closed", Case.next_action_at.is_not(None),
+                                Case.next_action_at <= now())
+             .order_by(Case.deadline_at.is_(None), Case.deadline_at, Case.next_action_at).limit(limit))
+        return list(s.scalars(q))
+
+
+def any_due(agent_id: str) -> bool:
+    return bool(due_cases(agent_id, 1))
+
+
+def _when(d: datetime | None) -> str:
+    return d.astimezone().strftime("%a %d %b %H:%M") if d else "-"
+
+
+def case_card(case_id: int) -> str:
+    """The full case at hand: what it is, how it ends, where it stands, what is pending."""
+    from app.mail.models import MailThread
+    with session() as s:
+        c = s.get(Case, case_id)
+        if c is None:
+            return f"(case #{case_id} not found)"
+        aps = list(s.scalars(select(Approval).where(Approval.case_id == c.id).order_by(Approval.id)))
+        threads = list(s.scalars(select(MailThread).where(or_(
+            MailThread.case_id == c.id, MailThread.id.in_([a.mail_thread_id for a in aps if a.mail_thread_id] or [-1])))
+            .order_by(MailThread.id)))
+    t = get_type(c.type, c.customer_id)
+    ev = "\n".join(f"  - {e.get('source')}: {str(e.get('quote'))[:300]}" for e in (c.evidence or [])[-8:])
+    lines = [
+        f"### Case #{c.id} [{c.type}] stage {c.stage}{' (stalled)' if c.idle_wakes >= STALL_AFTER else ''}: {c.title}",
+        f"Money at stake: {c.value_amount if c.value_amount is not None else '-'} {c.value_currency or ''}. "
+        f"Deadline: {_when(c.deadline_at)}.",
+        f"Summary: {c.summary}",
+        f"Next action: {c.next_action or '-'} (due {_when(c.next_action_at)})"
+        + (f"; waiting on {c.waiting_on}" if c.waiting_on else "") + (f" ({c.wait_reason})" if c.wait_reason else ""),
+        "How this type ends: " + ("; ".join(f"{r['code']} [{r['proof']}]" for r in resolutions_of(t))) + ".",
+    ]
+    if t:
+        lines.append(f"Done when: {t.closing_evidence} Decides (role): {', '.join(t.decider_roles) or '-'}. "
+                     f"Ask the supplier for: {t.ask_supplier_for or '-'}")
+    lines.append("Evidence:\n" + (ev or "  (none)"))
+    for a in aps:
+        opts = " ".join(f"{o.get('key')}) {o.get('action')}" for o in (a.options or []))
+        lines.append(f"Decision request #{a.id} to {a.decider_name or a.approver} [{a.status}]"
+                     + (f", due {_when(a.due_at)}" if a.due_at else "") + f": {a.topic or a.question[:200]}. {opts}"
+                     + (f" -> chose {a.chosen}: \"{a.answer[:200]}\"" if a.chosen else "")
+                     + (f" (mail thread #{a.mail_thread_id})" if a.mail_thread_id else ""))
+    for th in threads:
+        lines.append(f"Mail thread #{th.id} [{th.status}] with {th.counterpart_name or th.counterpart_address} "
+                     f"({th.kind}): {th.subject}")
+    return "\n".join(lines)
+
+
+def case_mail(case_id: int, per_thread: int = 3, max_chars: int = 9000, exclude_thread: int | None = None) -> str:
+    """The latest messages of every mail thread linked to a case (directly or as a decision request's thread)."""
+    from app.mail.models import MailMessage, MailThread
+    with session() as s:
+        linked = [a.mail_thread_id for a in s.scalars(select(Approval).where(Approval.case_id == case_id))
+                  if a.mail_thread_id]
+        threads = list(s.scalars(select(MailThread).where(or_(MailThread.case_id == case_id,
+                                                               MailThread.id.in_(linked or [-1])))
+                                 .order_by(MailThread.updated_at.desc())))
+        parts = []
+        for t in threads:
+            if t.id == exclude_thread:
+                continue
+            msgs = list(s.scalars(select(MailMessage).where(MailMessage.thread_id == t.id)
+                                  .order_by(MailMessage.id.desc()).limit(per_thread)))
+            body = "\n".join(f"[{'we' if m.direction == 'out' else 'they'} wrote, {m.at.isoformat(timespec='minutes')}] "
+                             f"{m.text[:1200]}" for m in reversed(msgs))
+            parts.append(f"### Thread #{t.id} with {t.counterpart_name or t.counterpart_address} ({t.kind}): "
+                         f"{t.subject}\n{body}")
+    out = "\n\n".join(parts)
+    return out if len(out) <= max_chars else out[:max_chars] + "\n[older mail cut]"

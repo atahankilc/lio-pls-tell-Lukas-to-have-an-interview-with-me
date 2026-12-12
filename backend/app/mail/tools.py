@@ -5,15 +5,18 @@ from app.core.tools import ToolContext, ToolError, tool
 from app.mail import service
 from app.mail.models import MailDraft
 from app.mail.provider import MailProviderError
+from app.runtime import autonomy
 
 READ_LIMIT = 4000
 
 
 def _queued(d: MailDraft) -> str:
-    reviewer = service.reviewer_for(d.agent_id)
-    who = f"your manager ({reviewer})" if reviewer else "the founder"
-    return (f"NOT sent yet: stored as draft #{d.id} for {d.to_name or d.to_address}; {who} reviews it first. You will "
-            "be told when it is approved and sent, or rejected. Do not write it again; go on with other work.")
+    return (f"Passed the checks but NOT sent yet: the founder holds all outgoing mail for now (draft #{d.id} for "
+            f"{d.to_name or d.to_address}). You will be told when it is sent or rejected. Do not write it again; go on "
+            "with other work.")
+
+
+
 
 
 class SendEmailArgs(BaseModel):
@@ -25,18 +28,21 @@ class SendEmailArgs(BaseModel):
     party_kind: str = Field(description='"supplier" or "customer" (someone on the customer\'s own staff)')
     party_key: str = Field(description="The stable key you use for this party everywhere, e.g. its ID in the "
                                        "customer's data. Use the same key every time")
+    intent: str = Field(description="What this mail does: " + autonomy.INTENT_HELP)
     case_id: int | None = Field(default=None, description="The case this is about, if any")
 
 
 @tool("send_email", "Start a new email conversation with a person at a supplier or on the customer's staff. You write "
-      "on behalf of the customer's procurement team. The reply arrives later and wakes you. To continue an existing "
-      "conversation use reply_email instead. Never use email to approve or accept anything commercial.",
+      "on behalf of the customer's procurement team. The reply arrives in minutes and wakes you. Facts about a "
+      "supplier are asked from the supplier. Decisions go through request_decision, not this tool. A commitment "
+      "(intent commitment) is allowed only to carry out a decision recorded on the case. To continue a conversation "
+      "use reply_email.",
       SendEmailArgs, mutating=True)
 async def send_email(ctx: ToolContext, args: SendEmailArgs) -> str:
     try:
         res = await service.send_email(
             agent_id=ctx.agent_id, customer_id=ctx.customer_id, to=args.to, subject=args.subject, body=args.body,
-            to_name=args.to_name, party_kind=args.party_kind, party_key=args.party_key,
+            to_name=args.to_name, party_kind=args.party_kind, party_key=args.party_key, intent=args.intent,
             case_id=args.case_id if args.case_id is not None else ctx.case_id)
     except (service.MailRefused, MailProviderError) as e:
         raise ToolError(str(e)) from e
@@ -50,13 +56,17 @@ async def send_email(ctx: ToolContext, args: SendEmailArgs) -> str:
 class ReplyEmailArgs(BaseModel):
     thread_id: int = Field(description="Email thread number, from list_email_threads or the wake message")
     body: str = Field(description="Plain text reply. No signature: it is added for you")
+    intent: str = Field(default="reply", description="reply when you only answer what they asked; otherwise what the "
+                        "mail does: " + autonomy.INTENT_HELP)
+    case_id: int | None = Field(default=None, description="The case this is about, if the thread is not linked yet")
 
 
 @tool("reply_email", "Reply inside an existing email thread. The other side sees it as part of the same conversation.",
       ReplyEmailArgs, mutating=True)
 async def reply_email(ctx: ToolContext, args: ReplyEmailArgs) -> str:
     try:
-        res = await service.reply_email(agent_id=ctx.agent_id, thread_id=args.thread_id, body=args.body)
+        res = await service.reply_email(agent_id=ctx.agent_id, thread_id=args.thread_id, body=args.body,
+                                        intent=args.intent, case_id=args.case_id or ctx.case_id)
     except (service.MailRefused, MailProviderError) as e:
         raise ToolError(str(e)) from e
     if isinstance(res, MailDraft):

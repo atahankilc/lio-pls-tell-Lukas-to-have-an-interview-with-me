@@ -50,6 +50,7 @@ async def call(name, c, **args):
 
 
 async def send(agent, to=SUPPLIER, subject="Price on order 1", key="S-1", kind="supplier", **kw):
+    kw.setdefault("intent", "status_request" if kind == "supplier" else "question")
     return await call("send_email", ctx(agent), to=to, subject=subject, body="Please confirm the unit price.",
                       to_name="Sam Supplier", party_kind=kind, party_key=key, **kw)
 

@@ -41,4 +41,23 @@ def clean_db():
         names = ", ".join(f'"{t.name}"' for t in Base.metadata.sorted_tables)
         if names:
             c.execute(text(f"TRUNCATE {names} RESTART IDENTITY CASCADE"))
+    from app.runtime import cases  # the registries are data that exists in every company (seeded at startup)
+    cases.seed_registry()
+    cases.seed_policies()
     yield
+
+
+@pytest.fixture(autouse=True)
+def _mail_checker_passes(request, monkeypatch):
+    """The clean-context mail checker calls a model; tests get a passing stub unless marked real_checker."""
+    if request.node.get_closest_marker("real_checker"):
+        return
+    from app.runtime import autonomy
+
+    async def passing(**kw):
+        return {"verdict": "pass", "checks": {}, "reasons": "", "cost_usd": 0.0, "trace_id": None}
+    monkeypatch.setattr(autonomy, "check", passing)
+
+
+def pytest_configure(config):
+    config.addinivalue_line("markers", "real_checker: run the real mail checker code (its model call is faked in the test)")

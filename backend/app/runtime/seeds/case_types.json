@@ -1,0 +1,139 @@
+{
+  "version": 1,
+  "note": "Portable case types (foundations §3.3). No customer, supplier, person or part names. Every type also accepts the generic resolutions 'invalid' and 'duplicate'.",
+  "types": [
+    {
+      "key": "contract_renewal",
+      "name": "Contract renewal due",
+      "description": "A framework or supply contract ends or reaches its notice date soon, and nobody has decided what happens next.",
+      "resolutions": [
+        {"code": "renewed", "label": "Renewed on the same terms", "proof": "either"},
+        {"code": "renewed_with_changes", "label": "Renewed with changed terms", "proof": "either"},
+        {"code": "lapse_and_rebid", "label": "Let it lapse and re-bid", "proof": "decision"},
+        {"code": "short_extension", "label": "Short extension while deciding", "proof": "either"}
+      ],
+      "decider_roles": ["head_of_procurement"],
+      "closing_evidence": "An amendment with a new end date in the supplier's documents, or a recorded decision with an owner and a date.",
+      "ask_supplier_for": "Their renewal offer or proposed terms, and whether they accept a short extension."
+    },
+    {
+      "key": "price_above_contract",
+      "name": "Price above contract",
+      "description": "An order or confirmation carries a price above the contracted price for the same part and period.",
+      "resolutions": [
+        {"code": "corrected", "label": "Supplier corrected the price or issued a credit", "proof": "evidence"},
+        {"code": "accepted_and_amended", "label": "Price accepted and contract amended", "proof": "decision"},
+        {"code": "accepted_once", "label": "Accepted for this order only", "proof": "decision"},
+        {"code": "partial", "label": "Partly corrected", "proof": "either"}
+      ],
+      "decider_roles": ["category_lead", "head_of_procurement"],
+      "closing_evidence": "The supplier's corrected confirmation or credit note, or a recorded decision; later orders checked on the next sync.",
+      "ask_supplier_for": "A corrected order confirmation at the contract price, or a credit note for the difference."
+    },
+    {
+      "key": "supplier_price_increase",
+      "name": "Supplier price-increase notice",
+      "description": "A supplier announces higher prices or surcharges, usually with a deadline for objection.",
+      "resolutions": [
+        {"code": "rejected_contract_held", "label": "Rejected, contract price held", "proof": "either"},
+        {"code": "negotiated", "label": "Negotiated to an approved figure", "proof": "either"},
+        {"code": "accepted_per_clause", "label": "Accepted as the contract allows", "proof": "decision"}
+      ],
+      "decider_roles": ["category_lead", "head_of_procurement"],
+      "closing_evidence": "Our reply sent before the supplier's deadline citing the clause, plus the supplier's acknowledgement or an approved figure.",
+      "ask_supplier_for": "The cost basis for the increase and acknowledgement of the contract clause."
+    },
+    {
+      "key": "supplier_release_expired",
+      "name": "Expired conditional supplier release",
+      "description": "A supplier or part is released only conditionally and the condition or its date has passed, while orders still depend on it.",
+      "resolutions": [
+        {"code": "extended", "label": "Conditional release extended as policy allows", "proof": "either"},
+        {"code": "fully_released", "label": "Full release granted", "proof": "evidence"},
+        {"code": "source_blocked", "label": "Source blocked, volume moved", "proof": "decision"}
+      ],
+      "decider_roles": ["category_lead", "quality"],
+      "closing_evidence": "A written extension or release on file, held orders move, or volume moves to the other source.",
+      "ask_supplier_for": "The outstanding qualification evidence and a date for it."
+    },
+    {
+      "key": "failed_lot",
+      "name": "Failed incoming lot in usable stock",
+      "description": "An incoming inspection failed a lot, but the lot is still usable or used in stock.",
+      "resolutions": [
+        {"code": "returned", "label": "Returned to the supplier", "proof": "either"},
+        {"code": "sorted_at_supplier_cost", "label": "Sorted or reworked at the supplier's cost", "proof": "either"},
+        {"code": "concession", "label": "Used under a concession", "proof": "decision"},
+        {"code": "scrapped_and_claimed", "label": "Scrapped and claimed", "proof": "either"}
+      ],
+      "decider_roles": ["quality"],
+      "closing_evidence": "The lot is blocked or returned (or a concession is on file), and the supplier acknowledged with a containment date.",
+      "ask_supplier_for": "Containment actions with a date, and an 8D report."
+    },
+    {
+      "key": "short_receipt",
+      "name": "Short receipt or order closed short",
+      "description": "Less was received than ordered, or an order was closed although quantity is missing.",
+      "resolutions": [
+        {"code": "backordered", "label": "Remainder ships on a confirmed date", "proof": "evidence"},
+        {"code": "credited", "label": "Credit for the missing quantity", "proof": "evidence"},
+        {"code": "accepted_short", "label": "Short quantity accepted", "proof": "decision"}
+      ],
+      "decider_roles": ["buyer"],
+      "closing_evidence": "A supplier ship date for the remainder or a credit, and the order matches reality.",
+      "ask_supplier_for": "A ship date for the missing quantity, or a credit note."
+    },
+    {
+      "key": "booking_mismatch",
+      "name": "Booked quantity differs from the delivery note",
+      "description": "The quantity posted in the system differs from the delivery note or the physical count.",
+      "resolutions": [
+        {"code": "posting_corrected", "label": "Posting corrected", "proof": "evidence"},
+        {"code": "count_confirms_booking", "label": "A count confirmed the booking", "proof": "either"}
+      ],
+      "decider_roles": ["receiving"],
+      "closing_evidence": "The corrected figure appears in the next data snapshot, or a count result is recorded.",
+      "ask_supplier_for": "The delivery note copy and shipped quantity, if ours is unclear."
+    },
+    {
+      "key": "late_or_unconfirmed_order",
+      "name": "Late or unconfirmed order",
+      "description": "An order has no confirmation, or its confirmed or expected date is later than the need.",
+      "resolutions": [
+        {"code": "confirmed", "label": "Confirmed with a date that covers the need", "proof": "evidence"},
+        {"code": "rescheduled", "label": "Need rescheduled to the confirmed date", "proof": "decision"},
+        {"code": "expedited", "label": "Expedited", "proof": "either"},
+        {"code": "split", "label": "Split delivery", "proof": "either"},
+        {"code": "resourced", "label": "Moved to another source", "proof": "decision"}
+      ],
+      "decider_roles": ["buyer"],
+      "closing_evidence": "A confirmation with a date that covers the need, or a mitigation decided before the stock-out date.",
+      "ask_supplier_for": "An order confirmation with a firm ship date, or the earliest possible date."
+    },
+    {
+      "key": "late_delivery_penalty",
+      "name": "Late-delivery penalty",
+      "description": "A contract gives a penalty or rebate for late delivery and a delivery was late.",
+      "resolutions": [
+        {"code": "claimed", "label": "Claimed and acknowledged", "proof": "either"},
+        {"code": "waived", "label": "Waived with a reason", "proof": "decision"}
+      ],
+      "decider_roles": ["buyer", "category_lead"],
+      "closing_evidence": "The claim acknowledged by the supplier, or a recorded waiver.",
+      "ask_supplier_for": "Acknowledgement of the late deliveries and of the penalty clause."
+    },
+    {
+      "key": "internal_directive",
+      "name": "Internal directive or engineering change",
+      "description": "A memo, directive or engineering change asks for something by a date (quotes, written confirmations, a switch).",
+      "resolutions": [
+        {"code": "done", "label": "Deliverable produced", "proof": "evidence"},
+        {"code": "partly_done", "label": "Partly done, rest decided", "proof": "either"},
+        {"code": "not_applicable", "label": "Not applicable", "proof": "decision"}
+      ],
+      "decider_roles": ["directive_owner"],
+      "closing_evidence": "The deliverable the directive asks for, for example quotes from both sources or written supplier confirmations of a revision.",
+      "ask_supplier_for": "What the directive needs from them: a quote, written capacity, confirmation of a drawing revision."
+    }
+  ]
+}

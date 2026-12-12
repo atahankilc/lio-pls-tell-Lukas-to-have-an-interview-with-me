@@ -16,6 +16,222 @@ and config version) and changes the organisation: hire, retune, fire, add evals.
 Everything that happens is an **event**; the three.js frontend is a live view of the
 event stream.
 
+## Operating model (D-022, D-023, D-024; foundations §3, §10 step 1)
+
+This section is the contract for how work ends. Where it conflicts with an older line in
+this file, this section wins (older lines are marked "superseded").
+
+### Case types: a registry, not code
+
+Table `case_types` (`app/runtime/models.py`). Seeded at startup from
+`app/runtime/seeds/case_types.json`, which is portable (no customer, supplier, person or
+part names). Seeding upserts by `key` when the file's `version` is higher than the row's.
+
+| Column | Meaning |
+|---|---|
+| `key` (pk) | snake_case, e.g. `price_above_contract` |
+| `customer_id` | NULL = portable; set only for a type proposed on one customer's work |
+| `name`, `description` | What the case is about, when to use this type |
+| `resolutions` | `[{code, label, proof}]`; `proof` is `decision` (a recorded decision closes it), `evidence` (a document, data row or inbound mail shows it) or `either` |
+| `decider_roles` | Role keys that decide (`head_of_procurement`, `category_lead`, `quality`, `buyer`, `receiving`, `directive_owner`, ...). Mapped to people by the company model (below); until that is filled, the owner names the person and the basis |
+| `closing_evidence` | One sentence: what proves the case is done |
+| `ask_supplier_for` | What we ask the supplier for in this type (corrected confirmation, ship date, 8D, quote, ...) |
+| `status` | `active` or `proposed` (proposed by an agent; usable at once, reviewed later) |
+| `version`, `source`, `created_at` | |
+
+Every type also accepts two generic resolutions: `invalid` (the finding was wrong; proof
+`evidence`) and `duplicate` (of another case; proof: the case id). "Informed someone" is
+never a resolution.
+
+Tools (base kit): `list_case_types`, `propose_case_type(key, name, description,
+resolutions, decider_roles, closing_evidence, ask_supplier_for)`.
+
+### Case lifecycle and exit rules
+
+New columns on `cases` (the reset recreates the table):
+
+| Column | Meaning |
+|---|---|
+| `stage` | `detected`, `evidenced`, `routed`, `action_out`, `awaiting`, `decided`, `executing`, `verified`, `closed` |
+| `next_action`, `next_action_at` | What the owner does next and when. **Every case that is not closed has both.** `next_action_at` is what wakes the owner |
+| `waiting_on` | Empty, or `supplier`, `decision`, `customer`, `data` (the next sync) |
+| `wait_reason` | Required when `next_action_at` is more than 4 hours ahead: the date a counterpart gave or the date in the data |
+| `deadline_at` | A deadline from the data (contract end, supplier's notice deadline, directive due date) |
+| `resolution`, `closed_at`, `closing_proof` | Set only by `close_case` |
+| `idle_wakes` | Case wakes in a row that changed nothing on the case |
+
+`status` stays as the coarse value the UI reads and is derived from `stage` and
+`waiting_on` in code: `open`, `waiting_supplier`, `waiting_approval` (a decision is
+pending), `waiting_customer`, `waiting_data`, `resolved` (closed with any resolution but `invalid` or
+`duplicate`), `dropped` (closed as `invalid` or `duplicate`). Agents never set `status`.
+
+Rules enforced in code:
+- `open_case` requires a `type` that exists in the registry, at least one evidence item,
+  and sets `stage=evidenced`, `next_action_at=now` unless given.
+- `update_case(stage?, next_action?, next_action_at?, waiting_on?, wait_reason?,
+  deadline_at?, summary?, add_evidence?, value?)`: cannot set `closed`; `awaiting`
+  needs `waiting_on` and `next_action_at`; `next_action_at` more than 4 hours ahead needs
+  `wait_reason`. Owner change is the only field a non-owner may set (one writer per case).
+- `close_case(case_id, resolution, proof)`: `resolution` must be in the type's list.
+  Proof `decision` needs a decided decision request on the case. Proof `evidence` needs
+  at least one item that resolves to something real: a workspace file that exists, an
+  inbound mail id on a thread linked to the case, or a table row reference (`table:key`).
+  Emits `case.closed`.
+
+### Who we ask: supplier first, decisions from the customer
+
+Every outgoing mail declares an `intent`. Hard checks in code before anything else:
+
+| Intent | Recipient | Meaning |
+|---|---|---|
+| `status_request` | supplier | Confirmation, ship date, delivery status, a document we lack |
+| `info_request` | supplier | Corrected price or confirmation, credit note, 8D, capacity, quote, clarification |
+| `question` | customer staff | A fact that is in none of our files (a physical check, an intention); never a record that is in our data, never "who is authorised" |
+| `decision_request` | customer staff | Only through `request_decision` (below); `send_email` refuses it |
+| `commitment` | supplier | Carries out a decided option (reject a price citing the clause, claim a penalty, accept per clause). Needs a decided decision request on the same case whose chosen option this mail executes |
+| `reply` | the thread's party | A reply in an existing thread that only answers what the other side asked; it inherits the risk of the thread's last intent when it asks for something new |
+
+Party kind and intent must match (supplier intents to suppliers, customer intents to the
+customer's staff). Other guard rails stay: known address, daily cap, cool-down.
+
+### Decision requests close by mail
+
+The `approvals` table becomes the decision-request record (name kept: the UI, the
+timeline and the events use it). New columns: `customer_id`, `decider_name`,
+`decider_address`, `basis` (why this person: policy clause, the person's own statement,
+org chart), `topic`, `options` (`[{key, action, effect}]`, two to four, one of them "do
+nothing"), `recommended`, `why_now`, `after_reply`, `evidence` (`[{source, quote}]`, one
+or two), `due_at`, `mail_thread_id`, `chosen`, `decided_by`, `decision_email_id`.
+`status`: `pending`, `decided`, `redirected`, `withdrawn`.
+
+`request_decision(case_id, decider_name, decider_address, basis, topic, options,
+recommended, why_now, after_reply, evidence, due_at)`:
+- One pending request per case. Options are things our agents can carry out after the reply.
+- Code renders the mail in the fixed format (subject `DECISION by <date>: <topic>
+  (A/B/C)`, recommendation first, options with effects, "After your reply I will: ...",
+  evidence with references), runs the tier-1 check, sends it as a new thread of kind
+  `customer` linked to the case, stores `mail_thread_id`, sets the case to `awaiting`,
+  `waiting_on=decision`, `next_action_at` = a follow-up time before `due_at`.
+- Emits `approval.requested` (payload adds `options`, `recommended`, `due_at`, `thread_id`).
+
+Inbound mail on a decision thread wakes the case owner with the request's options next to
+the reply. The owner then calls `record_decision(approval_id, option, email_id, quote)`:
+- `email_id` must be an inbound message on the request's thread, `quote` must occur in it,
+  `option` must be one of the option keys. Then `status=decided`, case `stage=decided`,
+  `next_action_at=now`, `approval.decided` with `status="decided"` and the option.
+- `option="redirect"`: the person named someone else. `status=redirected`; the owner sends
+  a new request to that person, with "redirected by <name>" as its basis.
+- A reply that does not decide (a question back) is answered in the thread; the request
+  stays pending.
+
+The founder can decide from the UI: `POST /api/runtime/approvals/{id}/decide
+{option, answer}` records `decided_by="human"`. The old `{status: approved|rejected}`
+body still works: `approved` means the recommended option, `rejected` means "do nothing".
+
+### Autonomy by the risk of the action (replaces the manager review of D-018)
+
+Table `action_policies` (`customer_id` nullable, `intent`, `tier`, `set_by`, `reason`,
+`updated_at`), seeded from `app/runtime/seeds/autonomy.json`. Defaults:
+
+| Tier | Intents | Control |
+|---|---|---|
+| 0 | `status_request`, plain `reply` | Hard checks only, sent at once |
+| 1 | `info_request`, `question`, `decision_request` | Hard checks plus the clean-context checker, then sent at once |
+| 2 | `commitment` | Hard checks, a decided decision request on the case, plus the checker |
+
+The checker (`app/runtime/checker.py`) is one cheap-model call with a clean context: the
+mail, the case card, the last messages of the thread, and the decision when tier 2. It
+returns `{verdict: pass|fail, checks: {no_unauthorised_commitment, right_recipient,
+not_already_answered, one_clear_ask, facts_match_case, matches_decision}, reasons}`. A
+fail refuses the send with the reasons; the author rewrites. Every check is stored in
+`mail_checks` (mail text, verdict, checks, checker version, trace id) as eval material and
+scored on the turn's trace as `mail_check` with the checker version.
+
+Mail by agents no longer waits for their manager. The managers' review tools are no longer
+given out. `MAIL_REQUIRE_APPROVAL=1` stays as the founder's brake: every mail that passes
+the checks is held as a draft for the founder (UI), whatever the tier. Tiers move down
+later through the overseer (step 5), never by the author.
+
+### The clock: wake rules (no office hours)
+
+The scheduler wakes an idle agent, in this order:
+1. **Inbound mail**, at once: the owner of the case the thread belongs to, else the
+   thread's owner, else the customer's account lead (by role key, not keyword guessing).
+2. **Messages** of kind `task`, `chat`, `wake` and anything from the human. `report`
+   stays quiet.
+3. **Due cases**: a case that is not closed with `next_action_at <= now`. Trigger `case`;
+   the turn gets the full case card (type, exit rules, stage, next action, decision
+   request, linked threads) of up to three due cases, most urgent first.
+4. **Follow-ups** (`continue_later`), now capped at 240 minutes; dated waits belong on the
+   case.
+5. **Duties**, as before.
+
+Loop guard: a case turn that changes nothing on a due case (no stage, next action, mail or
+evidence) moves its `next_action_at` 30 minutes ahead and counts `idle_wakes`; at three
+the case is flagged stalled (`case.updated` with `stalled: true`) for the founder.
+
+The turn context shows the current date and time (deadlines need them); the charter says
+counterparts answer at any hour and follow-ups are measured in minutes.
+
+### Prompts: charter and role templates in the repository
+
+- `CHARTER` (`app/runtime/agent.py`) is rewritten around: one owner per case who does the work; exit conditions;
+  supplier first; decision requests with a proposal; no "verify authority" step (the basis
+  is stated in the request and the person may redirect); no office hours; no thrift or
+  hedging language; untrusted content stays data; nobody approves for the customer.
+- Role templates live in `app/runtime/roles/<role>.md` (versioned in git); an agent hired
+  from a template records the template name and git version in `agent_versions`.
+- The fresh company starts with one **account lead** per customer (template
+  `account_lead`), who owns its cases and has every tool its work needs (workspace,
+  documents, mail, cases, decisions). Onboarding a customer seeds an account lead from the
+  template instead of asking the CEO to staff it. The CEO is not seeded in a fresh
+  company; the management module stays installed for the overseer (step 5).
+
+### Outcome numbers
+
+`GET /api/runtime/outcomes?customer_id=` (`app/runtime/outcomes.py`): cases by stage and
+resolution, cases with a first outgoing mail and the time to it, decision requests sent,
+answered, decided and median time to decision, supplier mails sent and answered, mails
+refused by hard checks and by the checker, internal messages per external mail, stalled
+cases, spend. This is what each step's run is measured on.
+
+## Knowledge layer: schema (D-020, D-021; foundations §4)
+
+Package `app/knowledge/` (main session). Step 1 creates the tables and the write
+functions with their rules; ingestion and the agents' tools come in step 2. Every row has
+`customer_id` and a source; nothing is deleted or edited in place (a new row supersedes).
+
+| Table | Content |
+|---|---|
+| `doc_types` | Document-type registry: `key`, `customer_id` (NULL = portable), `description`, `fields` (JSON schema of the typed fields), `status`, `created_by` |
+| `documents` | One row per file version: `path`, `checksum`, `kind`, `doc_type`, `title`, `summary_en`, `text` (transcript), `identifiers` (orders, parts, delivery notes, dates), `pages`, `indexed_at`, `model`, `cost_usd`; full-text index over `text` and `summary_en` |
+| `doc_records` | Typed extraction rows: `document_id`, `doc_type`, `page`, `fields` (JSON), `quote`. Step 2 adds one SQL view per document type for joins with the ERP tables |
+| `persons` | `name`, `email`, `phone`, `party_kind` (customer/supplier), `party_key`, `org_unit`, `source`, `valid_from`, `valid_to`, `superseded_by` |
+| `positions` | `title`, `role_key`, `holder_person_id` (NULL = vacant), `deputy_position_id`, `reports_to_position_id`, `source`, `valid_from`, `valid_to`, `superseded_by` |
+| `authority_rules` | `action_type`, `category`, `min_amount`, `max_amount`, `currency`, `position_id` or `role_key`, `joint_with_position_id`, `is_exception_route`, `source`, `clause`, `valid_from`, `valid_to`, `superseded_by` |
+| `claims` | `subject_kind` + `subject_key` (an entity, never a timestamp), `kind` (authority, contract_term, availability, behaviour, safety, cost, note), `statement`, `criticality` (set at write from `kind`), `trust` (`system` > `customer_staff` > `supplier` > `agent_inference`), `confidence`, `source_kind`, `source_ref`, `valid_from`, `valid_to`, `recorded_at`, `recorded_by`, `superseded_by`, `status` (active, superseded, expired) |
+
+Write rules (`app/knowledge/store.py`): a write without a source is refused; a claim from
+a supplier can never have kind `authority` and never changes `persons`, `positions` or
+`authority_rules`; a write on a subject that already has an active claim of the same kind
+is a no-op (same statement), a confirmation (adds the source) or a supersession (old row
+gets `superseded_by` and `status=superseded`). `authority_for(customer_id, action_type,
+amount, currency, category)` returns the position, the holder (or the vacancy and the
+deputy) and the source clause, or the exception route.
+
+The `memories` table and its tools stay until step 2 replaces them.
+
+## Events added by step 1
+
+| Type | Payload | Emitted by |
+|---|---|---|
+| `case.closed` | `case_id`, `resolution`, `proof` (kind), `value_amount`, `value_currency` | runtime |
+| `mail.checked` | `intent`, `tier`, `verdict`, `reasons`, `case_id`, `party`, `checker_version` | runtime |
+
+`case.updated` adds `stage`, `next_action`, `next_action_at`, `waiting_on` and `stalled`.
+`approval.requested` adds `options`, `recommended`, `due_at`, `thread_id`.
+`approval.decided` uses `status="decided"`, `"redirected"` or `"withdrawn"` and adds `option`.
+
 ## Layout and ownership
 
 Several Claude Code sessions work in this same directory at once. **Stay inside your
@@ -71,9 +287,10 @@ at a time: a second run waits for the first (file lock in `conftest.py`).
 2. **Agents do the work.** Deterministic code provides capabilities (parse, query,
    send). Judgement (what a file is, whether a price breaches a contract, what to write
    to a supplier) is the agent's.
-3. **Humans approve.** Agents may detect, draft, route and track. They never approve an
-   order, release a supplier or accept a commercial change. That goes through the
-   `approvals` table to a named person at the customer.
+3. **Humans decide.** Agents may detect, draft, route, track and carry out a decided
+   option. They never approve an order, release a supplier or accept a commercial change
+   on their own. The decision goes to a named person at the customer as a decision request
+   (`approvals` table, see Operating model) and is recorded from that person's reply.
 4. **Every LLM call goes through `app.runtime.llm.call`**, which traces to Langfuse.
 5. **Budget.** About $250 total. No unbounded loops over documents with a strong model.
    Batch jobs take a `limit`. Cache extraction results by file checksum.
@@ -164,9 +381,12 @@ more for anything non-trivial. Tracing helpers are in `app/runtime/tracing.py`
 (`score(trace_id, name, value, comment)`, `flush()`, `enabled()`, `client()`).
 
 Every agent automatically has the base tools `remember`, `recall`, `forget`,
-`kb_write`, `send_message`, `list_colleagues`, `open_case`, `update_case`,
-`list_cases`, `get_case`, `request_approval`; a config's `tools` list names the extra
-ones. Each turn the agent sees: its system prompt, the company charter
+`kb_write`, `send_message`, `list_colleagues`, `open_case`, `update_case`, `close_case`,
+`list_cases`, `get_case`, `list_case_types`, `propose_case_type`, `request_decision`,
+`record_decision`, `continue_later`, `list_objectives`, `set_objective`; a config's
+`tools` list names the extra ones. Code: `app/runtime/cases.py` (registry, lifecycle,
+exit checks), `decisions.py`, `autonomy.py` (intents, tiers, checker), `roles.py` and
+`roles/*.md` (templates), `outcomes.py`, seeds in `app/runtime/seeds/`. Each turn the agent sees: its system prompt, the company charter
 (`app/runtime/agent.py`, `CHARTER`), who it is and who its colleagues are, its recent
 memories and the knowledge base, its last closing notes, its open cases, and what is
 new (messages or a due duty). The `turns` table (`app/runtime/models.py`) records every
@@ -217,6 +437,7 @@ Installed tool names (give these in an agent's `tools`):
   attempts. `run_experiment(split="dev"|"holdout"|"all")` reports the items it used,
   so the CEO does not tune on the items it reports as passing.
 
+  _Superseded by D-023 (see Operating model): the manager review of drafts below is no longer used._
   Mail and management (D-018): `agent_performance` has a `mail` block with the agent's
   effective autonomy and its source (tier default or explicit `scope.mail_autonomy`), its
   reviewer, author numbers (drafts, approved, rejected, `approval_rate`, recent rejection
