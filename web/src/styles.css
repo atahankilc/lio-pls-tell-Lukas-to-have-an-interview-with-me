@@ -3271,6 +3271,25 @@ a.chipbtn {
 .tl-speeds button.on { background: var(--paper); color: var(--ink); box-shadow: 0 1px 2px rgba(28, 27, 24, 0.15); }
 .timeline.is-live .tl-speeds button.on { color: var(--ink-2); }
 
+.tl-row { display: flex; align-items: center; gap: 10px; }
+.tl-start {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--paper-2);
+  font: 800 14px/1 var(--cond);
+  letter-spacing: 0.04em;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+.tl-start:hover:not(:disabled) { color: var(--ink); background: var(--paper); box-shadow: 0 1px 2px rgba(28, 27, 24, 0.15); }
+.tl-start:disabled { opacity: 0.35; cursor: default; }
+.tl-start:focus-visible { outline: 2px solid var(--pen); outline-offset: 2px; }
+
 .tl-clock {
   font: 700 15px/1 var(--cond);
   letter-spacing: 0.04em;

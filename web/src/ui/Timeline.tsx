@@ -187,6 +187,12 @@ export function Timeline({ snap }: { snap: Snapshot }) {
     const next = winEnd + dir * span * 0.8;
     setEnd(next >= now ? null : Math.max(next, (n ? ms[0] : now) + span * 0.2));
   };
+  /** Replay from the first event, with the window opened at the start so the playhead is in view. */
+  const fromStart = () => {
+    if (!n) return;
+    setEnd(Math.min(now, ms[0] + span * 0.98));
+    director.startReplay();
+  };
   const raf = useRef(0);
   const onDown = (e: RPointerEvent<HTMLDivElement>) => {
     if (!n || !snap.ready) return;
@@ -227,7 +233,13 @@ export function Timeline({ snap }: { snap: Snapshot }) {
             </button>
           ))}
         </div>
-        <div className="tl-clock">{headTs ? when(headTs) : "No history yet"}</div>
+        <div className="tl-row">
+          <button className="tl-start" onClick={fromStart} disabled={!snap.ready || !n} title="Replay the company from its first event">
+            <Icon name="replay" size={16} />
+            From the start
+          </button>
+          <div className="tl-clock">{headTs ? when(headTs) : "No history yet"}</div>
+        </div>
       </div>
 
       <div className="tl-window">
