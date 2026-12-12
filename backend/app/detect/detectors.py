@@ -4,6 +4,7 @@ Each detector is a row of data (key, case type, required views, parameters, one 
 every active detector whose inputs exist and are usable, and turns findings into cases: new ones
 opened (capped per run, largest amounts first), known ones updated, dismissed ones left alone.
 """
+import hashlib
 import json
 import logging
 import os
@@ -24,6 +25,16 @@ log = logging.getLogger("detect")
 SEEDS = Path(__file__).parent / "seeds"
 COLUMNS = ("dedupe_key", "title", "summary", "supplier", "order_no", "part", "amount", "currency", "due_at", "evidence")
 GONE_NOTE = "condition no longer in the data"
+REDEFINED_NOTE = ("the detector's definition changed after this case opened, so its absence from the latest run says "
+                  "nothing about the problem; check the data and the supplier's word instead")
+
+
+def definition_hash(d: Detector) -> str:
+    """What a detector checks: its SQL, parameters, inputs and case type. A finding only counts as gone when the
+    same definition that found it no longer finds it; a redefined check is a different question (D-035 showed it)."""
+    body = json.dumps({k: getattr(d, k, None) for k in ("sql", "params", "requires", "case_type")},
+                      sort_keys=True, default=str)
+    return hashlib.sha1(body.encode()).hexdigest()[:12]
 
 
 def pick_new(findings: list[dict], known: set[str], limit: int) -> set[str]:
@@ -115,7 +126,7 @@ def run_detector(customer_id: str, d: Detector, today: date) -> list[dict]:
         if not r.get("dedupe_key"):
             continue
         f = {k: _clean(r.get(k)) for k in COLUMNS}
-        f["detector"], f["case_type"] = d.key, d.case_type
+        f["detector"], f["case_type"], f["definition"] = d.key, d.case_type, definition_hash(d)
         out.append(f)
     return out
 
@@ -205,13 +216,14 @@ async def run(customer_id: str, today: date | None = None) -> dict:
         records.append(DetectorFinding(customer_id=customer_id, run_id=run_id, detector=f["detector"],
                                        dedupe_key=f["dedupe_key"], title=str(f["title"])[:300], amount=f.get("amount"),
                                        currency=f.get("currency") or "", data=f, case_id=case_id, outcome=outcome))
-    gone = await asyncio.to_thread(_mark_gone, customer_id, seen, {d.key for d in dets if d.key not in skipped and d.key not in errors})
+    ran = {d.key: definition_hash(d) for d in dets if d.key not in skipped and d.key not in errors}
+    gone, redefined = await asyncio.to_thread(_mark_gone, customer_id, seen, ran)
     with session() as s:
         s.add_all(records)
     result = {"run_id": run_id, "findings": len(seen), "new_cases": len(opened), "updated": updated, "deferred": deferred,
-              "gone": gone, "skipped": skipped, "errors": errors, "owner": owner}
+              "gone": gone, "redefined": redefined, "skipped": skipped, "errors": errors, "owner": owner}
     events.emit("detector.ran", customer_id=customer_id, **{k: result[k] for k in (
-        "run_id", "findings", "new_cases", "updated", "deferred", "gone")}, skipped=len(skipped), errors=len(errors))
+        "run_id", "findings", "new_cases", "updated", "deferred", "gone", "redefined")}, skipped=len(skipped), errors=len(errors))
     return result
 
 
@@ -238,17 +250,38 @@ def _update(case_id: int, f: dict) -> str:
     return "updated"
 
 
-def _mark_gone(customer_id: str, seen: set[str], ran: set[str]) -> int:
-    """Open detector cases whose finding no longer appears get a note; the owner decides."""
-    n = 0
+def _mark_gone(customer_id: str, seen: set[str], ran: dict[str, str]) -> tuple[int, int]:
+    """Open detector cases whose finding no longer appears get a note; the owner decides.
+
+    `ran` maps each detector that ran to its current definition. The note goes only on cases the current
+    definition had found before: if the detector was redefined since, missing from this run means nothing, so
+    no note, and a note an older run wrote under another definition is withdrawn. Returns (gone, redefined)."""
+    n = withdrawn = 0
     with session() as s:
-        for c in s.scalars(select(Case).where(Case.customer_id == customer_id, Case.detector_key.is_not(None),
-                                              Case.status.not_in(("resolved", "dropped")))):
+        open_cases = [c for c in s.scalars(select(Case).where(Case.customer_id == customer_id, Case.detector_key.is_not(None),
+                                                               Case.status.not_in(("resolved", "dropped"))))
+                      if (c.created_by or "").removeprefix("detector:") in ran and c.detector_key not in seen]
+        keys = [c.detector_key for c in open_cases]
+        found_by: dict[str, set[str]] = {}
+        if keys:
+            for f in s.scalars(select(DetectorFinding).where(DetectorFinding.customer_id == customer_id,
+                                                             DetectorFinding.dedupe_key.in_(keys))):
+                found_by.setdefault(f.dedupe_key, set()).add((f.data or {}).get("definition") or "")
+        for c in open_cases:
             det = (c.created_by or "").removeprefix("detector:")
-            if det not in ran or c.detector_key in seen or GONE_NOTE in (c.wait_reason or ""):
-                continue
-            c.evidence = list(c.evidence or []) + [{"source": f"detector:{det}", "quote": f"The {GONE_NOTE} on "
-                                                    f"{now().date().isoformat()}; it may be fixed (proof for a close)"}]
-            c.wait_reason = (c.wait_reason + "; " if c.wait_reason else "") + GONE_NOTE
-            n += 1
-    return n
+            noted = GONE_NOTE in (c.wait_reason or "")
+            if ran[det] in found_by.get(c.detector_key, set()):
+                if noted:
+                    continue
+                c.evidence = list(c.evidence or []) + [{"source": f"detector:{det}", "quote": f"The {GONE_NOTE} on "
+                                                        f"{now().date().isoformat()}; it may be fixed (proof for a close)"}]
+                c.wait_reason = (c.wait_reason + "; " if c.wait_reason else "") + GONE_NOTE
+                n += 1
+            elif noted:
+                parts = [p for p in (c.wait_reason or "").split("; ") if p.strip() != GONE_NOTE]
+                c.wait_reason = "; ".join(parts)
+                c.evidence = list(c.evidence or []) + [{"source": f"detector:{det}", "quote": f"Withdrawn on "
+                                                        f"{now().date().isoformat()}: the earlier note '{GONE_NOTE}'. "
+                                                        f"{REDEFINED_NOTE[0].upper()}{REDEFINED_NOTE[1:]}."}]
+                withdrawn += 1
+    return n, withdrawn

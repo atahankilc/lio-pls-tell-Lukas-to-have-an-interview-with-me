@@ -9,6 +9,14 @@ from app.runtime.cases import STALL_AFTER, parse_when
 from app.runtime.models import MailCheck, Turn
 
 
+def _by_currency(cases) -> dict[str, float]:
+    out: dict[str, float] = {}
+    for c in cases:
+        if c.value_amount:
+            cur = c.value_currency or "?"
+            out[cur] = round(out.get(cur, 0.0) + float(c.value_amount), 2)
+    return out
+
 def _minutes(a, b) -> float:
     return round((b - a).total_seconds() / 60, 1)
 
@@ -88,9 +96,10 @@ def report(customer_id: str | None = None, since: str | None = None) -> dict:
             "with_external_mail": len(first_out), "minutes_to_first_external_mail_median":
                 median(to_first) if to_first else None,
             "stalled": sum(1 for c in cs if c.idle_wakes >= STALL_AFTER and c.stage != "closed"),
-            "money_at_stake_open": round(sum(c.value_amount or 0 for c in cs if c.stage != "closed"), 2),
-            "money_closed": round(sum(c.value_amount or 0 for c in cs if c.stage == "closed"
-                                      and c.resolution not in ("invalid", "duplicate")), 2),
+            # per currency: amounts in different currencies are never added (they were before)
+            "money_at_stake_open": _by_currency(c for c in cs if c.stage != "closed"),
+            "money_closed": _by_currency(c for c in cs if c.stage == "closed"
+                                         and c.resolution not in ("invalid", "duplicate")),
         },
         "decision_requests": {
             "created": len(aps), "sent": len(sent), "answered": sum(1 for a in sent if answered(a)),

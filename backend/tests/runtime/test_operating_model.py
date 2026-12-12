@@ -147,6 +147,32 @@ async def test_enforced_resolution_needs_the_decision_and_our_notice(world):
     assert f["money_resolved_by"]["enforced"] == {"EUR": 450.0}
 
 
+async def test_no_decision_request_to_someone_out_of_office(world):
+    agent, fake = world
+    cid = await open_case(agent)
+    fake.deliver(STAFF, "Automatic reply: out of office", "I am out of the office until next month.")
+    await service.poll_once()
+    with pytest.raises(ToolError, match="automatic reply"):
+        await call("request_decision", ctx(agent), case_id=cid, due_at=in_hours(24), **DECISION)
+    for who in ("boss@customer.test", "deputy@customer.test"):  # known: they have written to us
+        fake.deliver(who, "Hello", "Write to me about price decisions.")
+    await service.poll_once()
+    other = await open_case(agent, title="Order 9 above contract")
+    await call("request_decision", ctx(agent), case_id=other, due_at=in_hours(24),
+               **{**DECISION, "decider_name": "Max Boss", "decider_address": "boss@customer.test"})
+    fake.deliver("boss@customer.test", "Automatic reply: out of office", "Away.", thread_id=fake.sent[-1]["thread_id"])
+    await service.poll_once()
+    assert "the decider is away" in messaging.unread(agent.id)[-1].body
+    await call("request_decision", ctx(agent), case_id=other, due_at=in_hours(24),  # re-routed: the old one is closed
+               **{**DECISION, "decider_name": "Ann Deputy", "decider_address": "deputy@customer.test"})
+    with session() as s:
+        assert [a.status for a in s.scalars(select(Approval).order_by(Approval.id))] == ["redirected", "pending"]
+    fake.deliver(STAFF, "Back", "I am back, ask me anything.")  # a real mail after it lifts the block
+    await service.poll_once()
+    out = await call("request_decision", ctx(agent), case_id=cid, due_at=in_hours(24), **DECISION)
+    assert "email thread #" in out
+
+
 # ---------- decision requests ----------
 
 async def test_decision_request_goes_out_in_the_format_and_closes_by_mail(world):

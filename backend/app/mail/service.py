@@ -940,7 +940,7 @@ def ingest(msg: InboundMessage, inbox: MailInbox | None = None) -> MailMessage |
             UNTRUSTED_NOTE,
             quote_untrusted(msg.text),
             f"read_email_thread({t.id}) shows the whole exchange; reply_email({t.id}, ...) answers it.",
-            _decision_note(t.id, m.id),
+            _decision_note(t.id, m.id) if not auto else _away_note(t.id),
         ])
         messaging.send_message("system", owner, body, kind="wake", thread_id=f"mail-{t.id}",
                                meta={"thread": t.id, "email_id": m.id, "case_id": t.case_id})
@@ -948,6 +948,19 @@ def ingest(msg: InboundMessage, inbox: MailInbox | None = None) -> MailMessage |
             messaging.send_message("system", other, body, kind="wake", thread_id=f"mail-{t.id}",
                                    meta={"thread": t.id, "email_id": m.id})
     return m
+
+
+def _away_note(thread_id: int) -> str:
+    """An automatic reply on a decision request: the decider is away, so the request goes to someone else."""
+    from app.core.models import Approval
+    with session() as s:
+        ids = [a.id for a in s.scalars(select(Approval).where(Approval.mail_thread_id == thread_id,
+                                                              Approval.status == "pending"))]
+    if not ids:
+        return ""
+    return (f"This thread carries pending decision request(s) {', '.join(f'#{i}' for i in ids)} and the decider is away. "
+            "Do not wait for them: find their deputy or manager (who_decides, company_people) and send your request "
+            "there with request_decision, stating the absence as the basis.")
 
 
 def _other_deciders_owners(thread_id: int, notified: str) -> list[str]:

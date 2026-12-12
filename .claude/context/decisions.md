@@ -371,3 +371,10 @@ notice and a close. Case types v3 add `contract_price_enforced` and `charged_bac
 `decision_and_notice` (recorded decision plus our supplier mail after it). The funnel counts resolved
 by supplier, enforced and decision separately (funnel version 2), so enforcement does not pass as
 supplier agreement. Measured on the live funnel; no offline experiment exists for the charter yet.
+
+## D-040: Absent deciders, money per currency, redefined detectors (Sat 12 Dec; user)
+- No decision request goes to someone whose last mail to us (within 21 days) was an automatic reply; a
+  pending request whose decider answered that way is closed as redirected when the owner re-routes it.
+- Money at stake and money closed in `runtime/outcomes` are per currency (they were summed across currencies).
+- A detector case is noted "condition no longer in the data" only if the same detector definition that found
+  it no longer finds it; notes written across a redefinition (D-035, 17 cases) are withdrawn.

@@ -140,6 +140,40 @@ async def test_new_cases_are_capped_largest_first(data, fake_llm, monkeypatch): 
         assert s.scalars(select(Case)).one().detector_key == "price:sup1:p1"  # 450 EUR beats 100 EUR
 
 
+async def test_a_redefined_detector_does_not_mark_cases_gone(data, fake_llm):  # noqa: F811
+    """Gone means the same check stopped finding it. After a redefinition, absence says nothing (D-035 lesson)."""
+    from app.detect.models import Detector
+    customer, root, _ = data
+    fake_llm.text, _ = _mapper()
+    await mapping.refresh("testco")
+    registry.hire_agent(AgentSpec(name="Lead", title="Lead", role="account_lead", system_prompt="x",
+                                  scope={"customer": "testco"}, id="lead-testco"), by="test")
+    await detectors.run("testco", today=TODAY)
+    with session() as s:
+        case_id = s.scalars(select(Case).where(Case.detector_key == "price:sup1:p1")).one().id
+        det = s.get(Detector, "price_above_reference")
+        original_sql = det.sql
+        det.sql = f"SELECT * FROM ({original_sql}) x WHERE false"  # a stricter definition finds nothing
+        s.get(Case, case_id).wait_reason = f"supplier will answer; {detectors.GONE_NOTE}"  # an old run's note
+
+    r = await detectors.run("testco", today=TODAY)
+    assert r["gone"] == 0 and r["redefined"] == 1
+    with session() as s:
+        c = s.get(Case, case_id)
+        assert detectors.GONE_NOTE not in c.wait_reason and c.wait_reason == "supplier will answer"
+        assert "Withdrawn" in c.evidence[-1]["quote"]
+
+    with session() as s:  # back to the definition that found it; now the data changes and the price is fixed
+        s.get(Detector, "price_above_reference").sql = original_sql
+    await detectors.run("testco", today=TODAY)
+    (root / "prices.csv").write_text(PRICES.replace("P-1,SUP-1,4.20", "P-1,SUP-1,4.65"))
+    tables.load(customer, "prices.csv", table_name="prices")
+    r = await detectors.run("testco", today=TODAY)
+    assert r["gone"] == 1 and r["redefined"] == 0
+    with session() as s:
+        assert detectors.GONE_NOTE in s.get(Case, case_id).wait_reason
+
+
 def test_detectors_take_turns_for_new_cases():
     f = [{"detector": "late", "dedupe_key": f"l{i}", "amount": 1e6 - i} for i in range(10)]
     f += [{"detector": "price", "dedupe_key": "p1", "amount": 50.0}, {"detector": "price", "dedupe_key": "p2", "amount": 900.0}]

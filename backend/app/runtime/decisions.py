@@ -83,6 +83,11 @@ async def request(*, agent_id: str, case_id: int, decider_name: str, decider_add
     c = _owned_case(case_id, agent_id)
     with session() as s:
         pending = s.scalars(select(Approval).where(Approval.case_id == case_id, Approval.status == "pending")).first()
+    if pending and pending.queued_at is None and away_since(pending.decider_address or ""):
+        with session() as s:  # its decider answered with an automatic reply: it can only be re-routed
+            row = s.get(Approval, pending.id)
+            row.status, row.answer, row.decided_at = "redirected", "decider away (automatic reply)", now()
+        pending = None
     if pending:
         raise ToolError(f"case #{case_id} already has a pending decision request (#{pending.id}). One at a time: wait "
                         "for the reply (it wakes you), follow up in its thread, or record a redirect.")
@@ -92,6 +97,11 @@ async def request(*, agent_id: str, case_id: int, decider_name: str, decider_add
         raise ToolError("give one to three pieces of evidence, each with its source")
     if not basis.strip():
         raise ToolError("basis is required: why this person decides (policy clause, their own statement, org chart)")
+    away = away_since(decider_address)
+    if away:
+        raise ToolError(f"{decider_name} sent an automatic reply on {away} (out of office) and has not written since. "
+                        "Do not send decisions there: ask who_decides or company_people for their deputy or manager "
+                        "and address the request to that person, stating the absence as the basis.")
     due = cases.parse_when(due_at)
     if due is None or due <= now():
         raise ToolError("due_at must be a future date or time")
@@ -264,6 +274,17 @@ async def batch_loop() -> None:
         except Exception:  # the next tick tries again
             log.warning("decision batch flush failed", exc_info=True)
         await asyncio.sleep(60)
+
+
+def away_since(address: str, days: int = 21) -> str | None:
+    """When the person's last mail to us was an automatic reply (out of office) within `days`: its date."""
+    from app.mail.models import MailMessage
+    addr = (address or "").strip().lower()
+    with session() as s:
+        last = s.scalars(select(MailMessage).where(MailMessage.direction == "in", MailMessage.from_address == addr,
+                                                   MailMessage.at >= now() - timedelta(days=days))
+                         .order_by(MailMessage.at.desc()).limit(1)).first()
+    return last.at.astimezone().strftime("%a %d %b %H:%M") if last is not None and last.auto_reply else None
 
 
 def link_draft_thread(case_id: int | None, thread_id: int) -> None:
