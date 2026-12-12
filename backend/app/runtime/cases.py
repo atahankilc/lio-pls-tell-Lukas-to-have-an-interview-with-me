@@ -437,8 +437,9 @@ def case_card(case_id: int) -> str:
             reply, ours = money.claim_answer(c)
             closes = ("This case closes on the supplier's own evidence: their written acceptance, a credit note, or a "
                       "corrected confirmation or invoice at our figure, then close with recovered_amount.")
-            ask = ("ask the decider now with request_decision to choose between escalating, accepting, or keeping the "
-                   "claim (rights_reserved); do not follow up first")
+            ask = ("ask the decider now with request_decision to choose between pursuing the money (escalate to their "
+                   "management, a formal dispute, or legal review; that option ends with the money coming back), "
+                   "accepting, or keeping the claim (rights_reserved); do not follow up first")
             if reply is None:
                 lines.append(
                     f"Our claim went out (mail #{notice}); the supplier has not answered it ({ours} mail(s) from us "

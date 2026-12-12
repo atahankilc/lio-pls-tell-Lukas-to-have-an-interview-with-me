@@ -686,3 +686,10 @@ because the charter's Pace section said "your next look is at most 30 minutes aw
 sit". At 21:40, 17 of 18 case turns since the restart sent nothing. The charter now says a supplier's date is when
 you look next; move the case before that only if you can another way; short waits stay for people at the
 customer and for waits without a date.
+
+## D-065: A decision on a refused claim must offer pursuing the money
+
+User, via "Uygulamada kalan işler", Sat 12 Dec ~21:50. #22's request offered only keep the claim / accept / do
+nothing after Boise refused. On a case whose claim went out and brought nothing back, request_decision now refuses
+options that only keep or give up the claim: one option must end with the type's recovery resolution (escalation to
+the supplier's management, a formal dispute, or the customer's legal review), with its effect and cost stated.

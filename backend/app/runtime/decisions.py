@@ -149,6 +149,7 @@ async def _request(*, agent_id: str, case_id: int, decider_name: str, decider_ad
                 f"{sorted(ends)}. Waiting, collecting more evidence or reviewing again later is not an option for the "
                 "decider: schedule it yourself (next_action_at), and ask for a decision once the choice is between "
                 "outcomes.")
+    _offers_pursuit(c, options)
     opts = [{"key": KEYS[i], "action": o["action"].strip(), "effect": o["effect"].strip(),
              **({"resolution": o["resolution"].strip()} if o.get("resolution") else {}),
              **({"price_ceiling": o["price_ceiling"]} if o.get("price_ceiling") else {})} for i, o in enumerate(options)]
@@ -487,6 +488,22 @@ def away_since(address: str, days: int = 21) -> str | None:
                                                    MailMessage.at >= now() - timedelta(days=days))
                          .order_by(MailMessage.at.desc()).limit(1)).first()
     return last.at.astimezone().strftime("%a %d %b %H:%M") if last is not None and last.auto_reply else None
+
+
+def _offers_pursuit(c: Case, options: list[dict]) -> None:
+    """On a claim that went out and brought nothing back, the decider must be able to pursue the money, not only keep
+    the claim on file or give it up (user, D-065): one option ends with a resolution that brings money back."""
+    from app.runtime import money
+    if not money.claim_notice(c):
+        return
+    t = cases.get_type(c.type, c.customer_id)
+    back = sorted(r["code"] for r in cases.resolutions_of(t) if r.get("proof") in money.RECOVERY_PROOFS)
+    if back and not any((o.get("resolution") or "").strip() in back for o in options):
+        raise ToolError(
+            "our claim on this case went out and nothing has come back, so the decider must also be offered pursuing "
+            f"the money: one option that ends with {' or '.join(back)}, carried out by escalating to the supplier's "
+            "management, a formal dispute with the clause and the amount, or the customer's legal review. Offer it "
+            "next to keeping the claim (rights_reserved) or accepting, with its effect and cost stated honestly.")
 
 
 def link_draft_thread(case_id: int | None, thread_id: int, *, customer_id: str | None = None, to_address: str = "",

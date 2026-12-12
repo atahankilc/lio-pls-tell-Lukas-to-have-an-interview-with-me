@@ -154,6 +154,10 @@ async def test_enforced_resolution_needs_the_decision_and_our_notice(world):
     from app.runtime import money
     assert money.ledger([case(cid)])["claimed"] == {"EUR": 450.0}
     assert "the supplier has not answered it (1 mail(s) from us" in cases.case_card(cid)
+    give_up = [{"action": "Keep the claim on file", "effect": "nothing comes back now", "resolution": "rights_reserved"},
+               {"action": "Accept once", "effect": "pays 450 EUR more", "resolution": "accepted_once"}]
+    with pytest.raises(ToolError, match="pursuing the money"):  # D-065: the decider can always choose to pursue
+        await call("request_decision", ctx(agent), case_id=cid, due_at=in_hours(24), **{**DECISION, "options": give_up})
     sent = fake.sent[-1]
     fake.deliver(SUPPLIER, "Re: " + sent["subject"], "Agreed. We issue a credit note of EUR 450.00 for order 7.",
                  thread_id=sent["thread_id"], from_name="Sam Supplier")
