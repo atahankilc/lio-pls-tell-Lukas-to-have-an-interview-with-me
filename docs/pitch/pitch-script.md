@@ -7,31 +7,40 @@ Acme as the example, the business case through Acme, then the pricing tiers. The
 **One sentence:** Atem is a procurement team you hire, made of AI agents. It reads every contract, order and
 delivery note, chases suppliers, and asks your people only what needs a person.
 
-**The idea behind the opening:** *Atem* is German for *breath*. A production line has a rhythm like breathing,
-and procurement keeps it going.
+**The idea behind the opening:** *Atem* is German for *breath*. A procurement team never gets to breathe;
+Atem gives it that breath back. The team lead's one deep breath is the way into the product.
 
 ---
 
-## 1. Opening: the line breathes (0:00–0:30)
+## 1. Opening: just take a breath (0:00–0:30)
 
-**On screen:** Close-ups of an assembly line (stock or generated footage, clearly illustration). The sound of
-the machines has a slow rhythm: press, hiss, press, hiss, like breathing. A hand reaches into a parts bin and
-finds it empty. The sound stops. Silence, a beat too long.
+Built as code in the style of the product's world UI (isometric, light): `docs/pitch/opening/` (README there).
 
-**Voice:**
-> Every factory breathes. Parts in, products out. In, out.
-> Until one box doesn't arrive.
-> Nobody failed. A date was in a PDF, a price was in an email, and a delivery note disagreed with the system.
-> Nobody read them together.
+**0:00–0:14, no voice.** The customer's procurement room, close up: three peach team members at their desks.
+A clock card runs from *Monday 09:00* to the evening. Alert cards in the UI's label style pile up faster and
+faster over the room, each with a rising pop: *Invoice 4.65 € · contract says 4.20 €*, *Delivery note 40 boxes ·
+system says 400*, *Contract: renewal due 15 Dec · no owner*, *112 unread*, *Confirmation 9 days late*, and more.
+Paper stacks grow, the team sweats. From 0:11 a *Leaked this quarter* counter ticks up while coins drip out
+from under the room.
 
-**On screen:** Black. White type: **Atem**, and under it *(German: breath)*.
+**0:14:** everything freezes, the sound cuts.
+> Just take a breath.
 
-> We're Atem. We keep your line breathing.
+**0:16–0:18:** the team lead closes her eyes and breathes in; every card is drawn into her breath and the room
+clears.
+
+**0:18–0:23:** on the breath out the cards fly out as coloured cases. The camera pulls back: the purple
+*Our company* building rises out of the floor and its agents catch the cases; the team smiles; supplier rooms
+appear on the right and mail flies between them. Zone names as in the UI: *Our company*, *Customer*,
+*Suppliers*.
+
+**0:24–0:30:** **A T E M**, breathing, with *German for breath* under it.
+> We're Atem. We give your team its breath back.
 
 ## 2. What Atem is (0:30–0:45)
 
-**On screen:** The world view from far above: the small agents at their desks, the data room, supplier
-buildings around the plot.
+**On screen:** Continues from the end of section 1: the whole world (our company, the customer, the suppliers),
+then into our company's rooms.
 
 **Voice:**
 > Atem is a procurement team you hire, made of AI agents. It is not software your buyers have to operate.
