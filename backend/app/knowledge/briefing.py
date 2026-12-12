@@ -109,6 +109,10 @@ def task_context(customer_id: str, case_ids: list[int]) -> tuple[str, list[int],
     claims = [c for c in store.active_claims(customer_id) if c.subject_key in keys] if keys else []
     if not learning.SHOWN.get():
         claims = [c for c in claims if not learning.is_experience(c)]
+    # What helps most when writing comes first, so the cap cuts the least useful: how this counterpart works
+    # (learned patterns, D-064), what people told us, then by criticality, newest first.
+    claims.sort(key=lambda c: (not learning.is_experience(c), c.kind != "guidance", -(c.criticality or 0),
+                               -(c.id or 0)))
     with session() as s:
         docs = list(s.scalars(select(Document).where(Document.customer_id == customer_id, Document.current.is_(True),
                                                      Document.status == "indexed", Document.path.in_(paths)))) \

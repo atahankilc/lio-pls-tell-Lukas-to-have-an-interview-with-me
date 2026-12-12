@@ -85,6 +85,11 @@ PROMPT = ("## Check on case #{case}\nThis case is waiting on {name}. Look at the
           "the case's next look.")
 
 
+DRAFT = ("## Draft for review on case #{case}\nWrite the next mail you would send to {name} on this case, the one "
+         "that moves it forward from where it stands, with the mail tool. It is a draft for review: write it now even "
+         "if you would send it later, and say when you would send it.")
+
+
 def pick_cases(customer_id: str, limit: int) -> list[dict]:
     """Open cases whose thread is with a counterpart we have learned patterns about."""
     from app.core.models import Case
@@ -142,7 +147,7 @@ async def _replay(agent_id: str, text: str, case_id: int | None, shown: bool) ->
     return res, mails
 
 
-async def run(customer_id: str, limit: int = 10) -> dict:
+async def run(customer_id: str, limit: int = 10, mode: str = "decide") -> dict:
     pats = _patterns(customer_id)
     if not pats:
         return {"error": "no learned patterns yet"}
@@ -151,7 +156,7 @@ async def run(customer_id: str, limit: int = 10) -> dict:
     pairs = []
     for it in items:
         pair = {"case": it["case"], "agent": it["agent"], "counterpart": it["party"][0]}
-        text = PROMPT.format(case=it["case"], name=it["name"])
+        text = (DRAFT if mode == "draft" else PROMPT).format(case=it["case"], name=it["name"])
         for arm, shown in (("hidden", False), ("shown", True)):
             try:
                 res, mails = await _replay(it["agent"], text, it["case"], shown)
@@ -188,15 +193,17 @@ async def run(customer_id: str, limit: int = 10) -> dict:
         a["pointless_rate"] = round(a["pointless"] / a["mails"], 2) if a["mails"] else None
         a["fits_rate"] = round(a["fits"] / a["mails"], 2) if a["mails"] else None
         a["wrote_rate"] = round(a["wrote"] / a["runs"], 2) if a["runs"] else None
-    return {"version": VERSION, "cases": len(items), "arms": arms, "pairs": pairs}
+    return {"version": VERSION, "mode": mode, "cases": len(items), "arms": arms, "pairs": pairs}
 
 
 def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--customer", default="acme")
     p.add_argument("--limit", type=int, default=10)
+    p.add_argument("--mode", choices=("decide", "draft"), default="decide",
+                   help="decide: may the owner write now at all; draft: the owner must draft its next mail")
     a = p.parse_args()
-    out = asyncio.run(run(a.customer, a.limit))
+    out = asyncio.run(run(a.customer, a.limit, a.mode))
     print(json.dumps(out, indent=1, default=str))
 
 
