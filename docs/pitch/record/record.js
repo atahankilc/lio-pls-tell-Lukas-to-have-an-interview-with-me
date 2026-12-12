@@ -67,6 +67,33 @@ async function seekTo(page, iso) {
   if (i < 0) throw new Error(`no event after ${iso}`);
 }
 
+/** Click the first element matching a CSS selector, scrolling it into view first. */
+async function clickSel(page, sel) {
+  const ok = await page.evaluate((q) => {
+    const el = document.querySelector(q);
+    if (!el) return false;
+    el.scrollIntoView({ block: "nearest", inline: "center", behavior: "smooth" });
+    setTimeout(() => el.click(), 400);
+    return true;
+  }, sel);
+  if (!ok) throw new Error(`nothing matches ${sel}`);
+  await sleep(450);
+}
+
+/** Click the first button whose text starts with a prefix (tabs carry counts). */
+async function tab(page, prefix) {
+  await page.evaluate((t) => {
+    const b = [...document.querySelectorAll("button")].find((x) => x.textContent.trim().startsWith(t));
+    if (b) b.click();
+  }, prefix);
+  await sleep(400);
+}
+
+/** Scroll the first element matching a selector by dy pixels, smoothly. */
+async function scrollIn(page, sel, dy) {
+  await page.evaluate((q, d) => document.querySelector(q)?.scrollBy({ top: d, behavior: "smooth" }), sel, dy);
+}
+
 /** Fold the top-left and top-right HUD cards (clicking the open tab folds its card). */
 async function foldCards(page) {
   await page.evaluate(() => {
@@ -118,6 +145,87 @@ const PARTS = {
       await seekTo(page, "2026-12-12T19:44:40Z"); // "By the evening..."
     },
   },
+  // 3a. One case as a flow chart: found, quoted, mailed, answered, reviewed by a person (voice 03.mp3, 0-17.5 s).
+  "3a": {
+    seconds: 17.5,
+    voice: "03.mp3",
+    url: "/?case=22", // a price-above-contract case the agents worked without a founder hint (D-063)
+    ready: ".cv-flow .cf-card",
+    async start(page) {
+      await clickSel(page, ".cv-flow-tools button"); // ← Start
+    },
+    async during(page) {
+      await sleep(1500);
+      await clickSel(page, ".cf-card.alert"); // Problem found: the Picked step shows the quoted source
+      await sleep(4500);
+      await clickSel(page, ".cf-name.lane-supplier"); // only what involves the supplier: our mail, their reply
+      await sleep(4500);
+      await clickSel(page, ".cf-name.lane-supplier"); // all lanes again
+      await clickSel(page, ".cf-card.review"); // "nothing binding leaves without a person": a person's draft review
+    },
+  },
+  // 3b. Human in the loop, shown on the case and the right card (voice 03.mp3 from 17.5 s).
+  "3b": {
+    seconds: 26,
+    url: "/?case=22",
+    ready: ".cv-flow .cf-card",
+    async start(page) {
+      await clickSel(page, ".cf-card.review"); // a draft a person reviewed, with the case beside it
+    },
+    async during(page) {
+      await sleep(6500);
+      await clickSel(page, ".cf-card.decision"); // one question, a recommendation
+      await sleep(5500);
+      await tab(page, "Map");
+      await sleep(800);
+      await tab(page, "Learned from you"); // the rules taken from people's edits and replies
+      await sleep(6000);
+      await tab(page, "For you");
+      await sleep(400);
+      await clickSel(page, ".fy-rules-head").catch(() => {}); // what the team may do alone, and "stop asking me" scopes
+    },
+  },
+  // 4. Learning: the rules, the jury, an agent's record (voice 04.mp3).
+  4: {
+    seconds: 55,
+    async start(page) {
+      await tab(page, "For you");
+      await tab(page, "Learned from you");
+    },
+    async during(page) {
+      await sleep(6000);
+      await scrollIn(page, ".hud-card.right .hud-body, .hud-right .hud-body", 400);
+      await sleep(8000);
+      await tab(page, "Jury"); // judges, gauges, trusted vs in training
+      await sleep(14000);
+      await page.evaluate(() => [...document.querySelectorAll(".news-item button")].find((b) => /Vera|overseer/i.test(b.textContent))?.click() || document.querySelector(".news-item button")?.click());
+      await sleep(8000);
+      await scrollIn(page, ".inspector", 700);
+      await sleep(8000);
+      await scrollIn(page, ".inspector", 700);
+    },
+  },
+  // 6. What changed at Acme: the funnel, the scorecard, the vault (voice 06.mp3).
+  6: {
+    seconds: 27.5,
+    async start(page) {
+      await tab(page, "Now");
+    },
+    async during(page) {
+      await sleep(9000);
+      await scrollIn(page, ".hud-card, .hud-body", 500);
+      await sleep(9000);
+      await scrollIn(page, ".hud-card, .hud-body", 500);
+    },
+  },
+  // Background for the text overlays of sections 5, 7 and 8: the live world, cards folded.
+  bg: {
+    seconds: 80,
+    async before(page) {
+      await foldCards(page);
+    },
+    async start() {},
+  },
 };
 
 (async () => {
@@ -132,8 +240,11 @@ const PARTS = {
     args: [`--window-size=${W},${H}`, "--enable-gpu", "--use-angle=metal", "--ignore-gpu-blocklist", "--hide-scrollbars"],
   });
   const page = await browser.newPage();
-  await page.goto(URL, { waitUntil: "networkidle2" });
-  await ready(page);
+  await page.goto(URL + (part.url || ""), { waitUntil: "networkidle2" });
+  if (part.ready) {
+    await page.waitForSelector(part.ready, { timeout: 90000 });
+    await sleep(2500);
+  } else await ready(page);
   if (part.before) await part.before(page);
   const frames = path.join(OUT, `part${n}_frames`);
   fs.rmSync(frames, { recursive: true, force: true });
