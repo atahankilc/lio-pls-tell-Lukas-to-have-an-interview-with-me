@@ -348,10 +348,10 @@ function shutter(g: THREE.Group, w: number, d: number, color: string) {
     c.textAlign = "center";
     c.fillStyle = "#f0532d";
     c.font = "800 84px system-ui, -apple-system, sans-serif";
-    c.fillText("CLOSED", 256, 104);
+    c.fillText("CLOSED", 256, 98);
     c.fillStyle = "#1c1b18";
-    c.font = "600 38px system-ui, -apple-system, sans-serif";
-    c.fillText(until, 256, 162);
+    c.font = "700 50px system-ui, -apple-system, sans-serif";
+    c.fillText(until, 256, 164);
     tex.needsUpdate = true;
   };
   let to = 0, k = 0;
@@ -702,16 +702,10 @@ function buildCustomer(n: number): Partial<Site> & { group: THREE.Group } {
   const rect = customerRect(n);
   const color = CUSTOMER_COLORS[n % CUSTOMER_COLORS.length];
   const g = new THREE.Group();
-  const { top, rim } = campus(g, CUSTOMER_W, CUSTOMER_D, color, 3.4);
+  const { top } = campus(g, CUSTOMER_W, CUSTOMER_D, color, 3.4);
   const setStack = papersOf(g, CUSTOMER_W, CUSTOMER_D, 3, color, 21 + n); // what we hold on this customer
   const setPeople = staff(g, centre, color, { x: 0, perRow: 7, dx: 3.0, rowZ: [-4.2, -0.4, 3.4] });
   const yard = garden(g, centre, CUSTOMER_W, CUSTOMER_D, color);
-  // the alarm: a light on the wall that pulses when its supply is at risk
-  const beaconMat = new THREE.MeshStandardMaterial({ color: C.signal, emissive: C.signal, emissiveIntensity: 0, roughness: 0.4 });
-  const beacon = add(g, new THREE.Mesh(new THREE.SphereGeometry(0.45, 20, 14), beaconMat), 0, top + 0.5, -CUSTOMER_D / 2 + 0.35);
-  beacon.visible = false;
-  const rimMat = rim.material as THREE.MeshStandardMaterial;
-  let alarm = false;
   // visitors stand along the front of the floor, in front of the people's desks
   const front = (i: number) => V(centre.x - 1 + spread(i % 7, 2.4), rect.z1 - 1.6 + Math.floor(i / 7) * 1.3);
   return {
@@ -726,20 +720,9 @@ function buildCustomer(n: number): Partial<Site> & { group: THREE.Group } {
     setPeople,
     setAway: yard.setAway,
     setStack,
-    setAlarm: (on) => {
-      alarm = on;
-      beacon.visible = on;
-      if (!on) rimMat.emissiveIntensity = 0;
-    },
-    tick: (t) => {
-      yard.tick(t);
-      if (!alarm) return;
-      const k = 0.5 + 0.5 * Math.sin(t * 6);
-      beaconMat.emissiveIntensity = 0.4 + k * 1.4;
-      beacon.scale.setScalar(0.9 + k * 0.35);
-      rimMat.emissive.set(C.signal);
-      rimMat.emissiveIntensity = k * 0.6;
-    },
+    // supply at risk shows on its label's badge only: the building itself stays calm
+    setAlarm: () => undefined,
+    tick: (t) => yard.tick(t),
   };
 }
 
