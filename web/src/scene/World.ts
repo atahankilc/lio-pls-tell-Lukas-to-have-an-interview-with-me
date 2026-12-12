@@ -2026,17 +2026,27 @@ export class World {
       ]);
     }
 
-    // the rulebooks: one on the desk of each person whose replies taught the company a standing instruction
+    // the rulebooks: one on the desk of each person whose replies taught the company a standing instruction,
+    // or about whom the company learned from experience (D-064)
     const rules = this.rulesByPerson(state);
+    const learnedOf = new Map<string, { n: number; last: string }>();
+    for (const x of Object.values(state.experience)) {
+      if (x.kind !== "person" || x.count <= 0) continue;
+      const pid = this.personFor(x.subject);
+      if (!pid) continue;
+      learnedOf.set(pid, { n: x.count, last: x.statement });
+      if (!rules.has(pid)) rules.set(pid, { n: 0, last: "" });
+    }
     for (const [id, b] of this.books)
-      if (!rules.has(id) || !this.people.has(id)) {
+      if (!id.startsWith("supplier:") && (!rules.has(id) || !this.people.has(id))) {
         this.scene.remove(b.book.group);
         this.books.delete(id);
         this.dropFixtureTag(`book:${id}`);
       }
     for (const [id, r] of rules) {
       const p = this.people.get(id);
-      if (!p || r.n <= 0) continue;
+      const learned = learnedOf.get(id);
+      if (!p || (r.n <= 0 && !learned)) continue;
       let b = this.books.get(id);
       if (!b) {
         const site = this.sites.get(p.row.place);
@@ -2046,14 +2056,56 @@ export class World {
         const at = new THREE.Vector3();
         this.fixtureTag(`book:${id}`, "", site?.color ?? "#2f6fde", (o) => o.copy(b!.book.group.position).add(at.set(0, 0.5, 0)));
       }
-      b.book.setCount(r.n, now);
+      b.book.setCount(r.n + (learned?.n ?? 0), now);
       const tag = this.fixtureTags.get(`book:${id}`);
       if (tag) {
         // a small chip at the book: how many rules; who and the latest one on hover
         const nameEl = tag.el.querySelector(".site-name") as HTMLElement;
-        const text = `${r.n} rule${r.n === 1 ? "" : "s"}`;
+        const parts = [r.n ? `${r.n} rule${r.n === 1 ? "" : "s"}` : "", learned ? `${learned.n} learned` : ""].filter(Boolean);
+        const text = parts.join(" · ");
         if (nameEl.textContent !== text) nameEl.textContent = text;
-        tag.el.title = `${p.row.name}'s standing instructions, learned from their replies; every agent follows them.${r.last ? `\nLatest: ${r.last}` : ""}`;
+        tag.el.title = [
+          r.n ? `${p.row.name}'s standing instructions, from what they wrote; every agent follows them.${r.last ? `\nLatest: ${r.last}` : ""}` : "",
+          learned ? `Learned from working with ${p.row.name}: ${learned.n} pattern${learned.n === 1 ? "" : "s"}.${learned.last ? `\n${learned.last}` : ""}` : "",
+        ].filter(Boolean).join("\n\n");
+        tag.el.classList.add("small", "chip");
+      }
+    }
+
+    // what we learned about each supplier from working with it: a book at its door
+    const supLearned = new Map<string, { n: number; last: string }>();
+    for (const x of Object.values(state.experience)) {
+      if (x.kind !== "supplier" || x.count <= 0) continue;
+      const want = x.subject.toLowerCase();
+      const place = Object.values(state.places).find((pl) => pl.kind === "supplier" && (pl.name.toLowerCase() === want || pl.id.slice("supplier:".length).toLowerCase() === want));
+      if (place && this.sites.has(place.id)) supLearned.set(place.id, { n: x.count, last: x.statement });
+    }
+    for (const [key, b] of this.books)
+      if (key.startsWith("supplier:") && !supLearned.has(key)) {
+        this.scene.remove(b.book.group);
+        this.books.delete(key);
+        this.dropFixtureTag(`book:${key}`);
+      }
+    for (const [pid, x] of supLearned) {
+      const site = this.sites.get(pid)!;
+      let b = this.books.get(pid);
+      if (!b) {
+        b = { book: new Book(site.color), person: pid };
+        // on a lectern at the front of the building, by its gate
+        b.book.group.position.copy(site.centre).add(tmp.set(-2.2, 1.0, (site.rect ? (site.rect.z1 - site.rect.z0) / 2 : 3) - 1.2));
+        this.books.set(pid, b);
+        this.scene.add(b.book.group);
+        const at = new THREE.Vector3();
+        const bk = b;
+        this.fixtureTag(`book:${pid}`, "", site.color, (o) => o.copy(bk.book.group.position).add(at.set(0, 0.5, 0)));
+      }
+      b.book.setCount(x.n, now);
+      const tag = this.fixtureTags.get(`book:${pid}`);
+      if (tag) {
+        const nameEl = tag.el.querySelector(".site-name") as HTMLElement;
+        const text = `${x.n} learned`;
+        if (nameEl.textContent !== text) nameEl.textContent = text;
+        tag.el.title = `Learned from working with ${state.places[pid]?.name ?? "this supplier"}: ${x.n} pattern${x.n === 1 ? "" : "s"}.${x.last ? `\nLatest: ${x.last}` : ""}`;
         tag.el.classList.add("small", "chip");
       }
     }
@@ -2138,7 +2190,7 @@ export class World {
     for (const [id, b] of this.books) {
       const p = this.people.get(id);
       // on the desk beside the person while they are at work; it stays there while they are away
-      if (p && !p.row.away && !p.home) b.book.group.position.set(p.ch.root.position.x + 0.85, p.ch.root.position.y + 0.55, p.ch.root.position.z + 0.15);
+      if (!id.startsWith("supplier:") && p && !p.row.away && !p.home) b.book.group.position.set(p.ch.root.position.x + 0.85, p.ch.root.position.y + 0.55, p.ch.root.position.z + 0.15);
       b.book.tick(this.now);
     }
     for (const [id, ship] of this.ships) {

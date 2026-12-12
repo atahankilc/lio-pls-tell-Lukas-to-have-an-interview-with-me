@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { API_URL, api } from "./api";
-import { SPEEDS, director, type Snapshot } from "./director";
+import { director, type Snapshot } from "./director";
+import { Timeline } from "./ui/Timeline";
 import { World, type WorldTarget } from "./scene/World";
 import { atStake, isOpen, money, spend, type WorldState } from "./state";
 import { Icon } from "./ui/Icon";
@@ -143,7 +144,7 @@ export function App() {
       {panel?.kind === "story" && <CaseFlowView key={panel.caseId} caseId={panel.caseId} state={snap.state} onOpen={setPanel} onClose={close} />}
       {snap.ready && panel?.kind !== "story" && <Narrator state={snap.state} onOpen={openTarget} log={log} onLog={() => setLog((v) => !v)} />}
       <Dock snap={snap} auto={auto} panel={panel} onPanel={setPanel} onRecenter={() => world.current?.recenter()} waiting={needsYou?.total ?? 0} />
-      {snap.replay && <ReplayBar snap={snap} />}
+      <Timeline snap={snap} />
       <Quiet snap={snap} />
       <Opening ready={snap.settled} lost={snap.link === "lost"} />
       {panel?.kind === "agent" && <Inspector key={panel.id} id={panel.id} state={snap.state} live={live} onClose={close} onOpen={setPanel} />}
@@ -269,28 +270,16 @@ function Dock({ snap, auto, panel, onPanel, onRecenter, waiting }: { snap: Snaps
             <span>Recenter</span>
           </button>
         )}
-        {!r && (
-          <>
-            <button className="dock-item small" onClick={() => void director.startReplay()} disabled={!snap.ready} title="Play the company's history from the first event">
-              <Icon name="replay" size={18} />
-              <span>Replay</span>
-            </button>
-            {running !== null && snap.ready && (
-              <button
-                className={`dock-item small${confirmRun ? " on" : ""}`}
-                onClick={() => (running ? void director.setRunning(false) : setConfirmRun((v) => !v))}
-                title={running ? "Pause the company: agents stop taking turns and stop spending" : "Resume the company: agents take turns again and spend real money on model calls"}
-              >
-                <Icon name={running ? "pause" : "play"} size={18} />
-                <span>{running ? "Pause" : "Resume"}</span>
-              </button>
-            )}
-          </>
-        )}
-        <div className={`dock-status link-${r ? "replay" : snap.link}`} role="status">
+        {/* whether the real company runs: agents taking turns cost money, so this one switch stays at hand */}
+        <button
+          className={`dock-status link-${snap.link}${running === false ? " stopped" : ""}${confirmRun ? " on" : ""}`}
+          disabled={running === null || !snap.ready || snap.link !== "open"}
+          onClick={() => (running ? void director.setRunning(false) : setConfirmRun((v) => !v))}
+          title={running ? "The agents are working. Click to stop them: no more turns, no more spending." : "The agents are stopped. Click to let them work again."}
+        >
           <i aria-hidden="true" />
-          {r ? "Replay" : snap.link === "open" ? (running === false ? "Paused" : "Live") : snap.link === "connecting" ? "Connecting" : "Offline"}
-        </div>
+          {snap.link !== "open" ? (snap.link === "connecting" ? "Connecting" : "Offline") : running === false ? "Stopped" : "Working"}
+        </button>
       </div>
       {confirmRun && (
         <div className="confirm-run" role="alertdialog" aria-label="Resume the company">
@@ -312,40 +301,6 @@ function Dock({ snap, auto, panel, onPanel, onRecenter, waiting }: { snap: Snaps
         </div>
       )}
     </nav>
-  );
-}
-
-/* Replaying the history: a bar over the world, where the live controls were. */
-function ReplayBar({ snap }: { snap: Snapshot }) {
-  const r = snap.replay!;
-  return (
-    <div className="replay" role="group" aria-label="Replay">
-      <button className="iconbtn" onClick={() => director.toggleReplay()} disabled={r.loading} aria-label={r.playing ? "Pause replay" : "Play replay"}>
-        <Icon name={r.playing ? "pause" : "play"} size={16} />
-      </button>
-      <div className="scrub">
-        <input
-          type="range"
-          min={0}
-          max={1000}
-          value={r.total ? Math.round((r.index / r.total) * 1000) : 0}
-          onChange={(e) => director.seek(Number(e.target.value) / 1000)}
-          disabled={r.loading || !r.total}
-          aria-label="Position in the history"
-        />
-        <span className="when">{r.loading ? "Loading the history" : r.total ? `${r.ts ? clock(r.ts) : "Start"} · event ${r.index} of ${r.total}` : "No history yet"}</span>
-      </div>
-      <div className="speeds" role="group" aria-label="Replay speed">
-        {SPEEDS.map((x) => (
-          <button key={x} className={x === r.speed ? "on" : ""} onClick={() => director.setSpeed(x)} aria-pressed={x === r.speed}>
-            {x}x
-          </button>
-        ))}
-      </div>
-      <button className="btn solid" onClick={() => director.exitReplay()}>
-        Back to live
-      </button>
-    </div>
   );
 }
 

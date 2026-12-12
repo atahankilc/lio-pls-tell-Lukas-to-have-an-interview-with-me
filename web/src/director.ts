@@ -2,7 +2,11 @@
 
    Live: load what exists, fold the event history into the state, then follow the
    stream and hand each event to the scene. Replay: play the same history from the
-   first event at 1x to 60x through the same reducer and the same scene. */
+   first event at 1x to 60x through the same reducer and the same scene.
+
+   One history serves both: every event, with its place on a clock where long silences are cut short.
+   The timeline under the world draws it; seeking anywhere in it is a replay from there, and playing
+   up to its end is live again. */
 import { API_URL, allEvents, api, type WorldEvent } from "./api";
 import type { World } from "./scene/World";
 import { emptyState, fold, reduce, seedAgents, seedApprovals, seedCases, seedCoverage, seedDrafts, seedIntake, seedFiles, seedJury, seedObjectives, seedPlaces, seedThreads, type WorldState } from "./state";
@@ -57,6 +61,25 @@ class Director {
   }
   private pending = false;
   private started = false;
+
+  // the whole history, on the timeline's clock (seconds; silences cut to MAX_GAP)
+  private history: WorldEvent[] = [];
+  private historyAt: number[] = [];
+  private historyMs = 0;
+  private historyVersion = 0;
+  private pushHistory(e: WorldEvent) {
+    const ms = Date.parse(e.ts);
+    const n = this.historyAt.length;
+    const clock = n ? this.historyAt[n - 1] + (this.historyMs && ms ? Math.min(MAX_GAP, Math.max(0, (ms - this.historyMs) / 1000)) : 0) : 0.6;
+    this.history.push(e);
+    this.historyAt.push(clock);
+    if (ms) this.historyMs = ms;
+    this.historyVersion++;
+  }
+  /** The events and where each sits on the timeline; `version` changes when one is added. */
+  getHistory = () => ({ events: this.history, at: this.historyAt, version: this.historyVersion });
+  /** The speed a replay plays at; kept when going live and back. */
+  private speed = 4;
 
   // replay
   private rp: { events: WorldEvent[]; at: number[]; base: WorldState; index: number; clock: number; speed: number; playing: boolean; loading: boolean } | null = null;
@@ -141,6 +164,10 @@ class Director {
       ]);
       let s = seedPlaces(emptyState(), world.places);
       s = fold(s, history);
+      this.history = [];
+      this.historyAt = [];
+      this.historyMs = 0;
+      for (const e of history) this.pushHistory(e);
       s = seedAgents(s, agents);
       s = seedCases(s, cases);
       s = seedApprovals(s, approvals);
@@ -287,6 +314,7 @@ class Director {
     if (typeof e?.id !== "number" || e.id <= this.live.lastId) return;
     const before = this.live;
     this.live = reduce(before, e);
+    this.pushHistory(e);
     for (const fn of this.eventListeners) fn(e);
     if (e.type === "eval.calibrated" || (e.type === "overseer.woke" && Array.isArray(e.payload?.reasons) && e.payload.reasons.some((r: unknown) => String(r).startsWith("eval_alarm")))) {
       clearTimeout(this.juryTimer);
@@ -295,7 +323,10 @@ class Director {
     if (e.type === "workspace.synced" && (e.payload?.added || e.payload?.removed) && e.customer_id) this.countFiles([e.customer_id]);
     const touchesCoverage = e.type === "workspace.synced" || e.type === "table.loaded" || e.type === "document.indexed" || e.type === "memory.added" || (e.type === "document.read" && e.payload?.first);
     if (touchesCoverage) for (const c of e.customer_id ? [e.customer_id] : this.customers) this.loadCoverage(c, e.type === "document.indexed" ? 8000 : 1500);
-    if (this.rp) return;
+    if (this.rp) {
+      this.publish(); // the timeline grows while a replay is shown
+      return;
+    }
     this.view = this.live;
     if (document.hidden) this.stale = true;
     else this.world?.apply(e, before, this.live);
@@ -305,34 +336,52 @@ class Director {
 
   /* ---------- replay ---------- */
 
-  async startReplay() {
-    if (this.rp) return;
-    const base = (() => {
+  /** Leave live: from here on the view plays the history, starting at `index` (the events before it folded). */
+  private enterReplay(index: number, play: boolean) {
+    if (!this.rp) {
       const keep = Object.values(this.live.places).filter((p) => p.kind === "hq" || p.kind === "jury"); // a replay grows the company from its first office
-      return { ...seedFiles(seedPlaces(emptyState(), keep), this.live.files), jury: this.live.jury };
-    })();
-    this.rp = { events: [], at: [], base, index: 0, clock: 0, speed: 16, playing: false, loading: true };
-    this.view = base;
-    this.world?.snap(base);
-    this.world?.setSpeed(16);
-    this.publish();
-    try {
-      const events = await allEvents(0);
-      if (!this.rp) return;
-      const at: number[] = [];
-      let clock = 0.6, prev = 0;
-      for (const e of events) {
-        const ms = Date.parse(e.ts);
-        if (prev) clock += Math.min(MAX_GAP, Math.max(0, (ms - prev) / 1000));
-        prev = ms || prev;
-        at.push(clock);
-      }
-      Object.assign(this.rp, { events, at, loading: false, playing: events.length > 0 });
+      const base = { ...seedFiles(seedPlaces(emptyState(), keep), this.live.files), jury: this.live.jury };
+      // the history grows while we watch: the replay reads the same arrays, so it can play up to live
+      this.rp = { events: this.history, at: this.historyAt, base, index: 0, clock: 0, speed: this.speed, playing: false, loading: false };
+      this.world?.setSpeed(Math.min(this.speed, 16));
       this.rpLast = performance.now();
+      cancelAnimationFrame(this.rpRaf);
       this.rpRaf = requestAnimationFrame(this.tick);
-    } catch {
-      this.exitReplay();
     }
+    this.seekIndex(index, play);
+  }
+
+  /** Play the history from its first event. */
+  startReplay() {
+    if (!this.ready) return;
+    this.enterReplay(0, true);
+  }
+
+  /** Go to event `index` of the history (0 = before the first): live when it is the end and we would play on. */
+  seekIndex(index: number, play?: boolean) {
+    const n = this.history.length;
+    index = Math.max(0, Math.min(n, Math.round(index)));
+    if (!this.rp) {
+      if (index >= n && play !== false) return;
+      return this.enterReplay(index, play ?? false);
+    }
+    const r = this.rp;
+    if (index >= n && (play ?? r.playing)) return this.exitReplay();
+    r.index = index;
+    r.clock = index > 0 ? r.at[index - 1] : 0;
+    this.view = fold(r.base, r.events.slice(0, index));
+    this.world?.snap(this.view);
+    if (play !== undefined) r.playing = play;
+    this.publish();
+  }
+
+  /** Play or pause what is shown. Pausing live freezes the view where it is; playing catches up to live. */
+  togglePlay() {
+    if (!this.rp) return this.enterReplay(this.history.length, false);
+    const r = this.rp;
+    if (r.index >= r.events.length) return this.exitReplay();
+    r.playing = !r.playing;
+    this.rpLast = performance.now();
     this.publish();
   }
 
@@ -354,36 +403,31 @@ class Director {
       for (const fn of this.shownListeners) fn(e, this.view, r.speed);
       moved = true;
     }
-    if (r.index >= r.events.length) r.playing = false;
-    if (moved || !r.playing) this.publish();
+    // played up to the newest event: that is live
+    if (r.playing && r.index >= r.events.length) return this.exitReplay();
+    if (moved) this.publish();
   };
 
   toggleReplay() {
-    const r = this.rp;
-    if (!r || r.loading) return;
-    if (r.index >= r.events.length) return this.seek(0, true);
-    r.playing = !r.playing;
-    this.publish();
+    this.togglePlay();
   }
 
   setSpeed(x: number) {
-    if (!this.rp) return;
-    this.rp.speed = x;
-    this.world?.setSpeed(Math.min(x, 16));
+    this.speed = x;
+    if (this.rp) {
+      this.rp.speed = x;
+      this.world?.setSpeed(Math.min(x, 16));
+    }
     this.publish();
   }
 
-  /** Jump to a point in the history (0..1): fold up to it and put the scene there. */
-  seek(frac: number, play = false) {
-    const r = this.rp;
-    if (!r || r.loading) return;
-    const index = Math.round(Math.min(1, Math.max(0, frac)) * r.events.length);
-    r.index = index;
-    r.clock = index > 0 ? r.at[index - 1] : 0;
-    this.view = fold(r.base, r.events.slice(0, index));
-    this.world?.snap(this.view);
-    if (play) r.playing = true;
-    this.publish();
+  get playSpeed() {
+    return this.speed;
+  }
+
+  /** Jump to a point in the history (0..1). */
+  seek(frac: number, play?: boolean) {
+    this.seekIndex(Math.min(1, Math.max(0, frac)) * this.history.length, play);
   }
 
   exitReplay() {

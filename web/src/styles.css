@@ -26,6 +26,7 @@
   --cond: "Sofia Sans Condensed Variable", "Arial Narrow", sans-serif;
   --text: "Sofia Sans Variable", system-ui, sans-serif;
   --ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --tl-h: 76px; /* the timeline under the world */
   color-scheme: light;
 }
 
@@ -280,7 +281,7 @@ dt {
 
 .feed {
   left: calc(var(--inset) + 16px);
-  bottom: 74px;
+  bottom: calc(var(--tl-h) + 74px);
   z-index: 6;
   width: 500px;
   padding: 6px 0;
@@ -456,7 +457,12 @@ dt {
   flex-direction: column;
   align-items: center;
   gap: 6px;
-  padding: 10px 0 2px;
+  width: 68px;
+  padding: 10px 0 8px;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  cursor: pointer;
   font: 800 12px/1 var(--cond);
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -481,8 +487,20 @@ dt {
   animation: pulse 1s ease-in-out infinite;
 }
 
-.dock-status.link-replay i {
-  background: var(--pen);
+.dock-status:hover:not(:disabled),
+.dock-status.on {
+  background: var(--paper-2);
+  color: var(--ink);
+}
+
+.dock-status:disabled {
+  cursor: default;
+}
+
+.dock-status.stopped i {
+  background: var(--ink-3);
+  box-shadow: none;
+  animation: none;
 }
 
 .confirm-run {
@@ -503,22 +521,8 @@ dt {
   line-height: 1.35;
 }
 
-/* ---------- replaying the history ---------- */
+/* ---------- small controls ---------- */
 
-.replay {
-  position: absolute;
-  top: 16px;
-  left: calc(var(--inset) + 16px);
-  z-index: 6;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 7px 8px 7px 10px;
-  background: var(--paper);
-  border-radius: 12px;
-  box-shadow: var(--label-shadow);
-  transition: left 0.5s var(--ease);
-}
 
 .iconbtn {
   display: inline-grid;
@@ -537,18 +541,7 @@ dt {
   color: var(--ink);
 }
 
-.scrub {
-  display: grid;
-  gap: 3px;
-  width: 240px;
-}
 
-.scrub .when {
-  font: 600 12px/1 var(--cond);
-  letter-spacing: 0.04em;
-  color: var(--ink-2);
-  white-space: nowrap;
-}
 
 input[type="range"] {
   appearance: none;
@@ -589,38 +582,15 @@ input[type="range"]::-moz-range-thumb {
   background: var(--ink);
 }
 
-.speeds {
-  display: flex;
-  gap: 2px;
-  padding: 2px;
-  border-radius: 8px;
-  background: var(--paper-2);
-}
 
-.speeds button {
-  height: 26px;
-  min-width: 36px;
-  padding: 0 6px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  font: 700 13px/1 var(--cond);
-}
 
-.speeds button.on {
-  background: var(--ink);
-  color: #fff;
-}
 
-.speeds button:hover:not(.on) {
-  background: var(--paper-3);
-}
 
 /* ---------- the narrator: one line under the world, like a caption ---------- */
 
 .narrator {
   left: calc(var(--inset) + 16px);
-  bottom: 16px;
+  bottom: calc(var(--tl-h) + 14px);
   z-index: 6;
   display: flex;
   align-items: center;
@@ -2864,7 +2834,7 @@ a.chipbtn {
 .case-legend {
   position: absolute;
   right: 16px;
-  bottom: 16px;
+  bottom: calc(var(--tl-h) + 14px);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -3253,4 +3223,227 @@ a.chipbtn {
   padding: 1px 6px 0;
   font-size: 11px;
   letter-spacing: 0.04em;
+}
+
+/* ---------- the timeline: the whole history under the world, like a video editor's ---------- */
+.timeline {
+  position: absolute;
+  left: var(--inset);
+  right: 0;
+  bottom: 0;
+  z-index: 12;
+  height: var(--tl-h);
+  display: flex;
+  align-items: stretch;
+  gap: 16px;
+  padding: 0 16px 0 16px;
+  background: var(--paper);
+  box-shadow: 0 -1px 0 var(--line), 0 -18px 40px -28px rgba(28, 27, 24, 0.35);
+  transition: left 0.5s var(--ease);
+  user-select: none;
+}
+
+.tl-controls {
+  display: grid;
+  grid-template-columns: auto auto;
+  grid-template-rows: auto auto;
+  align-content: center;
+  column-gap: 10px;
+  row-gap: 6px;
+}
+
+.tl-play {
+  grid-row: span 2;
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: var(--ink);
+  color: #fff;
+  cursor: pointer;
+  transition: transform 0.12s var(--ease), background 0.12s;
+}
+.tl-play:hover:not(:disabled) { background: #000; transform: scale(1.05); }
+.tl-play:disabled { opacity: 0.35; cursor: default; }
+.tl-play:focus-visible, .tl-speeds button:focus-visible, .tl-live:focus-visible, .tl-moment:focus-visible {
+  outline: 2px solid var(--pen);
+  outline-offset: 2px;
+}
+
+.tl-speeds {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--paper-2);
+}
+.tl-speeds button {
+  min-width: 34px;
+  height: 22px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  font: 800 12px/1 var(--cond);
+  letter-spacing: 0.04em;
+  color: var(--ink-3);
+  cursor: pointer;
+}
+.tl-speeds button:hover { color: var(--ink); }
+.tl-speeds button.on { background: var(--paper); color: var(--ink); box-shadow: 0 1px 2px rgba(28, 27, 24, 0.15); }
+.timeline.is-live .tl-speeds button.on { color: var(--ink-2); }
+
+.tl-clock {
+  font: 700 12px/1 var(--cond);
+  letter-spacing: 0.04em;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+
+.tl-track {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  margin: 8px 0 10px;
+  cursor: pointer;
+  touch-action: none;
+}
+
+.tl-moments {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 22px;
+}
+.tl-moment {
+  position: absolute;
+  top: 2px;
+  width: 18px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: var(--paper-2);
+  color: var(--ink-2);
+  cursor: pointer;
+  transition: transform 0.12s var(--ease);
+}
+.tl-moment:hover { transform: translateY(-2px) scale(1.15); z-index: 2; }
+.tl-moment.tone-signal { background: #fff0ea; color: var(--signal-ink); }
+.tl-moment.tone-good { background: #e5f3ec; color: var(--good); }
+.tl-moment.tone-money { background: #fdf3d3; color: var(--gold-ink); }
+.tl-moment.tone-ours { background: #eeeaff; color: #5b43d6; }
+.tl-more {
+  position: absolute;
+  right: -2px;
+  top: -2px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 0 1.5px var(--paper);
+}
+
+.tl-lane {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 26px;
+  bottom: 0;
+  border-radius: 6px;
+  background: var(--paper-2);
+  overflow: hidden;
+}
+.tl-bars i {
+  position: absolute;
+  bottom: 0;
+  width: 2px;
+  background: var(--line-2);
+}
+.tl-played {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  background: rgba(123, 97, 255, 0.12);
+  pointer-events: none;
+}
+.timeline.is-live .tl-played { background: rgba(20, 115, 76, 0.08); }
+.tl-tick {
+  position: absolute;
+  bottom: 3px;
+  transform: translateX(-50%);
+  font: 600 11px/1 var(--cond);
+  letter-spacing: 0.03em;
+  color: var(--ink-3);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.tl-head {
+  position: absolute;
+  top: 22px;
+  bottom: -4px;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--ink);
+  pointer-events: none;
+  transition: left 0.12s linear;
+}
+.tl-head::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: -4px;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  background: var(--ink);
+  transform: translateX(-50%) rotate(45deg);
+}
+.timeline.is-live .tl-head,
+.timeline.is-live .tl-head::before { background: var(--good); }
+
+.tl-hover {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  transform: translateX(-50%);
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--ink);
+  color: #fff;
+  font: 700 12px/1 var(--cond);
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.tl-live {
+  align-self: center;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 32px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--ink);
+  color: #fff;
+  font: 800 12px/1 var(--cond);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+.tl-live i { width: 8px; height: 8px; border-radius: 50%; background: var(--signal); }
+.tl-live.on { background: #e5f3ec; color: var(--good); cursor: default; }
+.tl-live.on i { background: var(--good); animation: live 2s ease-out infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+  .tl-head { transition: none; }
+  .tl-live.on i { animation: none; }
 }

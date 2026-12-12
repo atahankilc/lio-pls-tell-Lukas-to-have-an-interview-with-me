@@ -146,6 +146,15 @@ export interface RuleEvent {
   at: string;
 }
 
+/** What the company learned from working with one counterpart (D-064): a supplier or a person. */
+export interface Experience {
+  subject: string; // the counterpart's name
+  kind: "supplier" | "person";
+  count: number; // patterns learned so far
+  statement: string; // the latest pattern in words
+  at: string;
+}
+
 /** The detectors' last run, from detector.ran. */
 export interface AuditState {
   runs: number;
@@ -181,6 +190,8 @@ export interface WorldState {
   mailDesk: { passed: number; stopped: number };
   /** What the company learned from the people who decide, in order (knowledge.updated). */
   rulebook: RuleEvent[];
+  /** Patterns learned from experience, by counterpart ("supplier:<name>" or "person:<name>"). */
+  experience: Record<string, Experience>;
   feed: FeedItem[];
   lastId: number;
   lastTs: string | null; // time of the last event folded: "now" for a replay
@@ -219,6 +230,7 @@ export function emptyState(): WorldState {
     audit: { runs: 0, findings: 0, newCases: 0, gone: 0, at: null },
     mailDesk: { passed: 0, stopped: 0 },
     rulebook: [],
+    experience: {},
     feed: [],
     lastId: 0,
     lastTs: null,
@@ -707,8 +719,22 @@ export function reduce(s: WorldState, e: WorldEvent): WorldState {
       for (const x of ids) if (typeof x === "number" && approvals[x]) approvals[x] = { ...approvals[x], queued: false };
       return { ...s, approvals };
     }
+    case "learning.digested":
     case "knowledge.updated": {
       const what = String(p.what ?? "");
+      if (e.type === "learning.digested" || what === "experience") {
+        const subject = typeof p.subject === "string" ? p.subject.trim() : "";
+        if (!subject) return s;
+        const kind = p.subject_kind === "person" ? "person" : "supplier";
+        const key = `${kind}:${subject.toLowerCase()}`;
+        const prev = s.experience[key];
+        const patterns: unknown[] = Array.isArray(p.patterns) ? p.patterns : [];
+        const first = patterns.length ? patterns[0] : null;
+        const firstText = typeof first === "string" ? first : first && typeof first === "object" ? String((first as Record<string, unknown>).statement ?? "") : "";
+        const count = typeof p.count === "number" ? p.count : patterns.length || prev?.count || 0;
+        const statement = typeof p.statement === "string" && p.statement ? p.statement : firstText || prev?.statement || "";
+        return { ...s, experience: { ...s.experience, [key]: { subject, kind, count, statement, at: e.ts } } };
+      }
       let r: RuleEvent | null = null;
       if (what === "standing_instruction" && typeof p.person === "string")
         r = { kind: p.op === "removed" ? "removed" : "added", person: p.person, statement: String(p.statement ?? ""), after: null, at: e.ts };
