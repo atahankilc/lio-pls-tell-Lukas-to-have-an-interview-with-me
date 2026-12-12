@@ -1,0 +1,17 @@
+@font-face { font-family: "Sofia Sans"; src: url("../../../../web/node_modules/@fontsource-variable/sofia-sans/files/sofia-sans-latin-wght-normal.woff2") format("woff2"); font-weight: 100 900; }
+@font-face { font-family: "Sofia Cond"; src: url("../../../../web/node_modules/@fontsource-variable/sofia-sans-condensed/files/sofia-sans-condensed-latin-wght-normal.woff2") format("woff2"); font-weight: 100 900; }
+html, body { margin: 0; width: 1920px; height: 1080px; background: transparent; }
+body { display: grid; place-items: center; font-family: "Sofia Sans", sans-serif; color: #1c1b18; }
+.card { width: 1240px; background: rgba(255,255,255,0.97); border-radius: 28px; box-shadow: 0 30px 80px rgba(28,27,24,0.22), 0 2px 6px rgba(28,27,24,0.12); padding: 56px 72px 60px; }
+.kicker { font: 800 22px/1 "Sofia Cond", sans-serif; letter-spacing: 0.14em; text-transform: uppercase; color: #5b43d6; margin: 0 0 14px; }
+h1 { font: 800 56px/1.05 "Sofia Cond", sans-serif; margin: 0 0 36px; letter-spacing: -0.01em; }
+.row { display: grid; grid-template-columns: 330px 190px 1fr; align-items: center; gap: 24px; padding: 18px 0; border-top: 1px solid #e7e5df; font-size: 30px; }
+.row b { font: 800 34px/1 "Sofia Cond", sans-serif; }
+.tag { justify-self: start; font: 800 20px/1 "Sofia Cond", sans-serif; letter-spacing: 0.1em; text-transform: uppercase; padding: 9px 14px; border-radius: 999px; }
+.live { background: #e3f4ea; color: #1d7a45; } .early { background: #fdf1d8; color: #9a6400; } .built { background: #e6ecfa; color: #2148b8; } .no { background: #f4f3ef; color: #6f6a5f; }
+.row span { color: #514d44; }
+table { width: 100%; border-collapse: collapse; font-size: 30px; }
+th { font: 800 22px/1 "Sofia Cond", sans-serif; letter-spacing: 0.1em; text-transform: uppercase; color: #6f6a5f; text-align: left; padding: 0 0 14px; }
+td { padding: 16px 0; border-top: 1px solid #e7e5df; }
+td:first-child { color: #514d44; } .price td { font: 800 36px/1 "Sofia Cond", sans-serif; }
+.foot { margin: 26px 0 0; font-size: 26px; color: #514d44; line-height: 1.45; } .foot b { color: #1c1b18; }
