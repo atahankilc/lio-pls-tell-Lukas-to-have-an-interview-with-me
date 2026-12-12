@@ -702,3 +702,8 @@ a case waiting on the customer (or a decision) sleeps until the follow-up time o
 case (`question_due`, CASE_QUESTION_FOLLOW_UP_MINUTES), or, when they gave a date or condition (wait_reason), until
 then, at most `CASE_CUSTOMER_WAIT_MAX_HOURS` (default 4). Only a wait with no date and no open question keeps the
 10-minute cap. The charter's Pace section says the same.
+
+D-066 follow-up (22:10): the idle guard (scheduler.guard_idle_cases) pushed every case turn that changed no state to
+30 minutes, which overwrote the supplier or customer date the owner had just chosen (#26, 51, 52, 55 set Monday and
+were back at 22:3x). A chosen next look beyond the 30-minute push is now a decision, not an idle wake: kept, not
+counted.

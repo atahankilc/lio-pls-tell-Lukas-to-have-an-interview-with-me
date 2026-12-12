@@ -162,6 +162,8 @@ def guard_idle_cases(case_ids: list[int], before: dict[int, tuple], since) -> li
             c = s.get(Case, cid)
             if c is None or c.stage == "closed":
                 continue
+            if c.next_action_at and c.next_action_at > now() + cases.IDLE_PUSH:
+                continue  # the owner chose to wait for a date (D-062, D-066): a decision, not an idle wake
             c.idle_wakes = (c.idle_wakes or 0) + 1
             c.next_action_at = now() + cases.IDLE_PUSH
             if c.idle_wakes >= cases.STALL_AFTER:

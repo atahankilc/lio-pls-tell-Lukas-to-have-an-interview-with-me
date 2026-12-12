@@ -469,6 +469,12 @@ async def test_due_cases_wake_their_owner_and_idle_turns_stall(world):
     # a turn that moves the case resets the count
     await call("update_case", ctx(agent), case_id=cid, next_action="Write to the supplier", next_action_at=in_hours(1))
     assert case(cid).idle_wakes == 0 and scheduler.next_wake(agent) is None
+    # waiting for a date the owner chose is not an idle wake, and keeps its date (D-062, D-066)
+    monday = now() + timedelta(days=2)
+    with session() as s:
+        s.get(Case, cid).next_action_at = monday
+    scheduler.guard_idle_cases([cid], scheduler._case_snapshot([cid]), now())
+    assert case(cid).next_action_at == monday and case(cid).idle_wakes == 0
 
 
 async def test_due_case_turn_shows_the_case_card(world, monkeypatch):
