@@ -12,6 +12,7 @@ import { iconSvg } from "../icons";
 import { FIXED_KINDS, caseFamily, doesOf, isLiveObjective, isOpen, isShortage, jurorName, mailAgent, money, objectiveOf, outIn, placeOfCase, rates, shortages, tierRank, toolFamily, type AgentState, type JurorState, type WorldState } from "../state";
 import { BEAT_COLOR, type Beat } from "../ui/caseStory";
 import { BODY_R, Character, type Waypoint } from "./character";
+import { Book, Lamp, PostOffice, Ship, Vault, type MoneyByState } from "./fixtures";
 import { C, Spring, clamp, easeInOut, easeOut, lerp, matte, overshoot } from "./kit";
 import { BENCH_SKY, HUB, POST_DOOR, ROAD_ROUTE, VERA, WORLD_END_Z, SUITE_RECT, buildJunction, buildSite, buildSuite, roadSlot, routeBetween, setRoad, shade, skySlot, tint, type LeisureKind, type Rect, type Site } from "./places";
 
@@ -135,22 +136,10 @@ function fadeOut(mat: THREE.Material, mode: "back" | "height", a: number, b: num
   mat.needsUpdate = true;
 }
 
-function mistTexture(): THREE.CanvasTexture {
-  const cv = document.createElement("canvas");
-  cv.width = cv.height = 256;
-  const g = cv.getContext("2d")!;
-  const gr = g.createRadialGradient(128, 128, 0, 128, 128, 128);
-  gr.addColorStop(0, "rgba(255,255,255,1)");
-  gr.addColorStop(0.45, "rgba(255,255,255,0.55)");
-  gr.addColorStop(1, "rgba(255,255,255,0)");
-  g.fillStyle = gr;
-  g.fillRect(0, 0, 256, 256);
-  const t = new THREE.CanvasTexture(cv);
-  t.colorSpace = THREE.SRGBColorSpace;
-  return t;
-}
 const tmp = new THREE.Vector3();
 const tmp2 = new THREE.Vector3();
+const tmp3 = new THREE.Vector3();
+const tmp4 = new THREE.Vector3();
 
 const clip = (s: unknown, n: number) => {
   const t = typeof s === "string" ? s.trim() : "";
@@ -218,7 +207,6 @@ export class World {
   private dim = new Spring(0, 40, 12);
   private dimTo = 0;
   private hemi: THREE.HemisphereLight;
-  private mists: { s: THREE.Sprite; v: number; base: number; ph: number }[] = [];
   private paint: THREE.Mesh | null = null;
   private hoverPin: number | null = null;
   private tip: HTMLDivElement;
@@ -276,9 +264,9 @@ export class World {
     this.key.shadow.radius = 5;
     this.scene.add(this.hemi, this.key, this.key.target);
 
-    this.buildGround();
     this.scene.add(buildJunction());
     this.scene.add(buildSuite()); // the overseer's own office
+    this.buildFixtures();
 
     this.camDir.setFromSphericalCoords(1, THREE.MathUtils.degToRad(43), 0);
     this.camera.position.copy(this.goal.target).addScaledVector(this.camDir, this.goal.dist);
@@ -303,29 +291,6 @@ export class World {
     this.ro.observe(host);
     this.resize();
     this.frame();
-  }
-
-  /* ---------- ground ---------- */
-
-  /** A white ground that ends a little behind the customer in drifting mist. */
-  private buildGround() {
-    const mat = new THREE.MeshStandardMaterial({ color: 0xf1f0ec, roughness: 1 });
-    fadeOut(mat, "back", WORLD_END_Z - 26, WORLD_END_Z + 4);
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(600, 440).translate(0, -220 - WORLD_END_Z + 30, 0), mat);
-    ground.rotation.x = -Math.PI / 2;
-    ground.receiveShadow = true;
-    this.scene.add(ground);
-    const tex = mistTexture();
-    // low, wide banks: they veil the far ground
-    for (let i = 0; i < 26; i++) {
-      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, color: SKY, transparent: true, opacity: 0.6, depthWrite: false, fog: false }));
-      const sc = 26 + ((i * 37) % 22);
-      sp.scale.set(sc * 1.7, sc * 0.38, 1);
-      sp.position.set(-90 + ((i * 53) % 180), 0.5 + ((i * 7) % 4), WORLD_END_Z - 4 - ((i * 13) % 24));
-      sp.renderOrder = 2;
-      this.scene.add(sp);
-      this.mists.push({ s: sp, v: 0.6 + ((i * 17) % 10) / 10, base: 0.5 + ((i * 11) % 5) / 12, ph: i * 1.7 });
-    }
   }
 
   /* ---------- places ---------- */
@@ -770,8 +735,9 @@ export class World {
     const env = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.05, 0.48), matte(C.paper, 0.8));
     env.castShadow = true;
     const fa = new THREE.Vector3(), fb = new THREE.Vector3();
-    this.flight(env, () => this.chars.get(writer)?.centre(fa) ?? fa, () => desk.centre(fb), 1.0, 2.4, () => {
+    this.flight(env, () => this.chars.get(writer)?.centre(fa) ?? fa, () => this.post.counterAt(fb), 1.0, 2.4, () => {
       desk.hop();
+      this.post.stamp(pass, this.now);
       this.stamp(MAILDESK_ID, pass ? "Passed" : "Sent back", pass ? "good" : "signal", 2.6);
       if (pass) return;
       const back = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.05, 0.48), matte(C.signal, 0.7));
@@ -894,7 +860,11 @@ export class World {
           rv.face(author.root.position, 4);
           this.stamp(id, `Draft for ${after.agents[reviewer]?.name ?? reviewer}`, "plain", 3.6);
           this.after(1.0, () => this.stamp(reviewer, "Reviewing a draft", "ceo", 3.6));
-        } else this.stamp(id, "Draft · needs you", "signal", 5);
+        } else {
+          // held for a person: the draft goes to the post office's tray
+          this.stamp(id, "Draft · needs you", "signal", 5);
+          this.toPost(this.charAt(id), () => this.post.trayAt(tmp3), C.paper);
+        }
         break;
       }
       case "email.draft_decided": {
@@ -970,7 +940,10 @@ export class World {
           this.chars.get(writer)?.hop();
           this.say(this.tags.get(writer), { text: reasons || "Sent back without a reason", head: p.stage === "hard" ? "a rule stopped it" : "the mail desk sent it back", cls: "to-you", seconds: clamp(3 + reasons.length * 0.03, 3.5, 6.5), target: writer ? { kind: "agent", id: writer } : null });
         });
-        if (!writer && this.chars.has(MAILDESK_ID)) this.stamp(MAILDESK_ID, pass ? "Passed" : "Sent back", pass ? "good" : "signal", 2.6);
+        if (!writer) {
+          this.post.stamp(pass, this.now);
+          if (this.chars.has(MAILDESK_ID)) this.stamp(MAILDESK_ID, pass ? "Passed" : "Sent back", pass ? "good" : "signal", 2.6);
+        }
         break;
       }
       case "eval.calibrated": {
@@ -985,6 +958,8 @@ export class World {
         const reasons = Array.isArray(p.reasons) ? p.reasons.map((r: unknown) => String(r).split(":")[0]) : [];
         this.chars.get(id)!.hop();
         this.stamp(id, "Woke up", "ceo", 3.2);
+        const alarm = Array.isArray(p.reasons) ? p.reasons.map(String).find((r: string) => r.startsWith("eval_alarm")) : undefined;
+        if (alarm && this.sites.has("jury")) this.after(0.8, () => this.siteStamp("jury", clip(alarm.slice(alarm.indexOf(":") + 1).trim() || "Alarm", 60), "signal", 6));
         this.say(this.tags.get(id), { text: clip(reasons.join(" · "), 110) || "A look at the company", head: "looking at", cls: "", seconds: 4.5, target: { kind: "agent", id } });
         break;
       }
@@ -995,9 +970,64 @@ export class World {
         this.say(this.tags.get(id), { text, head: "note to you", cls: "to-you", seconds: clamp(3 + text.length * 0.03, 4, 7), target: { kind: "agent", id } });
         break;
       }
-      case "approval.requested":
-        if (id) this.stamp(id, "Decision request sent", "signal", 4.2);
+      case "approval.requested": {
+        const queued = typeof p.approval_id === "number" ? after.approvals[p.approval_id]?.queued : p.queued === true && p.thread_id == null;
+        if (id) this.stamp(id, queued ? "Decision request · in the box" : "Decision request sent", "signal", 4.2);
+        // a queued request waits in the decision box for the next batch to its decider
+        if (queued && id) this.toPost(this.charAt(id), () => this.post.boxAt(tmp3), 0x7b61ff);
         break;
+      }
+      case "decision.batch_sent": {
+        const n = Array.isArray(p.approval_ids) ? p.approval_ids.length : 0;
+        if (!n) break;
+        const held = p.held === true || p.draft_id != null;
+        const plant = e.customer_id ? this.sites.get(`customer:${e.customer_id}`) : undefined;
+        // one envelope carries the whole batch: on to the decider's building, or into the tray to wait for you
+        if (held) this.toPost(() => this.post.boxAt(tmp3), () => this.post.trayAt(tmp4), 0x7b61ff);
+        else if (plant) this.toPost(() => this.post.boxAt(tmp3), () => plant.centre.clone().setY(2.4), 0x7b61ff, () => this.bump(plant));
+        this.stampFixture("post", `${n} request${n === 1 ? "" : "s"} ${held ? "held for you" : "sent as one mail"}`, held ? "signal" : "good", 3.6);
+        break;
+      }
+      case "knowledge.updated": {
+        const r = after.rulebook.length > before.rulebook.length ? after.rulebook[after.rulebook.length - 1] : null;
+        if (!r) break;
+        if (r.kind === "guidance") {
+          this.toPost(() => (this.chars.has(id ?? "") ? this.charAt(id)() : this.post.counterAt(tmp4).setY(6)), () => this.post.counterAt(tmp3), 0x1c1b18);
+          this.say(this.fixtureTags.get("post"), { text: clip(r.statement, 140), head: "learned from your decision", cls: "", seconds: 5.5, target: { kind: "mail" } });
+          break;
+        }
+        const who = this.personFor(r.person);
+        const book = who ? this.books.get(who) : undefined;
+        if (!who || !book) break;
+        if (r.kind === "added") {
+          const v = new THREE.Vector3();
+          this.toPost(() => this.people.get(who)?.ch.centre(v) ?? null, () => book.book.group.position.clone().setY(book.book.group.position.y + 0.4), 0xfbfaf3);
+          this.say(this.fixtureTags.get(`book:${who}`), { text: clip(r.statement, 140), head: "learned", cls: "", seconds: 5.5, target: null });
+        } else if (r.kind === "merged") {
+          this.stampFixture(`book:${who}`, `Tidied · ${r.after ?? ""} rules`.trim(), "plain", 3.4);
+        }
+        break;
+      }
+      case "document.indexed": {
+        // the reader at the data room's table opens one file: what kind it was and how many records it gave
+        const reader = this.chars.get(AUDITOR_ID);
+        const records = Number(p.records) || 0, unverified = Number(p.unverified) || 0;
+        const kind = clip(String(p.doc_type || "document").replace(/_/g, " "), 28);
+        if (reader) {
+          reader.talk(0.8);
+          reader.hop();
+          this.stamp(AUDITOR_ID, `${kind} · ${records} record${records === 1 ? "" : "s"}${unverified ? ` · ${unverified} unverified` : ""}`, unverified ? "signal" : "plain", 3.2);
+        } else this.siteStamp("archive", `Read ${kind} · ${records}`, unverified ? "signal" : "plain", 3);
+        break;
+      }
+      case "mapping.updated": {
+        const site = this.sites.get("archive");
+        if (!site) break;
+        const ents = p.entities && typeof p.entities === "object" ? Object.keys(p.entities).length : 0;
+        this.bump(site);
+        this.siteStamp("archive", ents ? `Map redrawn · ${ents} kind${ents === 1 ? "" : "s"} of record` : "Map redrawn", "plain", 3.6);
+        break;
+      }
       case "worker.started": {
         // a short-lived worker (D-031): a small ball next to what its task is about, gone when it reports back
         const wid = String(p.worker_id ?? "");
@@ -1347,6 +1377,7 @@ export class World {
     this.placePeople();
     this.syncKnowledge(state, instant);
     this.syncStandIns(state, instant);
+    this.syncFixtures(state, instant);
 
     // open cases: blocks in a ring round the place each one is about, and a count on its label
     const want = new Map<number, string>();
@@ -1614,6 +1645,10 @@ export class World {
     const tag = this.tags.get(agentId);
     if (tag) this.pushStamp(tag, text, tone, seconds);
   }
+  private stampFixture(key: string, text: string, tone: string, seconds: number) {
+    const tag = this.fixtureTags.get(key);
+    if (tag) this.pushStamp(tag, text, tone, seconds);
+  }
   private siteStamp(placeId: string, text: string, tone: string, seconds: number) {
     const tag = this.siteTags.get(placeId);
     if (tag) this.pushStamp(tag, text, tone, seconds);
@@ -1849,6 +1884,293 @@ export class World {
 
   /** The people we know at the customer and its suppliers: drawn like our bots, in their company's colour,
    *  seated at their company's desks. Someone away (from their own out-of-office reply) is greyed out. */
+
+  /* ---------- fixtures: the post office, the rulebooks, the vault, the ships, the jury's lamp ---------- */
+
+  private post!: PostOffice;
+  private vault!: Vault;
+  private lamp!: Lamp;
+  private books = new Map<string, { book: Book; person: string }>();
+  private ships = new Map<number, Ship>();
+  private fixtureTags = new Map<string, SiteTag>();
+  private vaultMoney: MoneyByState | null = null;
+  private lastState: WorldState | null = null;
+
+  private buildFixtures() {
+    this.post = new PostOffice();
+    this.vault = new Vault();
+    this.lamp = new Lamp();
+    this.scene.add(this.post.group, this.vault.group, this.lamp.group);
+    const pa = new THREE.Vector3(), va = new THREE.Vector3();
+    const post = this.fixtureTag("post", "Post office", "#e4572e", (o) => o.copy(this.post.labelAt(pa)), () => this.hooks.onOpen?.({ kind: "mail" }));
+    post.el.title = "Every outgoing mail is checked here. Drafts that wait for you lie in the tray; decision requests wait in the box for the next batch to their decider.";
+    const v = this.fixtureTag("vault", "Vault", "#c9a227", (o) => o.copy(this.vault.labelAt(va)));
+    v.el.title = "Money in open and resolved cases, by currency. It counts as recovered only when the supplier's evidence shows it coming back. Currencies are never added together.";
+  }
+
+  /** A label like a place's: a name, lines under it, stamps and speech above. */
+  private fixtureTag(key: string, name: string, color: string, anchor: (out: THREE.Vector3) => THREE.Vector3, open?: () => void): SiteTag {
+    const tagEl = el("div", `tag site fixture fx-${key.split(":")[0]}`, this.layer);
+    tagEl.style.setProperty("--site", color);
+    const stack = el("div", "tag-stack", tagEl);
+    const stamps = el("div", "stamps", stack);
+    const bubble = el("div", "bubble", stack);
+    const badge = el("div", "site-badge", stack);
+    const radar = el("div", "site-radar", stack);
+    const nameEl = el("div", "site-name", stack);
+    nameEl.textContent = name;
+    const sub = el("div", "site-sub fixture-sub", stack);
+    if (open) {
+      tagEl.classList.add("opens");
+      nameEl.addEventListener("click", open);
+      sub.addEventListener("click", open);
+    }
+    const tag: SiteTag = { el: tagEl, anchor, stamps, depthBias: -900, bubble, bubbleUntil: 0, queue: [], sub, badge, radar };
+    this.wireBubble(tag);
+    this.fixtureTags.set(key, tag);
+    return tag;
+  }
+
+  private dropFixtureTag(key: string) {
+    this.fixtureTags.get(key)?.el.remove();
+    this.fixtureTags.delete(key);
+  }
+
+  /** Lines under a fixture's name: [text, title] pairs, rewritten only when they change. */
+  private fixtureLines(tag: SiteTag, rows: [string, string?, string?][]) {
+    const key = JSON.stringify(rows);
+    if (tag.sub.dataset.key === key) return;
+    tag.sub.dataset.key = key;
+    tag.sub.replaceChildren();
+    for (const [text, title, cls] of rows) {
+      const r = el("div", `fx-row${cls ? ` ${cls}` : ""}`, tag.sub);
+      r.textContent = text;
+      if (title) r.title = title;
+    }
+    tag.sub.classList.toggle("on", rows.length > 0);
+  }
+
+  /** The person a rule names: by name, or by the name in front of an address (nothing else is shown of it). */
+  private personFor(who: string): string | null {
+    const w = who.trim().toLowerCase();
+    if (!w) return null;
+    const words = (x: string) => x.toLowerCase().split(/[^a-zÀ-ɏ]+/).filter(Boolean);
+    const local = w.includes("@") ? words(w.slice(0, w.indexOf("@"))) : null;
+    for (const [id, p] of this.people) {
+      const name = p.row.name.trim().toLowerCase();
+      if (!local && name === w) return id;
+      if (local) {
+        const ws = words(name);
+        if (ws.length && ws.every((x) => local.includes(x))) return id;
+      }
+    }
+    return null;
+  }
+
+  /** How many rules each person has, from the rulebook's history: added and removed count, a merge sets the number. */
+  private rulesByPerson(state: WorldState): Map<string, { n: number; last: string }> {
+    const out = new Map<string, { n: number; last: string }>();
+    for (const r of state.rulebook) {
+      if (r.kind === "guidance") continue;
+      const id = this.personFor(r.person);
+      if (!id) continue;
+      const cur = out.get(id) ?? { n: 0, last: "" };
+      if (r.kind === "added") out.set(id, { n: cur.n + 1, last: r.statement || cur.last });
+      else if (r.kind === "removed") out.set(id, { n: Math.max(0, cur.n - 1), last: cur.last });
+      else if (r.after != null) out.set(id, { n: r.after, last: cur.last });
+    }
+    return out;
+  }
+
+  /** Who a case is about on the supplier side: a subject field that names a supplier we have a place for. */
+  private supplierOf(state: WorldState, subject: Record<string, unknown> | null): string | null {
+    if (!subject) return null;
+    for (const [k, v] of Object.entries(subject)) {
+      if (!/supplier/i.test(k)) continue;
+      for (const x of Array.isArray(v) ? v : [v]) {
+        if (typeof x !== "string" && typeof x !== "number") continue;
+        for (const id of [`supplier:${x}`, `supplier:${String(x).toLowerCase()}`]) if (state.places[id] && this.sites.has(id)) return id;
+      }
+    }
+    return null;
+  }
+
+  private orderOf(subject: Record<string, unknown> | null): string {
+    if (!subject) return "";
+    for (const [k, v] of Object.entries(subject)) {
+      if (!/order|po_?n/i.test(k)) continue;
+      const x = Array.isArray(v) ? v[0] : v;
+      if (typeof x === "string" || typeof x === "number") return String(x) + (Array.isArray(v) && v.length > 1 ? ` +${v.length - 1}` : "");
+    }
+    return "";
+  }
+
+  private syncFixtures(state: WorldState, instant: boolean) {
+    this.lastState = state;
+    const now = instant ? this.now - 10 : this.now;
+    // the post office: drafts held for a person, decision requests in the box, lessons from your decisions
+    const held = Object.values(state.drafts).filter((d) => d.reviewer === "human").length;
+    const boxed = Object.values(state.approvals).filter((a) => a.queued).length;
+    const lessons = state.rulebook.filter((r) => r.kind === "guidance").length;
+    this.post.setHeld(held, now);
+    this.post.setBoxed(boxed, now);
+    this.post.book.setCount(lessons, now);
+    const pt = this.fixtureTags.get("post");
+    if (pt) {
+      const d = state.mailDesk;
+      this.fixtureLines(pt, [
+        [held ? `${held} draft${held === 1 ? "" : "s"} held for you` : "No draft waits for you", "Drafts that passed every check and wait for a person's approval", held ? "hot" : ""],
+        [boxed ? `${boxed} decision request${boxed === 1 ? "" : "s"} in the box` : "Decision box empty", "Decision requests wait here and leave together, about once a minute, to their decider"],
+        ...(d.passed + d.stopped ? [[`Checked: ${d.passed} passed · ${d.stopped} stopped`, "The pre-send checker's verdicts on outgoing mail"] as [string, string]] : []),
+        ...(lessons ? [[`${lessons} lesson${lessons === 1 ? "" : "s"} from your decisions`, "Rules the team took from how you approved, edited or stopped its drafts"] as [string, string]] : []),
+      ]);
+    }
+
+    // the rulebooks: one on the desk of each person whose replies taught the company a standing instruction
+    const rules = this.rulesByPerson(state);
+    for (const [id, b] of this.books)
+      if (!rules.has(id) || !this.people.has(id)) {
+        this.scene.remove(b.book.group);
+        this.books.delete(id);
+        this.dropFixtureTag(`book:${id}`);
+      }
+    for (const [id, r] of rules) {
+      const p = this.people.get(id);
+      if (!p || r.n <= 0) continue;
+      let b = this.books.get(id);
+      if (!b) {
+        const site = this.sites.get(p.row.place);
+        b = { book: new Book(site?.color ?? "#2f6fde"), person: id };
+        this.books.set(id, b);
+        this.scene.add(b.book.group);
+        const at = new THREE.Vector3();
+        this.fixtureTag(`book:${id}`, "", site?.color ?? "#2f6fde", (o) => o.copy(b!.book.group.position).add(at.set(0, 0.5, 0)));
+      }
+      b.book.setCount(r.n, now);
+      const tag = this.fixtureTags.get(`book:${id}`);
+      if (tag) {
+        // a small chip at the book: how many rules; who and the latest one on hover
+        const nameEl = tag.el.querySelector(".site-name") as HTMLElement;
+        const text = `${r.n} rule${r.n === 1 ? "" : "s"}`;
+        if (nameEl.textContent !== text) nameEl.textContent = text;
+        tag.el.title = `${p.row.name}'s standing instructions, learned from their replies; every agent follows them.${r.last ? `\nLatest: ${r.last}` : ""}`;
+        tag.el.classList.add("small", "chip");
+      }
+    }
+
+    // the ships: late orders whose goods have already left the supplier (D-061)
+    const ref = state.lastTs ? Date.parse(state.lastTs) : Date.now();
+    const want = new Set<number>();
+    const lanes = new Map<string, number>();
+    for (const c of Object.values(state.cases)) {
+      if (!isOpen(c) || !(c.waitingOn === "watch" || c.status === "watch")) continue;
+      const from = this.supplierOf(state, c.subject);
+      const customer = c.customerId ? `customer:${c.customerId}` : null;
+      const site = from ? this.sites.get(from) : undefined;
+      if (!site || !customer || !this.sites.has(customer)) continue;
+      want.add(c.id);
+      let ship = this.ships.get(c.id);
+      if (!ship || ship.leaving >= 0) {
+        ship = new Ship(site.color);
+        // from the supplier's gate back along its road to the customer's far door
+        ship.path = [...site.route].reverse().slice(0, Math.max(2, site.route.length - 2)).map((v) => v.clone());
+        ship.born = now;
+        this.ships.set(c.id, ship);
+        this.scene.add(ship.group);
+      }
+      const lane = lanes.get(from!) ?? 0;
+      lanes.set(from!, lane + 1);
+      ship.lane = lane;
+      const t0 = c.watchSince ? Date.parse(c.watchSince) : NaN, t1 = c.nextActionAt ? Date.parse(c.nextActionAt) : NaN;
+      ship.progress = Number.isFinite(t0) && Number.isFinite(t1) && t1 > t0 ? clamp((ref - t0) / (t1 - t0), 0.04, 0.96) : 0.5;
+      const key = `ship:${c.id}`;
+      const tag = this.fixtureTags.get(key) ?? this.fixtureTag(key, "On its way", site.color, (o) => ship!.labelAt(o), () => this.hooks.onOpen?.({ kind: "story", caseId: c.id }));
+      const order = this.orderOf(c.subject);
+      const when = c.nextActionAt ? new Date(c.nextActionAt).toLocaleDateString("en-GB", { day: "numeric", month: "short" }) : "";
+      (tag.el.querySelector(".site-name") as HTMLElement).textContent = order ? `Order ${order}` : "Goods on the way";
+      this.fixtureLines(tag, [[when ? `Due in ${when}` : "Arrival not known yet", `Case ${c.id}: ${c.title}. The goods have left the supplier; the case looks again when they are due.`]]);
+      tag.el.classList.add("small");
+    }
+    for (const [id, ship] of this.ships)
+      if (!want.has(id) && ship.leaving < 0) {
+        ship.leaving = now;
+        this.dropFixtureTag(`ship:${id}`);
+      }
+
+    // the vault: what the outcomes say, per currency (fed by setVault)
+    this.vault.setMoney(this.vaultMoney, now);
+    const vt = this.fixtureTags.get("vault");
+    if (vt) {
+      const m = this.vaultMoney;
+      const line = (label: string, k: "at_risk" | "claimed" | "recovered", why: string, cls: string): [string, string, string] => {
+        const amounts = Object.entries(m?.[k] ?? {}).filter(([, v]) => v > 0).map(([cur, v]) => money(v, cur));
+        const n = m?.cases?.[k];
+        return [`${label}${n ? ` · ${n} case${n === 1 ? "" : "s"}` : ""}: ${amounts.length ? amounts.join(" · ") : "nothing yet"}`, why, cls];
+      };
+      this.fixtureLines(vt, m ? [
+        line("At risk", "at_risk", "Open cases with money at stake", "risk"),
+        line("Claimed", "claimed", "What we have asked the supplier for", "claimed"),
+        line("Recovered", "recovered", "Counts only when the supplier's evidence shows the money coming back", "ok"),
+      ] : [["Reading the outcomes", ""]]);
+    }
+
+    // the jury's lamp: on while any evaluator raises an alarm
+    const alarm = Object.values(state.jury).find((j) => j.alarm);
+    this.lamp.on = !!alarm;
+    const jt = this.siteTags.get("jury");
+    if (jt) {
+      const text = alarm ? "Alarm" : "";
+      if (jt.badge.textContent !== text) jt.badge.textContent = text;
+      jt.badge.classList.toggle("on", !!alarm);
+      jt.badge.classList.toggle("risk", !!alarm);
+      jt.badge.title = alarm ? `${jurorName(alarm.name)}: ${alarm.alarm}` : "";
+      jt.badge.onclick = alarm ? () => this.hooks.onOpen?.({ kind: "jury" }) : null;
+    }
+  }
+
+  private tickFixtures(t: number) {
+    this.post.tick(this.now);
+    this.vault.tick(this.now);
+    this.lamp.tick(t);
+    const jury = this.sites.get("jury");
+    if (jury) this.lamp.group.position.set(jury.centre.x + 8.6, BENCH_SKY.y + 1.1, jury.centre.z - 1.6);
+    this.lamp.group.visible = !!jury;
+    for (const [id, b] of this.books) {
+      const p = this.people.get(id);
+      // on the desk beside the person while they are at work; it stays there while they are away
+      if (p && !p.row.away && !p.home) b.book.group.position.set(p.ch.root.position.x + 0.85, p.ch.root.position.y + 0.55, p.ch.root.position.z + 0.15);
+      b.book.tick(this.now);
+    }
+    for (const [id, ship] of this.ships) {
+      ship.tick(this.now);
+      if (ship.gone) {
+        this.scene.remove(ship.group);
+        this.ships.delete(id);
+      }
+    }
+  }
+
+  /** The outcomes' money for a customer (live only): at risk, claimed and recovered, per currency. */
+  setVault(money: MoneyByState | null) {
+    this.vaultMoney = money;
+    if (this.lastState) this.syncFixtures(this.lastState, false);
+  }
+
+  /** Bring everything in line with the state without replaying anything (after a reload of one part of it). */
+  refresh(state: WorldState) {
+    this.syncWorld(state, false);
+  }
+
+  /** An envelope between a figure and a point at the post office. */
+  private toPost(from: () => THREE.Vector3 | null, to: () => THREE.Vector3 | null, color: number, done?: () => void) {
+    const a = from(), b = to();
+    if (!a || !b) return;
+    const env = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.05, 0.48), matte(color, 0.8));
+    env.castShadow = true;
+    const fa = new THREE.Vector3(), fb = new THREE.Vector3();
+    this.flight(env, () => fa.copy(from() ?? a), () => fb.copy(to() ?? b), 1.0, 2.2, () => done?.());
+  }
+
   setPeople(rows: PersonRow[]) {
     this.peopleRows = rows;
     this.placePeople();
@@ -2195,11 +2517,6 @@ export class World {
       }
     }
     this.tickGaze(t);
-    for (const m of this.mists) {
-      m.s.position.x += m.v * real * 0.8;
-      if (m.s.position.x > 100) m.s.position.x = -100;
-      (m.s.material as THREE.SpriteMaterial).opacity = m.base + Math.sin(t * 0.25 + m.ph) * 0.12;
-    }
     if (this.leavingChars.length) {
       for (const ch of this.leavingChars) ch.update(dt, t, this.speed);
       this.leavingChars = this.leavingChars.filter((ch) => {
@@ -2211,6 +2528,7 @@ export class World {
     }
 
     this.tickPins();
+    this.tickFixtures(t);
     for (const s of this.sites.values()) {
       s.tick?.(this.now);
       if (s.leaving >= 0) {
@@ -2279,6 +2597,7 @@ export class World {
     for (const tag of this.tags.values()) put(tag);
     for (const tag of this.siteTags.values()) put(tag);
     for (const tag of this.flyers) put(tag);
+    for (const tag of this.fixtureTags.values()) put(tag);
     for (const [id, p] of this.people) {
       const show = !p.home && (p.ch.hovered || p.ch.selected || !!p.row.away);
       p.tag.style.visibility = show ? "" : "hidden";

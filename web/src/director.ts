@@ -205,6 +205,7 @@ class Director {
   }
 
   private customers: string[] = [];
+  private juryTimer = 0;
   private coverageTimers = new Map<string, number>();
 
   /** What we have read of a customer's workspace, by folder and by supplier. Debounced: reads come in bursts. */
@@ -241,7 +242,7 @@ class Director {
   }
 
   /** The evaluators and their calibration; eval.calibrated events keep it current after that. */
-  private loadJury() {
+  private loadJury(again = false) {
     this.opened(api.evalStatus()).then(
       (r) => {
         if (!Array.isArray(r?.evaluators)) return;
@@ -249,7 +250,9 @@ class Director {
         if (this.rp) this.rp.base = seedJury(this.rp.base, r.evaluators);
         else {
           this.view = this.live;
-          this.world?.snap(this.live);
+          // the first time it seats the jurors; later only the lamp and labels follow
+          if (again) this.world?.refresh(this.live);
+          else this.world?.snap(this.live);
         }
         this.publish();
       },
@@ -285,6 +288,10 @@ class Director {
     const before = this.live;
     this.live = reduce(before, e);
     for (const fn of this.eventListeners) fn(e);
+    if (e.type === "eval.calibrated" || (e.type === "overseer.woke" && Array.isArray(e.payload?.reasons) && e.payload.reasons.some((r: unknown) => String(r).startsWith("eval_alarm")))) {
+      clearTimeout(this.juryTimer);
+      this.juryTimer = window.setTimeout(() => this.loadJury(true), 1500);
+    }
     if (e.type === "workspace.synced" && (e.payload?.added || e.payload?.removed) && e.customer_id) this.countFiles([e.customer_id]);
     const touchesCoverage = e.type === "workspace.synced" || e.type === "table.loaded" || e.type === "document.indexed" || e.type === "memory.added" || (e.type === "document.read" && e.payload?.first);
     if (touchesCoverage) for (const c of e.customer_id ? [e.customer_id] : this.customers) this.loadCoverage(c, e.type === "document.indexed" ? 8000 : 1500);

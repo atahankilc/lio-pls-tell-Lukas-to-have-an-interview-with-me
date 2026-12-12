@@ -134,6 +134,8 @@ export interface ApprovalRow {
   recommended?: string | null;
   due_at?: string | null;
   created_at: string;
+  /** Set while it waits in the decision box for its batch; absent when the server does not say. */
+  queued_at?: string | null;
 }
 
 export interface KnowledgeCoverage {

@@ -45,6 +45,12 @@ export interface CaseState {
   customerId: string | null;
   subject: Record<string, unknown> | null; // what the case is about, as the agent recorded it
   deadlineAt: string | null; // when it bites; for a shortage, the day the part runs out
+  /** Who the case waits on (supplier, customer, decision, data, watch), from case.updated. */
+  waitingOn: string | null;
+  /** When the case looks again; for a watched order, the day the goods should arrive. */
+  nextActionAt: string | null;
+  /** When the case started to wait on "watch": the goods had left the supplier (D-061). */
+  watchSince: string | null;
 }
 
 export interface ApprovalState {
@@ -55,6 +61,8 @@ export interface ApprovalState {
   agentId: string | null;
   dueAt: string | null;
   recommended: string | null;
+  /** Waits in the decision box for the next batch to its decider (D-059). */
+  queued: boolean;
 }
 
 export interface DraftState {
@@ -125,6 +133,17 @@ export interface JurorState {
   tpr: number | null; // share of bad items it catches
   tnr: number | null; // share of good items it passes
   used: boolean;
+  /** Set when the pre-send checker's pass rate moved enough to wake the overseer; the text says why. */
+  alarm: string | null;
+}
+
+/** A rule learned from a decider's reply (D-056), a merge of one person's rules, or a lesson from a draft decision. */
+export interface RuleEvent {
+  kind: "added" | "removed" | "merged" | "guidance";
+  person: string; // a name or an address, as the event says it; "" for guidance
+  statement: string;
+  after: number | null; // for a merge: how many rules the person has after it
+  at: string;
 }
 
 /** The detectors' last run, from detector.ran. */
@@ -160,6 +179,8 @@ export interface WorldState {
   jury: Record<string, JurorState>; // evaluator name -> juror (live view: seeded from /api/evals/status)
   audit: AuditState;
   mailDesk: { passed: number; stopped: number };
+  /** What the company learned from the people who decide, in order (knowledge.updated). */
+  rulebook: RuleEvent[];
   feed: FeedItem[];
   lastId: number;
   lastTs: string | null; // time of the last event folded: "now" for a replay
@@ -197,6 +218,7 @@ export function emptyState(): WorldState {
     jury: {},
     audit: { runs: 0, findings: 0, newCases: 0, gone: 0, at: null },
     mailDesk: { passed: 0, stopped: 0 },
+    rulebook: [],
     feed: [],
     lastId: 0,
     lastTs: null,
@@ -531,6 +553,9 @@ export function reduce(s: WorldState, e: WorldEvent): WorldState {
         customerId: e.customer_id ?? null,
         subject: p.subject && typeof p.subject === "object" ? p.subject : null,
         deadlineAt: typeof p.deadline_at === "string" ? p.deadline_at : null,
+        waitingOn: null,
+        nextActionAt: null,
+        watchSince: null,
       };
       s = { ...s, cases: { ...s.cases, [c.id]: c } };
       const worth = c.amount != null ? ` (${money(c.amount, c.currency)})` : "";
@@ -541,9 +566,20 @@ export function reduce(s: WorldState, e: WorldEvent): WorldState {
       const status = typeof p.status === "string" ? p.status : c?.status || "open";
       const owner = typeof p.owner === "string" && p.owner ? p.owner : null;
       const deadline = typeof p.deadline_at === "string" ? p.deadline_at : p.deadline_at === null ? null : undefined;
-      const next: CaseState = c
-        ? { ...c, status, ownerId: owner ?? c.ownerId, deadlineAt: deadline === undefined ? c.deadlineAt : deadline }
-        : { id: p.case_id, title: `Case ${p.case_id}`, type: "", status, amount: null, currency: null, ownerId: owner ?? id, customerId: e.customer_id ?? null, subject: null, deadlineAt: deadline ?? null };
+      const waitingOn = typeof p.waiting_on === "string" ? p.waiting_on || null : p.waiting_on === null ? null : undefined;
+      const nextAt = typeof p.next_action_at === "string" ? p.next_action_at : p.next_action_at === null ? null : undefined;
+      const base: CaseState = c ?? { id: p.case_id, title: `Case ${p.case_id}`, type: "", status, amount: null, currency: null, ownerId: owner ?? id, customerId: e.customer_id ?? null, subject: null, deadlineAt: null, waitingOn: null, nextActionAt: null, watchSince: null };
+      const won = waitingOn === undefined ? base.waitingOn : waitingOn;
+      const watched = won === "watch" || status === "watch";
+      const next: CaseState = {
+        ...base,
+        status,
+        ownerId: owner ?? base.ownerId,
+        deadlineAt: deadline === undefined ? base.deadlineAt : deadline,
+        waitingOn: won,
+        nextActionAt: nextAt === undefined ? base.nextActionAt : nextAt,
+        watchSince: watched ? base.watchSince ?? e.ts : null,
+      };
       if (typeof p.case_id !== "number") return s;
       s = { ...s, cases: { ...s.cases, [next.id]: next } };
       if (owner && !p.status && c && c.ownerId !== owner)
@@ -560,6 +596,7 @@ export function reduce(s: WorldState, e: WorldEvent): WorldState {
         agentId: id,
         dueAt: typeof p.due_at === "string" ? p.due_at : null,
         recommended: typeof p.recommended === "string" ? p.recommended : null,
+        queued: p.queued === true && (p.thread_id === null || p.thread_id === undefined),
       };
       s = { ...s, approvals: { ...s.approvals, [a.id]: a } };
       return feed(s, e, "Asks", `${nameOf(s, id)} asks ${a.approver}: ${clip(a.question, 130)}`, "human");
@@ -613,7 +650,7 @@ export function reduce(s: WorldState, e: WorldEvent): WorldState {
       const prev = s.jury[name];
       const j: JurorState = {
         name, kind: "judge", mailDesk: prev?.mailDesk ?? false, version: String(p.version ?? prev?.version ?? ""),
-        calibrated: !!p.calibrated, tpr: num(p.tpr), tnr: num(p.tnr), used: !!p.calibrated,
+        calibrated: !!p.calibrated, tpr: num(p.tpr), tnr: num(p.tnr), used: !!p.calibrated, alarm: prev?.alarm ?? null,
       };
       s = { ...s, jury: { ...s.jury, [name]: j } };
       return feed(s, e, "Calibrated", `${jurorName(name)} ${j.version}: ${j.calibrated ? "now trusted" : "still in training"}, ${rates(j)}`, "ceo");
@@ -661,6 +698,24 @@ export function reduce(s: WorldState, e: WorldEvent): WorldState {
       s = withPlace(s, "archive");
       s = { ...s, dataDrops: s.dataDrops + 1 };
       return feed(s, e, "Synced", `New customer data arrived: ${n} file${n === 1 ? "" : "s"} changed`, "quiet");
+    }
+    case "decision.batch_sent": {
+      // the batch left the decision box: to its decider, or into the tray when it is held for the founder
+      const ids: unknown[] = Array.isArray(p.approval_ids) ? p.approval_ids : [];
+      if (!ids.length) return s;
+      const approvals = { ...s.approvals };
+      for (const x of ids) if (typeof x === "number" && approvals[x]) approvals[x] = { ...approvals[x], queued: false };
+      return { ...s, approvals };
+    }
+    case "knowledge.updated": {
+      const what = String(p.what ?? "");
+      let r: RuleEvent | null = null;
+      if (what === "standing_instruction" && typeof p.person === "string")
+        r = { kind: p.op === "removed" ? "removed" : "added", person: p.person, statement: String(p.statement ?? ""), after: null, at: e.ts };
+      else if (what === "standing_instructions_merged" && typeof p.person === "string")
+        r = { kind: "merged", person: p.person, statement: "", after: typeof p.after === "number" ? p.after : null, at: e.ts };
+      else if (what === "guidance") r = { kind: "guidance", person: "", statement: String(p.statement ?? ""), after: null, at: e.ts };
+      return r ? { ...s, rulebook: [...s.rulebook, r] } : s;
     }
     case "document.indexed": {
       const cid = e.customer_id ?? "";
@@ -764,6 +819,10 @@ export function seedCases(s: WorldState, rows: CaseRow[]): WorldState {
       id: r.id, title: r.title, type: r.type, status: r.status, amount: r.value_amount, currency: r.value_currency, ownerId: r.owner_agent_id,
       customerId: r.customer_id ?? null, subject: r.subject && typeof r.subject === "object" ? r.subject : null,
       deadlineAt: r.deadline_at ?? null,
+      // the list does not say who a case waits on: keep what the events said
+      waitingOn: s.cases[r.id]?.waitingOn ?? null,
+      nextActionAt: s.cases[r.id]?.nextActionAt ?? null,
+      watchSince: s.cases[r.id]?.watchSince ?? null,
     };
   return { ...s, cases };
 }
@@ -825,6 +884,7 @@ export function seedJury(s: WorldState, rows: EvaluatorRow[]): WorldState {
     jury[r.name] = {
       name: r.name, kind: judge ? "judge" : "code", mailDesk: /mail checker/.test(r.kind), version: String(r.version),
       calibrated: judge ? (c ? c.calibrated : null) : true, tpr: c?.tpr ?? null, tnr: c?.tnr ?? null, used: r.used,
+      alarm: typeof r.alarm === "string" && r.alarm ? r.alarm : null,
     };
   }
   return { ...s, jury };
@@ -835,7 +895,9 @@ export function seedApprovals(s: WorldState, rows: ApprovalRow[]): WorldState {
   for (const r of rows)
     if (r.status === "pending")
       approvals[r.id] = { id: r.id, caseId: r.case_id, approver: r.approver, question: r.question, agentId: r.requested_by,
-                         dueAt: r.due_at ?? null, recommended: r.recommended ?? null };
+                         dueAt: r.due_at ?? null, recommended: r.recommended ?? null,
+                         // the list says whether it still waits for its batch when it can; else trust the events
+                         queued: r.queued_at !== undefined ? r.queued_at !== null : s.approvals[r.id]?.queued ?? false };
   return { ...s, approvals };
 }
 

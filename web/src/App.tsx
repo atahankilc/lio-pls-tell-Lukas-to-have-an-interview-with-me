@@ -58,6 +58,8 @@ export function App() {
     let w: World | null = null;
     let dead = false;
     let peopleTimer = 0;
+    let vaultEvery = 0;
+    let unlisten: (() => void) | null = null;
     // the mat prints its numbers in our own face, so wait for it (briefly)
     const fonts = Promise.race([document.fonts.load('600 20px "Sofia Sans Condensed Variable"'), new Promise((r) => setTimeout(r, 1200))]);
     void fonts.then(() => {
@@ -71,10 +73,42 @@ export function App() {
       const people = () => void api.people().then((rows) => w?.setPeople(rows)).catch(() => undefined);
       people();
       peopleTimer = window.setInterval(people, 60_000);
+      // the vault: at risk, claimed and recovered, per currency, for every customer we serve (never converted)
+      const vault = () => {
+        const live = director.getSnapshot();
+        if (live.replay) return;
+        const cids = Object.values(live.state.places).filter((pl) => pl.kind === "customer").map((pl) => pl.id.slice("customer:".length));
+        if (!cids.length) return;
+        void Promise.all(cids.map((c) => api.outcomes(c).then((r) => r.now.money ?? null, () => null))).then((rows) => {
+          const sum = { at_risk: {} as Record<string, number>, claimed: {} as Record<string, number>, recovered: {} as Record<string, number>, cases: { at_risk: 0, claimed: 0, recovered: 0 } as Record<string, number> };
+          let any = false;
+          for (const m of rows) {
+            if (!m) continue;
+            any = true;
+            for (const k of ["at_risk", "claimed", "recovered"] as const) {
+              for (const [cur, v] of Object.entries(m[k] ?? {})) sum[k][cur] = (sum[k][cur] ?? 0) + v;
+              sum.cases[k] += m.cases?.[k] ?? 0;
+            }
+          }
+          if (any) w?.setVault(sum);
+        });
+      };
+      let vaultTimer = 0;
+      const soon = () => {
+        window.clearTimeout(vaultTimer);
+        vaultTimer = window.setTimeout(vault, 2500);
+      };
+      unlisten = director.onEvent((e) => {
+        if (e.type.startsWith("case.") || e.type === "place.discovered") soon();
+      });
+      soon();
+      vaultEvery = window.setInterval(vault, 120_000);
     });
     return () => {
       dead = true;
       window.clearInterval(peopleTimer);
+      window.clearInterval(vaultEvery);
+      unlisten?.();
       if (w) {
         director.detach(w);
         w.dispose();

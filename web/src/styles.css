@@ -3211,3 +3211,46 @@ a.chipbtn {
 .tag.site.opens:hover .site-sub {
   box-shadow: 0 0 0 1.5px var(--site, var(--ink)), 0 6px 16px -6px rgba(28, 27, 24, 0.4);
 }
+
+/* ---------- fixtures: the post office, rulebooks, vault, ships (world/fixtures.ts) ---------- */
+.fixture-sub.on {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 4px 8px 3px;
+  pointer-events: auto;
+}
+.fx-row {
+  font: 600 11.5px/1.3 var(--cond);
+  letter-spacing: 0.02em;
+  color: var(--ink-2);
+}
+.fx-row.hot {
+  color: var(--signal);
+  font-weight: 800;
+}
+.fx-row.risk::before,
+.fx-row.claimed::before,
+.fx-row.ok::before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 5px;
+  border-radius: 50%;
+  vertical-align: 1px;
+}
+.fx-row.risk::before { background: #f0532d; }
+.fx-row.claimed::before { background: #e9b213; }
+.fx-row.ok::before { background: #1f9d6b; }
+.tag.site.fixture.small .site-name {
+  font-size: 12px;
+}
+.tag.site.fixture .site-name {
+  font-size: 13px;
+}
+.tag.site.fixture.chip .site-name {
+  padding: 1px 6px 0;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+}
