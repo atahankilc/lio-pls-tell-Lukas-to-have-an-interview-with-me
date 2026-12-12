@@ -417,6 +417,9 @@ async def flush(only: tuple[str, str] | None = None) -> list[int]:
             continue
         if not isinstance(res, (list, tuple)):  # held: the mail waits for a person on the customer's side (D-054)
             _held(items, getattr(res, "id", None))
+            from app.core import events
+            events.emit("decision.batch_sent", customer_id=items[0].customer_id, approval_ids=[a.id for a in items],
+                        draft_id=getattr(res, "id", None), decider=items[0].decider_name, held=True)
             continue
         thread = res[0].id
         sent.append(thread)
@@ -430,6 +433,9 @@ async def flush(only: tuple[str, str] | None = None) -> list[int]:
                     c.next_action = f"Decision request #{a.id} to {a.decider_name} is in thread #{thread}" + (
                         f" as item {i}" if len(items) > 1 else "") + ": if no answer, follow up there"
                     c.next_action_at = min(a.due_at, follow) if a.due_at else follow
+        from app.core import events
+        events.emit("decision.batch_sent", customer_id=items[0].customer_id, approval_ids=[a.id for a in items],
+                    thread_id=thread, decider=items[0].decider_name, held=False)
         from app.runtime import messaging
         for i, a in enumerate(items, 1):
             item = f" as item {i} of {len(items)}" if len(items) > 1 else ""

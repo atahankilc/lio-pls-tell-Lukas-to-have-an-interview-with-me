@@ -51,7 +51,20 @@ def by_state(cases: list[Case]) -> dict:
             out["waiting"][c.waiting_on] += 1
         else:
             out["open"] += 1
+    out["steered"] = steered(cases)
     return out
+
+
+def steered(cases: list[Case]) -> dict:
+    """Closes after a person's hint are not the agents' own (D-063): counted apart, with the cases still open that
+    were hinted. A case closed before its first hint counts as the agents' own."""
+    from app.runtime import hints
+    first = hints.first_hints([c.id for c in cases])
+    real = [c for c in cases if c.stage == "closed" and c.resolution not in NOT_REAL]
+    after = [c for c in real if c.id in first and c.closed_at and c.closed_at >= first[c.id]]
+    return {"closed_alone": len(real) - len(after), "closed_after_hint": len(after),
+            "open_hinted": sum(1 for c in cases if c.stage != "closed" and c.id in first),
+            "hinted_case_ids": sorted(first)}
 
 
 def _hours(a, b) -> float | None:

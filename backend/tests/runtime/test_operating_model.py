@@ -153,13 +153,16 @@ async def test_enforced_resolution_needs_the_decision_and_our_notice(world):
                    summary="Contract price enforced; the supplier was told.")
     from app.runtime import money
     assert money.ledger([case(cid)])["claimed"] == {"EUR": 450.0}
-    assert "Our claim went out" in cases.case_card(cid)
+    assert "the supplier has not answered it (1 mail(s) from us" in cases.case_card(cid)
     sent = fake.sent[-1]
     fake.deliver(SUPPLIER, "Re: " + sent["subject"], "Agreed. We issue a credit note of EUR 450.00 for order 7.",
                  thread_id=sent["thread_id"], from_name="Sam Supplier")
     await service.poll_once()
     with session() as s:
         reply = s.scalars(select(MailMessage).where(MailMessage.direction == "in")).one()
+    card = cases.case_card(cid)  # their answer is in front of the owner, with what to do if it refuses
+    assert f"latest answer (mail #{reply.id}" in card and "credit note of EUR 450.00" in card
+    assert "refuses or disputes the claim" in card and "ask the decider now" in card
     await call("close_case", ctx(agent), case_id=cid, resolution="contract_price_enforced",
                summary="The supplier accepted the contract price and credits the difference.",
                evidence=[{"kind": "mail", "ref": str(reply.id), "quote": "credit note of EUR 450.00"}],

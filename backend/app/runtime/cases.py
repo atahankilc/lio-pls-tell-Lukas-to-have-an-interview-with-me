@@ -434,12 +434,24 @@ def case_card(case_id: int) -> str:
         from app.runtime import money
         notice = money.claim_notice(c)
         if notice:
-            lines.append(
-                f"Our claim went out (mail #{notice}); nothing has come back yet. This case closes on the supplier's own "
-                "evidence: their written acceptance, a credit note, or a corrected confirmation or invoice at our "
-                "figure, then close with recovered_amount. Follow up on the thread until they answer. If they refuse "
-                "or stay silent after two follow-ups, ask the decider to choose between escalating, accepting, or "
-                "keeping the claim (rights_reserved).")
+            reply, ours = money.claim_answer(c)
+            closes = ("This case closes on the supplier's own evidence: their written acceptance, a credit note, or a "
+                      "corrected confirmation or invoice at our figure, then close with recovered_amount.")
+            ask = ("ask the decider now with request_decision to choose between escalating, accepting, or keeping the "
+                   "claim (rights_reserved); do not follow up first")
+            if reply is None:
+                lines.append(
+                    f"Our claim went out (mail #{notice}); the supplier has not answered it ({ours} mail(s) from us "
+                    f"since the decision). {closes} Follow up on the thread; if they stay silent after two follow-ups, "
+                    f"{ask}.")
+            else:
+                text = " ".join((reply.text or "").split())[:400]
+                lines.append(
+                    f"Our claim went out (mail #{notice}). The supplier's latest answer (mail #{reply.id}, "
+                    f"{_when(reply.at)}): \"{text}\" {closes} Read their answer: if it refuses or disputes the claim "
+                    f"(they hold their price, deny the clause, will not credit), {ask}. If it accepts or promises a "
+                    "correction or credit, wait for that evidence until their date and close when it arrives. If it "
+                    "asks for something we can give, give it.")
     recovered = (c.closing_proof or {}).get("recovered") if c.stage == "closed" else None
     if recovered:
         lines.append(f"Recovered: {recovered.get('amount')} {recovered.get('currency') or ''} "

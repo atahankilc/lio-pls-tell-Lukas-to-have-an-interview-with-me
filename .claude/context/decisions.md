@@ -648,3 +648,18 @@ case waiting on a supplier, with the supplier's date in its words in wait_reason
 `CASE_SUPPLIER_DATE_MAX_DAYS` (default 4); the supplier's reply still wakes the owner at once. Waits on people at
 the customer, on data, or without a stated date keep the short cap. Replaces the supplier part of D-045's "never a
 long sit".
+
+## D-063: Hand-steered cases are told apart; we stop leaving case hints
+
+User, Sat 12 Dec ~21:20 ("evet, etiketle ve not bırakmayı bırakalım"), after asking whether we treat our own
+interventions as human-in-the-loop. Tonight's case hints (#5, 7, 13, 23, 25, 26, 28, 56, 58, 65, 67) steered single
+cases by hand; a result after one is not the agents' own. From now on the team leaves no case hints: when something
+goes wrong, the cause becomes a general rule in code. The hint channel stays in the product (a customer person or
+founder may use it), but its effect is visible: turns on a hinted case carry the Langfuse tag `founder-hint` and
+`hinted_cases` metadata (`runtime/hints.py`), past hinted turns get a `founder_hint` score, and the plan's
+`by_state.steered` counts closes after a hint apart from closes the agents reached alone.
+
+Same commit, approved by the user via "Uygulamada kalan işler": a supplier's answer to our claim is quoted on the
+case card; a refusal or dispute goes to the decider at once (escalate / accept / rights_reserved) instead of after
+two follow-ups. For the world view: `decision.batch_sent` (approval_ids, thread or held draft) and
+GET /api/approvals now gives `queued_at` and `thread_id`.

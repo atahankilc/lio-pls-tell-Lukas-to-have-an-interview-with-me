@@ -53,6 +53,22 @@ def claim_notice(c: Case, types: set[str] | None = None) -> int | None:
     return cases._notice_after(c, d.decided_at)
 
 
+def claim_answer(c: Case) -> tuple[object | None, int]:
+    """Since the decider chose to claim: the supplier's latest real reply on a thread of this case (not an
+    automatic reply), and how many mails we sent them. The owner reads the reply; code does not judge it."""
+    from app.mail.models import MailMessage, MailThread
+    with session() as s:
+        d = s.scalars(select(Approval).where(Approval.case_id == c.id, Approval.status == "decided")
+                      .order_by(Approval.id.desc())).first()
+        if d is None or d.decided_at is None:
+            return None, 0
+        q = (select(MailMessage).join(MailThread, MailThread.id == MailMessage.thread_id)
+             .where(MailThread.case_id == c.id, MailThread.kind == "supplier", MailMessage.at >= d.decided_at))
+        mails = list(s.scalars(q.order_by(MailMessage.at)))
+    theirs = [m for m in mails if m.direction == "in" and not m.auto_reply]
+    return (theirs[-1] if theirs else None), sum(1 for m in mails if m.direction == "out")
+
+
 def recovered_of(c: Case) -> dict | None:
     r = (c.closing_proof or {}).get("recovered") if c.stage == "closed" else None
     return r if isinstance(r, dict) and r.get("amount") else None

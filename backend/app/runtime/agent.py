@@ -277,11 +277,15 @@ def _briefing(customer_id: str | None, case_ids: list[int]) -> tuple[str, dict]:
 
 
 @contextlib.contextmanager
-def _turn_trace(a: Agent, trigger: str, case_id: int | None, thread_id: str | None):
-    """Open the per-turn Langfuse trace if tracing is available; otherwise a no-op."""
+def _turn_trace(a: Agent, trigger: str, case_id: int | None, thread_id: str | None, case_ids: list[int] | None = None):
+    """Open the per-turn Langfuse trace if tracing is available; otherwise a no-op. A turn on a case a person hinted
+    carries the `founder-hint` tag (D-063)."""
     try:
-        from app.runtime import tracing
-        cm = tracing.agent_turn_trace(a, trigger, case_id, thread_id)
+        from app.runtime import hints, tracing
+        steered = hints.hinted([c for c in [case_id, *(case_ids or [])] if c])
+        cm = tracing.agent_turn_trace(a, trigger, case_id, thread_id,
+                                      extra_tags=[hints.TAG] if steered else None,
+                                      extra_metadata={"hinted_cases": steered} if steered else None)
     except Exception:  # tracing must never break work
         log.debug("tracing unavailable", exc_info=True)
         yield None
@@ -393,7 +397,7 @@ async def run_turn(agent_id: str, trigger: str = "wake", *, messages: list[Messa
         events.set_agent_state(agent_id, activity="Thinking")
 
     try:
-        with _turn_trace(a, "experiment" if dry_run else trigger, case_id, thread_id) as tr:
+        with _turn_trace(a, "experiment" if dry_run else trigger, case_id, thread_id, due_case_ids) as tr:
             if tr is not None:
                 res.trace_id = getattr(tr, "trace_id", None)
                 trace_url = getattr(tr, "url", None)

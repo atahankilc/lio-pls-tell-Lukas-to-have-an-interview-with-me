@@ -213,6 +213,8 @@ def agent_turn_trace(
     model: str | None = None,
     customer_id: str | None = None,
     input: Any = None,
+    extra_tags: list[str] | None = None,
+    extra_metadata: dict | None = None,
 ) -> Iterator[Observation]:
     """Open the trace for one agent turn. Everything inside nests under it.
 
@@ -246,6 +248,7 @@ def agent_turn_trace(
         tags.append(f"v{version}")
     if customer_id:
         tags.append(f"customer:{customer_id}")
+    tags += list(extra_tags or [])
 
     attributes: dict[str, Any] = {
         "trace_name": "agent-turn",
@@ -260,6 +263,7 @@ def agent_turn_trace(
                 "model": model,
                 "trigger": trigger,
                 "case_id": case_id,
+                **(extra_metadata or {}),
             }
         ),
     }

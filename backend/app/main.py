@@ -179,7 +179,9 @@ def list_approvals(status: str | None = "pending"):
                  "approver": a.decider_name or a.approver, "question": a.topic or a.question, "status": a.status,
                  "answer": a.answer, "recommended": a.recommended or None,
                  "due_at": a.due_at.isoformat() if a.due_at else None,
-                 "created_at": a.created_at.isoformat()} for a in s.scalars(q)]
+                 "created_at": a.created_at.isoformat(),
+                 "queued_at": a.queued_at.isoformat() if a.queued_at else None,
+                 "thread_id": a.mail_thread_id} for a in s.scalars(q)]
 
 
 @app.get("/api/world")
