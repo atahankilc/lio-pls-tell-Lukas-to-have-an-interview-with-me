@@ -224,3 +224,24 @@ def test_existing_account_lead_follows_the_role_template(clean_db):
     with session() as s:
         assert "spawn_workers" in s.get(Agent, "lead-testco").tools
 
+
+
+def test_a_closed_case_found_again_reopens_unless_it_was_a_duplicate(clean_db):
+    from app.core.db import session
+    from app.core.models import Case, Customer
+    from app.detect import detectors
+    with session() as s:
+        s.add(Customer(id="t", name="T", workspace_path="/nowhere"))
+        done = Case(customer_id="t", type="short_receipt", title="a", stage="closed", status="resolved",
+                    resolution="credited", value_amount=10.0, detector_key="k1")
+        dup = Case(customer_id="t", type="short_receipt", title="b", stage="closed", status="dropped",
+                   resolution="duplicate", value_amount=10.0, detector_key="k2")
+        s.add_all([done, dup])
+        s.flush()
+        ids = done.id, dup.id
+    f = {"detector": "d", "amount": 20.0, "summary": "larger"}
+    assert detectors._update(ids[0], f) == "updated"
+    assert detectors._update(ids[1], f) == "unchanged"
+    with session() as s:
+        c = s.get(Case, ids[0])
+        assert (c.stage, c.resolution, c.closed_at) == ("detected", "", None)

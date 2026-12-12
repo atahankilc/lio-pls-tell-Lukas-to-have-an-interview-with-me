@@ -237,9 +237,9 @@ def _update(case_id: int, f: dict) -> str:
         if abs(amount - old) < 0.01 and GONE_NOTE not in (c.wait_reason or ""):
             return "unchanged"
         if c.status in ("resolved", "dropped"):
-            if amount <= old:
+            if amount <= old or c.resolution == "duplicate":  # a duplicate lives on in the case it duplicates
                 return "unchanged"
-            c.stage, c.resolution, c.closed_at = "detected", None, None
+            c.stage, c.resolution, c.closed_at = "detected", "", None
             c.next_action, c.next_action_at = "The detector found this again with a larger amount; review it", now()
         c.value_amount = amount
         c.evidence = list(c.evidence or []) + [{"source": f"detector:{f['detector']}", "quote": f.get("summary") or "",
