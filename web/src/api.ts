@@ -52,14 +52,48 @@ export interface CaseRow {
 }
 
 /** One evaluator and its latest calibration, from GET /api/evals/status. */
+/** One source of labels in a calibration: how the judge did on the items that source labelled. */
+export interface LabelerRates {
+  tpr: number | null;
+  tnr: number | null;
+  tpr_low?: number | null;
+  tnr_low?: number | null;
+  n_fail: number;
+  n_pass: number;
+}
+
 export interface EvaluatorRow {
   name: string;
   kind: string; // "code", "judge", "judge (pre-send mail checker)"
   version: number | string;
   active: boolean;
   used: boolean;
-  calibration: { calibrated: boolean; tpr: number | null; tnr: number | null; n_fail: number; n_pass: number; at: string } | null;
+  calibration: ({ calibrated: boolean; tpr: number | null; tnr: number | null; n_fail: number; n_pass: number; at: string;
+    tpr_low?: number | null; tnr_low?: number | null; split?: string; by_labeler?: Record<string, LabelerRates> }) | null;
   alarm?: string | null;
+  pass_rates?: Record<string, { judge_pass_rate: number | null; threads_answered_rate: number | null }>;
+}
+
+/** GET /api/evals/status in full: every evaluator, the bar a judge must clear, and the gold sets behind it. */
+export interface EvalStatus {
+  evaluators: EvaluatorRow[];
+  bar: { tpr: number; tnr: number; min_per_label: number };
+  gold?: Record<string, { items: number; unlabelled: number; by_label: Record<string, number> }>;
+  reported_split?: string;
+  labels_note?: string;
+}
+
+/** GET /api/management/evaluators: what each evaluator checks, and how it scored lately. */
+export interface EvaluatorInfo {
+  name: string;
+  kind: string;
+  description: string;
+  applies_to: string;
+  active: boolean;
+  version: number;
+  prompt: string;
+  created_at: string;
+  recent: { mean: number; n: number; version: number; used: boolean } | null;
 }
 
 /** The outcome funnel of one customer, from GET /api/evals/outcomes. */
@@ -573,7 +607,8 @@ export const api = {
   knowledgeCoverage: (customerId: string) =>
     get<KnowledgeCoverage>(`/api/knowledge/${encodeURIComponent(customerId)}/coverage`),
   coverage: (customerId: string) => get<Coverage>(`/api/workspace/${encodeURIComponent(customerId)}/coverage`),
-  evalStatus: () => get<{ evaluators: EvaluatorRow[]; bar: { tpr: number; tnr: number; min_per_label: number } }>("/api/evals/status"),
+  evalStatus: (signal?: AbortSignal) => get<EvalStatus>("/api/evals/status", signal),
+  evaluators: (signal?: AbortSignal) => get<EvaluatorInfo[]>("/api/management/evaluators", signal),
   outcomes: (customerId: string) => get<{ now: Funnel }>(`/api/evals/outcomes?customer_id=${encodeURIComponent(customerId)}`),
   caseFlow: (id: number, signal?: AbortSignal) => get<CaseFlow>(`/api/runtime/cases/${id}/flow`, signal),
   caseTimeline: (id: number) => get<CaseTimeline>(`/api/runtime/cases/${id}/timeline`),

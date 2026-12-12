@@ -6,15 +6,16 @@
    about particular agents, suppliers or customers. */
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import type { PersonRow, WorldEvent } from "../api";
 import { iconSvg } from "../icons";
-import { FIXED_KINDS, caseFamily, isLiveObjective, isOpen, isShortage, jurorName, mailAgent, money, objectiveOf, outIn, placeOfCase, rates, shortages, tierRank, toolFamily, type AgentState, type JurorState, type WorldState } from "../state";
+import { FIXED_KINDS, caseFamily, doesOf, isLiveObjective, isOpen, isShortage, jurorName, mailAgent, money, objectiveOf, outIn, placeOfCase, rates, shortages, tierRank, toolFamily, type AgentState, type JurorState, type WorldState } from "../state";
 import { BEAT_COLOR, type Beat } from "../ui/caseStory";
 import { BODY_R, Character, type Waypoint } from "./character";
 import { C, Spring, clamp, easeInOut, easeOut, lerp, matte, overshoot } from "./kit";
-import { BENCH_SKY, HUB, POST_DOOR, ROAD_ROUTE, VERA, WORLD_END_Z, buildJunction, buildSite, roadSlot, routeBetween, shade, skySlot, tint, type Site } from "./places";
+import { BENCH_SKY, HUB, POST_DOOR, ROAD_ROUTE, VERA, WORLD_END_Z, SUITE_RECT, buildJunction, buildSite, buildSuite, roadSlot, routeBetween, setRoad, shade, skySlot, tint, type LeisureKind, type Rect, type Site } from "./places";
 
-export type WorldTarget = { kind: "agent"; id: string } | { kind: "mail"; threadId?: number } | { kind: "cases"; caseId?: number } | { kind: "story"; caseId: number };
+export type WorldTarget = { kind: "agent"; id: string } | { kind: "jury" } | { kind: "mail"; threadId?: number } | { kind: "cases"; caseId?: number } | { kind: "story"; caseId: number };
 
 /** What the world needs to draw one case's story. */
 export interface StoryView {
@@ -60,6 +61,7 @@ interface Tag {
   queue?: Say[];
   sx?: number; // last screen position
   sy?: number;
+  lift?: number; // px the label is raised to clear a neighbour's
 }
 
 interface SiteTag extends Tag {
@@ -95,6 +97,7 @@ interface AgentTag extends Tag {
   obj: HTMLDivElement;
   name: HTMLElement;
   title: HTMLDivElement;
+  does: HTMLDivElement;
   swatch: HTMLElement;
   bubbleUntil: number;
 }
@@ -104,7 +107,6 @@ const TIER_SIZE: Record<string, number> = { junior: 0.84, mid: 1, senior: 1.15 }
 const SKY = 0xf4f3ef;
 /** Characters are drawn larger than the body radius the rest of the code reasons with. */
 const SCALE = 1.5;
-const JUDGE_MAT = new THREE.MeshStandardMaterial({ color: 0x7a2440, roughness: 0.75, transparent: true });
 
 /** Dress a person by what their title says (generic words, not names). */
 const ROLE_LOOK: [RegExp, string][] = [
@@ -162,7 +164,6 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, parent?:
   return e;
 }
 
-const INTAKE_ID = "intake";
 /* Stand-ins: parts of the company that are code, not agents, drawn as figures so the viewer sees who does what.
    Their ids start with "~" so they can never be taken for an agent. */
 const AUDITOR_ID = "~auditor";
@@ -230,7 +231,7 @@ export class World {
   /** The overseer's gaze moves from agent to agent. */
   private gaze = { at: 0, next: 0 };
   /** The customer's and the suppliers' people. Not agents: they are shown, never selected. */
-  private people = new Map<string, { ch: Character; row: PersonRow; tag: HTMLDivElement }>();
+  private people = new Map<string, { ch: Character; row: PersonRow; tag: HTMLDivElement; leisure?: { kind: LeisureKind; y: number; next: number }; home?: boolean }>();
   private peopleRows: PersonRow[] = [];
   private peopleKey = "";
   private card: HTMLDivElement | null = null;
@@ -252,7 +253,7 @@ export class World {
     this.tip = el("div", "case-tip", host);
     // what the blocks round each company mean
     const legend = el("div", "case-legend", host);
-    el("b", "", legend).textContent = "Open cases round each company";
+    el("b", "", legend).textContent = "Open cases in front of each company";
     for (const f of ["supply", "money", "quality", "contract", "other"]) {
       const row = el("span", "", legend);
       el("i", "", row).style.background = `#${new THREE.Color(FAMILY_COLOR[f]).getHexString()}`;
@@ -277,8 +278,9 @@ export class World {
 
     this.buildGround();
     this.scene.add(buildJunction());
+    this.scene.add(buildSuite()); // the overseer's own office
 
-    this.camDir.setFromSphericalCoords(1, THREE.MathUtils.degToRad(60), 0);
+    this.camDir.setFromSphericalCoords(1, THREE.MathUtils.degToRad(43), 0);
     this.camera.position.copy(this.goal.target).addScaledVector(this.camDir, this.goal.dist);
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.target.copy(this.goal.target);
@@ -314,7 +316,7 @@ export class World {
     ground.receiveShadow = true;
     this.scene.add(ground);
     const tex = mistTexture();
-    // low, wide banks: they veil the far ground and the overseer's base, not her face
+    // low, wide banks: they veil the far ground
     for (let i = 0; i < 26; i++) {
       const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, color: SKY, transparent: true, opacity: 0.6, depthWrite: false, fog: false }));
       const sc = 26 + ((i * 37) % 22);
@@ -323,15 +325,6 @@ export class World {
       sp.renderOrder = 2;
       this.scene.add(sp);
       this.mists.push({ s: sp, v: 0.6 + ((i * 17) % 10) / 10, base: 0.5 + ((i * 11) % 5) / 12, ph: i * 1.7 });
-    }
-    // a thin bank drawn after her, over her base only, where the ground cuts her
-    for (let i = 0; i < 10; i++) {
-      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, color: SKY, transparent: true, opacity: 0.7, depthWrite: false, fog: false }));
-      sp.scale.set(30 + (i % 3) * 8, 4.5, 1);
-      sp.position.set(VERA.at.x - 37 + i * 8, 0.6, VERA.at.z + 2);
-      sp.renderOrder = 20;
-      this.scene.add(sp);
-      this.mists.push({ s: sp, v: 0.4, base: 0.6, ph: i * 2.3 });
     }
   }
 
@@ -368,6 +361,13 @@ export class World {
       const name = el("div", "site-name", stack);
       name.textContent = p.name;
       const sub = el("div", "site-sub", stack);
+      if (p.kind === "jury") {
+        tagEl.classList.add("opens");
+        tagEl.title = "Open the jury";
+        const open = () => this.hooks.onOpen?.({ kind: "jury" });
+        name.addEventListener("click", open);
+        sub.addEventListener("click", open);
+      }
       const tag: SiteTag = { el: tagEl, anchor: (out) => out.copy(site.labelAt), stamps, depthBias: -1000, bubble, bubbleUntil: 0, queue: [], sub, badge, radar };
       this.wireBubble(tag);
       this.siteTags.set(p.id, tag);
@@ -386,11 +386,12 @@ export class World {
     }
   }
 
-  /** The colour lives on the ground: a soft patch under each company in its own colour, and a wider tint
-   *  under each side of the triangle (us, the customer, its suppliers) with its name written on the ground. */
+  /** The ground carries only the names of the three sides (us, the customer, its suppliers), written along the front
+   *  of each; the companies' colours are on their own floors and walls. */
   private paintGround() {
     const sites = [...this.sites.values()].filter((s) => s.leaving < 0 && s.kind !== "jury");
-    const key = sites.map((s) => `${s.id}:${s.centre.x}:${s.centre.z}:${s.radius}`).join("|");
+    const rectOf = (s: Site): Rect => s.rect ?? { x0: s.centre.x - s.radius, x1: s.centre.x + s.radius, z0: s.centre.z - s.radius, z1: s.centre.z + s.radius };
+    const key = sites.map((s) => { const r = rectOf(s); return `${s.id}:${r.x0}:${r.x1}:${r.z0}:${r.z1}`; }).join("|");
     if (key === this.paintKey) return;
     this.paintKey = key;
     const X0 = -70, X1 = 70, Z0 = -45, Z1 = 60, PX = 12;
@@ -409,24 +410,11 @@ export class World {
       const list = sites.filter((s) => side.kinds.includes(s.kind));
       if (!list.length) continue;
       const color = side.color ?? list[0].color;
-      // one opaque union of wide circles, laid down at low alpha so overlaps do not darken
-      const zone = document.createElement("canvas");
-      zone.width = cv.width;
-      zone.height = cv.height;
-      const z = zone.getContext("2d")!;
-      z.filter = `blur(${3 * PX}px)`;
-      z.fillStyle = color;
-      for (const s of list) {
-        const [x, y] = at(s.centre.x, s.centre.z);
-        z.beginPath();
-        z.arc(x, y, (s.radius + 5) * PX, 0, Math.PI * 2);
-        z.fill();
-      }
-      g.globalAlpha = 0.26;
-      g.drawImage(zone, 0, 0);
       // its name, written along the front edge of the zone
-      const front = Math.max(...list.map((s) => s.centre.z + s.radius)) + 3.2;
-      const mid = list.reduce((a, s) => a + s.centre.x, 0) / list.length;
+      const rects = list.map(rectOf);
+      if (side.kinds.includes("hq")) rects.push(SUITE_RECT); // the overseer's office is a room of our building
+      const front = Math.max(...rects.map((r) => r.z1)) + 3.4;
+      const mid = (Math.min(...rects.map((r) => r.x0)) + Math.max(...rects.map((r) => r.x1))) / 2;
       g.globalAlpha = 0.55;
       g.fillStyle = `#${shade(color, 0.35).getHexString()}`;
       g.font = `800 ${2.2 * PX}px "Sofia Sans Condensed Variable", "Sofia Sans Condensed", sans-serif`;
@@ -436,16 +424,6 @@ export class World {
       const [tx, ty] = at(mid, front);
       this.zoneLabels.push(new THREE.Vector3(mid - 7, 0, front + 1), new THREE.Vector3(mid + 7, 0, front + 1));
       g.fillText(side.name.toUpperCase(), tx, ty);
-    }
-    // each company's own patch, a little wider than its floor
-    g.filter = `blur(${0.6 * PX}px)`;
-    for (const s of sites) {
-      const [x, y] = at(s.centre.x, s.centre.z);
-      g.globalAlpha = 0.55;
-      g.fillStyle = s.color;
-      g.beginPath();
-      g.arc(x, y, (s.radius + 1.4) * PX, 0, Math.PI * 2);
-      g.fill();
     }
     const tex = new THREE.CanvasTexture(cv);
     tex.colorSpace = THREE.SRGBColorSpace;
@@ -565,28 +543,9 @@ export class World {
     return id.startsWith(JUROR("")) && state.jury[id.slice(JUROR("").length)]?.kind === "judge";
   }
 
-  /** What only some figures wear: the overseer's dark body, the judges' robes. */
-  private dress(ch: Character, a: AgentState, state: WorldState) {
-    if (a.role === "overseer") {
-      ch.root.rotation.x = VERA.tilt; // stands behind the horizon, tipped back so her face turns to the world
-      ch.root.traverse((o) => {
-        const m = o as THREE.Mesh;
-        if (!m.isMesh || m.userData.vera) return;
-        m.userData.vera = true;
-        m.castShadow = m.receiveShadow = false;
-        m.renderOrder = 10; // drawn after the mist, so the mist never veils her face
-        const mat = (m.material as THREE.Material).clone();
-        mat.transparent = true;
-        m.material = mat;
-      });
-      // flat black, untouched by light: no shading, no highlight, no shadow on her
-      if (!(ch.bodyMesh.material as THREE.Material).userData.vera) {
-        const body = new THREE.MeshBasicMaterial({ color: 0x0b0b0c, transparent: true });
-        body.userData.vera = true;
-        ch.bodyMesh.material = body;
-        ch.setEyes(new THREE.MeshBasicMaterial({ color: 0xf6f4ee, transparent: true }));
-      }
-    } else if (a.role === "juror") {
+  /** Jurors sit on the bench above the horizon: drawn after the mist. Judges are told apart by their hats. */
+  private dress(ch: Character, a: AgentState) {
+    if (a.role === "juror") {
       // up on the bench above the horizon: drawn after the mist, like the bench itself
       ch.grounded = true;
       ch.root.traverse((o) => {
@@ -600,8 +559,7 @@ export class World {
           m.material = mat;
         }
       });
-      if (this.isJudge(a.id, state)) ch.bodyMesh.material = JUDGE_MAT;
-      else if (!(ch.bodyMesh.material as THREE.Material).userData.sky) {
+      if (!(ch.bodyMesh.material as THREE.Material).userData.sky) {
         const body = (ch.bodyMesh.material as THREE.Material).clone();
         body.transparent = true;
         body.userData.sky = true;
@@ -613,7 +571,7 @@ export class World {
   private addChar(a: AgentState, state: WorldState): Character {
     const ch = new Character(a.id, this.sizeOf(a, state));
     ch.setLook(a.role, a.accessory, a.color);
-    this.dress(ch, a, state);
+    this.dress(ch, a);
     if (a.role === "overseer") this.overseerId = a.id;
     this.chars.set(a.id, ch);
     this.scene.add(ch.root);
@@ -623,18 +581,21 @@ export class World {
     const stack = el("div", "tag-stack", tagEl);
     const stamps = el("div", "stamps", stack);
     const bubble = el("div", "bubble", stack);
-    const act = el("div", "act", stack);
-    const actIco = el("span", "act-ico", act);
-    const actText = el("span", "act-text", act);
-    const obj = el("div", "obj", stack);
-    const nameRow = el("div", "name", stack);
+    // one card: who (name, rank), what they are for, then what they are doing now and for which case
+    const card = el("div", "card", stack);
+    const nameRow = el("div", "name", card);
     const swatch = el("i", "swatch", nameRow);
     const name = el("b", "", nameRow);
     const pips = el("span", "pips", nameRow);
     for (let i = 0; i < 3; i++) el("i", "", pips);
     el("em", "alert", nameRow).textContent = "!";
-    const title = el("div", "title", stack);
-    const tag: AgentTag = { el: tagEl, anchor: (out) => ch.top(out), stamps, bubble, act, actIco, actText, obj, name, title, swatch, bubbleUntil: 0, depthBias: 0, queue: [] };
+    const does = el("div", "does", card);
+    const title = el("div", "title", card);
+    const act = el("div", "act", card);
+    const actIco = el("span", "act-ico", act);
+    const actText = el("span", "act-text", act);
+    const obj = el("div", "obj", card);
+    const tag: AgentTag = { el: tagEl, anchor: (out) => ch.top(out), stamps, bubble, act, actIco, actText, obj, name, title, does, swatch, bubbleUntil: 0, depthBias: 0, queue: [] };
     this.wireBubble(tag);
     this.tags.set(a.id, tag);
     this.syncTag(a, state);
@@ -648,6 +609,9 @@ export class World {
     if (tag.name.textContent !== a.name) tag.name.textContent = a.name;
     const title = [a.title, a.tier].filter(Boolean).join(" · ");
     if (tag.title.textContent !== title) tag.title.textContent = title;
+    const does = doesOf(a, state);
+    if (tag.does.textContent !== does) tag.does.textContent = does;
+    tag.does.classList.toggle("on", !!does && does !== a.title);
     tag.el.dataset.tier = a.tier;
     tag.swatch.style.background = ch.look.color;
     const line = a.activity || "";
@@ -675,84 +639,7 @@ export class World {
     ch.thinking = a.role === "overseer" ? false : a.thinking; // her thinking shows on her tag, not as dots over the sky
     ch.sizeTo = this.sizeOf(a, state);
     ch.setLook(a.role, a.accessory, a.color);
-    this.dress(ch, a, state);
-  }
-
-  /* ---------- intake (D-031): reading the customer's files, shown as its own ball in the data room ---------- */
-
-  /** Not an agent: a stand-in built from the ingestion progress, for drawing only. A colleague with a
-   *  name and a title (from the backend); when there is nothing to read they wander off (D-031). */
-  private intakeOf(state: WorldState): AgentState | null {
-    const all = Object.values(state.intake).filter((i) => i.indexed + i.pending + i.failed > 0);
-    if (!all.length) return null;
-    const pending = all.reduce((n, i) => n + i.pending, 0);
-    const read = all.reduce((n, i) => n + i.indexed, 0);
-    const total = read + pending + all.reduce((n, i) => n + i.failed, 0);
-    const last = all.map((i) => i.last).filter(Boolean).sort((a, b) => (a!.at < b!.at ? 1 : -1))[0];
-    const file = last?.path.split("/").pop() ?? "";
-    const who = all[0].clerk ?? { name: "Intake", title: "Document Controller" };
-    const idle = pending === 0 ? this.intakeIdle : null;
-    return {
-      id: INTAKE_ID, name: who.name, title: `${who.title} · ${read}/${total} files read`, role: "intake", tier: "junior",
-      model: null, managerId: null, accessory: "visor", color: "#7d8a99", version: 1,
-      location: idle?.place ?? "archive",
-      activity: pending ? (file ? `Reading ${file}` : "Reading the customer's files") : (idle?.activity ?? "All files read"),
-      thinking: pending > 0, tool: pending ? "read_document" : null, hiredBy: "", costUsd: 0, turns: 0, traceUrl: null,
-    };
-  }
-
-  private intakeIdle: { place: string; activity: string } | null = null;
-  private intakeStrolling = false;
-  private lastState: WorldState | null = null;
-
-  /** Somewhere to be while there is nothing to read: coffee at HQ, a look at a supplier or the plant. */
-  private intakeStroll() {
-    const state = this.lastState;
-    if (!state) return (this.intakeStrolling = false);
-    const pending = Object.values(state.intake).reduce((n, i) => n + i.pending, 0);
-    if (pending > 0 || !this.chars.has(INTAKE_ID)) {
-      this.intakeStrolling = false;
-      return;
-    }
-    const places = Object.values(state.places);
-    const pick = <T,>(xs: T[]): T | undefined => xs[Math.floor(Math.random() * xs.length)];
-    const supplier = pick(places.filter((p) => p.kind === "supplier"));
-    const customer = pick(places.filter((p) => p.kind === "customer"));
-    const options: { place: string; activity: string }[] = [
-      { place: "hq", activity: "Getting a coffee" },
-      { place: "hq", activity: "Chatting with whoever is around" },
-      { place: "archive", activity: "Tidying the shelves" },
-      { place: "archive", activity: "Leafing through old files" },
-    ];
-    if (supplier) options.push({ place: supplier.id, activity: `Watching the trucks at ${supplier.name}` });
-    if (customer) options.push({ place: customer.id, activity: `Walking around ${customer.name}'s plant` });
-    const next = pick(options.filter((o) => o.activity !== this.intakeIdle?.activity)) ?? options[0];
-    this.intakeIdle = next;
-    this.send(INTAKE_ID, next.place);
-    const a = this.intakeOf(state);
-    if (a) this.syncTag(a, state);
-    this.after(35 + Math.random() * 40, () => this.intakeStroll());
-  }
-
-  private syncIntake(state: WorldState) {
-    this.lastState = state;
-    const a = this.intakeOf(state);
-    if (!a) {
-      if (this.chars.has(INTAKE_ID)) this.removeChar(INTAKE_ID, "fade");
-      return;
-    }
-    if (!this.chars.has(INTAKE_ID)) this.addChar(a, state).appear(true);
-    else this.syncTag(a, state);
-    const pending = Object.values(state.intake).reduce((n, i) => n + i.pending, 0);
-    if (pending > 0 && this.intakeIdle) {
-      // new files: back to the archive
-      this.intakeIdle = null;
-      this.send(INTAKE_ID, "archive");
-      this.syncTag(this.intakeOf(state)!, state);
-    } else if (pending === 0 && !this.intakeStrolling) {
-      this.intakeStrolling = true;
-      this.after(20 + Math.random() * 20, () => this.intakeStroll());
-    }
+    this.dress(ch, a);
   }
 
   /* ---------- stand-ins: the auditor, the mail desk, the jury ---------- */
@@ -763,14 +650,14 @@ export class World {
     const a = state.audit;
     const hasData = a.runs > 0 || Object.values(state.intake).some((i) => i.indexed > 0);
     if (hasData)
-      out.push(standIn(AUDITOR_ID, "Auditor", a.runs ? `Data checks · last run: ${a.findings} findings` : "Data checks · run on every sync",
+      out.push(standIn(AUDITOR_ID, "Auditor", a.runs ? `Last run: ${a.findings} findings` : "Runs on every sync",
         "auditor", "monocle", "#c9a227", "archive"));
     const checker = Object.values(state.jury).find((j) => j.mailDesk);
     const d = state.mailDesk;
     if (checker || d.passed + d.stopped > 0) {
-      const how = checker ? ` · ${checker.version} · ${checker.calibrated ? "trusted" : "in training"}` : "";
+      const how = checker ? `${checker.version} · ${checker.calibrated ? "trusted" : "in training"}` : "Code checks only";
       const tally = d.passed + d.stopped ? `${d.passed} passed · ${d.stopped} sent back` : "";
-      out.push(standIn(MAILDESK_ID, "Mail desk", `Reads every request before it leaves${how}`, "mail desk", "visor", "#e4572e", "post", tally));
+      out.push(standIn(MAILDESK_ID, "Mail desk", how, "mail desk", "visor", "#e4572e", "post", tally));
     }
     const jurors = Object.values(state.jury).sort((x, y) => (x.kind === y.kind ? x.name.localeCompare(y.name) : x.kind === "judge" ? -1 : 1));
     for (const j of jurors) out.push(this.jurorOf(j));
@@ -1137,18 +1024,6 @@ export class World {
         this.after(1.4, () => this.removeChar(wid, "fade"));
         break;
       }
-      case "document.indexed": {
-        const ch = this.chars.get(INTAKE_ID);
-        if (!ch) break;
-        if (this.intakeIdle) {
-          this.intakeIdle = null;
-          this.send(INTAKE_ID, "archive");
-        }
-        ch.talk(0.5);
-        if (Number(p.unverified) > 0) this.stamp(INTAKE_ID, `${p.unverified} record${Number(p.unverified) > 1 ? "s" : ""} not in the source`, "signal", 3.2);
-        else if (p.via === "vision") this.stamp(INTAKE_ID, "Scan read", "plain", 2.2);
-        break;
-      }
       case "approval.decided":
         if (id) this.stamp(id, String(p.status || "decided"), p.status === "approved" ? "good" : "signal", 3.6);
         break;
@@ -1201,46 +1076,14 @@ export class World {
         if (after.places[p.place] && !before.places[p.place]) this.siteStamp(p.place, "Found", "plain", 3);
         break;
     }
-    // the camera looks at what matters
-    switch (e.type) {
-      case "case.opened": {
-        const c = after.cases[p.case_id];
-        const plant = c?.customerId ? `customer:${c.customerId}` : null;
-        if (c && isShortage(c.type) && plant && this.sites.has(plant)) {
-          // a part is going to run out: the plant it would stop says so, and the camera goes there
-          const s = shortages(after, c.customerId!).find((x) => x.c.id === c.id);
-          this.siteStamp(plant, s ? `${s.part || "A part"} ${outIn(s.days)}` : "Shortage ahead", "signal", 5);
-          this.lookAt(this.siteSpot(plant), 6, 6);
-          break;
-        }
-        this.lookAt(c ? this.siteSpot(placeOfCase(after, c)) : this.agentSpot(id), 5, 6);
-        break;
+    // a part about to run out: the plant it would stop says so (the camera stays where the viewer put it)
+    if (e.type === "case.opened") {
+      const c = after.cases[p.case_id];
+      const plant = c?.customerId ? `customer:${c.customerId}` : null;
+      if (c && isShortage(c.type) && plant && this.sites.has(plant)) {
+        const s = shortages(after, c.customerId!).find((x) => x.c.id === c.id);
+        this.siteStamp(plant, s ? `${s.part || "A part"} ${outIn(s.days)}` : "Shortage ahead", "signal", 5);
       }
-      case "email.received":
-        this.lookAt(this.siteSpot(String(p.party ?? "")) ?? this.agentSpot(id), 5, 6);
-        break;
-      case "approval.requested":
-        this.lookAt(this.agentSpot(id), 5, 5);
-        break;
-      case "email.draft_created":
-        if (!p.reviewer || p.reviewer === "human") this.lookAt(this.agentSpot(id), 5, 5);
-        break;
-      case "agent.hired":
-        this.lookAt(this.agentSpot(p.agent?.id), 4, 5);
-        break;
-      case "overseer.woke":
-      case "overseer.note":
-        this.lookAt(this.agentSpot(id), 4, 4);
-        break;
-      case "place.discovered":
-        if (after.places[p.place] && !before.places[p.place]) this.lookAt(this.siteSpot(p.place), 4, 5);
-        break;
-      case "workspace.synced":
-        if ((p.added || 0) + (p.changed || 0) + (p.removed || 0)) this.lookAt(this.siteSpot("archive"), 3, 4);
-        break;
-      case "email.sent":
-        this.lookAt(this.siteSpot(String(p.party ?? "")), 3, 4);
-        break;
     }
 
     // whoever the event is about shows its new line of work
@@ -1503,7 +1346,6 @@ export class World {
     this.syncDesks(state, instant);
     this.placePeople();
     this.syncKnowledge(state, instant);
-    this.syncIntake(state);
     this.syncStandIns(state, instant);
 
     // open cases: blocks in a ring round the place each one is about, and a count on its label
@@ -1638,24 +1480,21 @@ export class World {
         continue;
       }
       const n = Math.max(count.get(pin.place) ?? 1, pin.slot + 1);
-      const floor = site.floor || site.radius;
-      const cut = `${pin.slot}/${n}/${floor}`;
+      const rect: Rect = site.rect ?? { x0: site.centre.x - site.radius, x1: site.centre.x + site.radius, z0: site.centre.z - site.radius, z1: site.centre.z + site.radius };
+      const cut = `${pin.slot}/${n}/${rect.x0}/${rect.x1}/${rect.z1}`;
       if (cut !== pin.cut) {
         pin.cut = cut;
-        // blocks share the ring evenly, never wider than a short step, centred on the front
-        const step = Math.min(0.34, (Math.PI * 1.85) / n);
-        const gap = Math.min(0.05, step * 0.25);
-        const a0 = Math.PI / 2 - (n * step) / 2 + pin.slot * step + gap / 2;
-        const rIn = floor + 0.35, rOut = floor + 1.05;
-        const sh = new THREE.Shape();
-        sh.absarc(0, 0, rOut, a0, a0 + step - gap, false);
-        sh.absarc(0, 0, rIn, a0 + step - gap, a0, true);
-        const geo = new THREE.ExtrudeGeometry(sh, { depth: pin.height, bevelEnabled: true, bevelThickness: 0.06, bevelSize: 0.06, bevelSegments: 2, curveSegments: 12 });
-        geo.rotateX(Math.PI / 2); // the shape's y becomes the world's z; it extrudes downward
-        geo.translate(0, pin.height, 0);
+        // blocks stand in rows along the front edge, leaving the front-left corner free as the door
+        const STEP = 1.0, DOOR = 2.4;
+        const cap = Math.max(1, Math.floor((rect.x1 - rect.x0 - DOOR - 0.3) / STEP));
+        const row = Math.floor(pin.slot / cap), k = pin.slot % cap;
+        const inRow = Math.min(cap, n - row * cap);
+        const x0 = Math.max(rect.x0 + DOOR, (rect.x0 + rect.x1) / 2 - (inRow * STEP) / 2);
+        const geo = new RoundedBoxGeometry(STEP - 0.14, pin.height, 0.7, 2, 0.06);
+        geo.translate(0, pin.height / 2, 0);
         pin.head.geometry.dispose();
         pin.head.geometry = geo;
-        pin.g.position.set(site.centre.x, 0, site.centre.z);
+        pin.g.position.set(x0 + k * STEP + STEP / 2, 0, rect.z1 + 0.75 + row * 0.9);
       }
       const hot = this.hoverPin === id;
       pin.g.position.y = hot ? 0.18 : 0;
@@ -1799,30 +1638,7 @@ export class World {
 
   private storyGoal = { target: new THREE.Vector3(), dist: 34 };
 
-  /* The director's camera: when something that matters happens, look at it for a moment,
-     then go back to the overview. Only while the camera is ours (auto) and no case is followed. */
   private lastFiling = -10;
-  private focus: { target: THREE.Vector3; dist: number; until: number; weight: number } | null = null;
-
-  private lookAt(pos: THREE.Vector3 | null | undefined, weight: number, seconds: number) {
-    if (!pos || this.story || !this.auto) return;
-    const t = this.clock.elapsedTime;
-    const busy = this.focus && t < this.focus.until;
-    // a bigger moment may cut in; a smaller one waits its turn (and is simply skipped)
-    if (busy && weight <= this.focus!.weight) return;
-    const hold = this.speed > 4 ? Math.min(seconds, 2.6) : seconds;
-    this.focus = { target: pos.clone().setY(1.4), dist: 30, until: t + hold, weight };
-  }
-
-  private siteSpot(place: string): THREE.Vector3 | null {
-    const site = this.sites.get(place);
-    return site ? site.centre.clone() : null;
-  }
-
-  private agentSpot(id: string | null | undefined): THREE.Vector3 | null {
-    const ch = id ? this.chars.get(id) : undefined;
-    return ch && ch.root.position.y < 3 && ch.root.position.y > -1 ? ch.root.position.clone() : null;
-  }
 
   /** Show one case as a path through the world, or (null) go back to the normal view. */
   follow(view: StoryView | null) {
@@ -2022,7 +1838,7 @@ export class World {
   private tickGaze(t: number) {
     const vera = this.overseerId ? this.chars.get(this.overseerId) : undefined;
     if (!vera || t < this.gaze.next) return;
-    const agents = [...this.chars.entries()].filter(([id, ch]) => id !== this.overseerId && !id.startsWith("~") && id !== INTAKE_ID && !id.startsWith("worker-") && ch.root.position.y > -1);
+    const agents = [...this.chars.entries()].filter(([id, ch]) => id !== this.overseerId && !id.startsWith("~") && !id.startsWith("worker-") && ch.root.position.y > -1);
     if (!agents.length) return;
     this.gaze.at = (this.gaze.at + 1) % agents.length;
     vera.face(agents[this.gaze.at][1].root.position, 5);
@@ -2047,15 +1863,32 @@ export class World {
     for (const r of this.peopleRows) if (this.sites.get(r.place)?.setPeople) byPlace.set(r.place, [...(byPlace.get(r.place) ?? []), r]);
     for (const list of byPlace.values())
       list.sort((a, b) => Number(!!a.away) - Number(!!b.away) || b.mails_in + b.mails_out - (a.mails_in + a.mails_out) || a.name.localeCompare(b.name));
-    const key = JSON.stringify([[...this.sites.keys()], [...byPlace].map(([pl, l]) => [pl, l.map((r) => [r.id, !!r.away, r.role])])]);
+    const key = JSON.stringify([[...this.sites.keys()], [...byPlace].map(([pl, l]) => [pl, l.map((r) => [r.id, r.away?.until ?? !!r.away, r.role])])]);
     if (key === this.peopleKey) return;
     this.peopleKey = key;
-    for (const site of this.sites.values()) if (site.setPeople && !byPlace.has(site.id)) site.setPeople(0);
+    for (const site of this.sites.values()) if (site.setPeople && !byPlace.has(site.id)) {
+      site.setPeople(0);
+      site.setClosed?.(null);
+    }
     const seen = new Set<string>();
     for (const [place, list] of byPlace) {
       const site = this.sites.get(place)!;
-      const seats = site.setPeople!(list.length);
+      // with a garden, the away (sorted last) leave their desks empty and go out back; without one they stay greyed at their desks
+      // a small company whose people are all away closes its shop until the last of them is back; an away
+      // person there has gone home: the desk stands empty and they are not drawn
+      const away = list.filter((r) => r.away);
+      const awayN = site.setAway || site.setClosed ? away.length : 0;
+      const seats = site.setPeople!(list.length, awayN);
+      const spots = site.setAway?.(awayN) ?? [];
+      if (site.setClosed) {
+        const until = away.map((r) => r.away!.until).filter((u): u is string => !!u).sort().pop();
+        const dated = away.every((r) => r.away!.until);
+        site.setClosed(away.length && away.length === list.length
+          ? dated && until ? `until ${new Date(until).toLocaleDateString("en-GB", { day: "numeric", month: "long" })}` : "back date not given"
+          : null);
+      }
       list.forEach((row, i) => {
+        const spot = i >= list.length - awayN ? spots[i - (list.length - awayN)] : undefined;
         seen.add(row.id);
         let p = this.people.get(row.id);
         if (!p) {
@@ -2069,10 +1902,14 @@ export class World {
         const acc = ROLE_LOOK.find(([re]) => re.test(row.role ?? ""))?.[1] ?? row.id;
         p.ch.setLook(row.role ?? "", acc, `#${shade(site.color, 0.15).getHexString()}`);
         const old = p.ch.bodyMesh.material as THREE.Material;
-        p.ch.bodyMesh.material = new THREE.MeshStandardMaterial({ color: row.away ? 0xd6d5d0 : tint(site.color, 0.62), roughness: 0.8, transparent: !!row.away, opacity: row.away ? 0.5 : 1 });
+        const grey = !!row.away && !spot; // in the garden they keep their colour: they are away, not gone
+        p.ch.bodyMesh.material = new THREE.MeshStandardMaterial({ color: grey ? 0xd6d5d0 : tint(site.color, 0.62), roughness: 0.8, transparent: grey, opacity: grey ? 0.5 : 1 });
         if (old.userData.person) old.dispose();
         (p.ch.bodyMesh.material as THREE.Material).userData.person = true;
-        p.ch.teleport(seats[i]);
+        p.ch.teleport(spot ? spot.p : seats[i]);
+        p.leisure = spot ? { kind: spot.kind, y: spot.p.y, next: 0 } : undefined;
+        p.home = !!row.away && !spot && !!site.setClosed;
+        p.ch.root.visible = !p.home;
         const first = row.name.replace(/^(dr|prof|mr|mrs|ms)\.?\s+/i, "").split(/\s+/)[0];
         p.tag.textContent = row.away ? `${first} · away` : first;
         p.tag.classList.toggle("away", !!row.away);
@@ -2133,16 +1970,22 @@ export class World {
 
   /** Choose the distance that keeps every place, and the sky, inside the free part of the view. */
   private reframe() {
-    const pts: THREE.Vector3[] = [new THREE.Vector3(VERA.at.x, VERA.at.y + VERA.size * 1.45, VERA.at.z + VERA.size * 0.3)];
+    const pts: THREE.Vector3[] = [new THREE.Vector3(VERA.at.x, VERA.at.y + VERA.size * 2.6, VERA.at.z)];
     let minX = -8, maxX = 8, minZ = -9, maxZ = 6;
     for (const s of this.sites.values()) {
       if (s.leaving >= 0) continue;
       const r = s.radius;
-      minX = Math.min(minX, s.centre.x - r); maxX = Math.max(maxX, s.centre.x + r);
-      minZ = Math.min(minZ, s.centre.z - r * 0.8); maxZ = Math.max(maxZ, s.centre.z + r);
-      for (const [dx, dz] of [[-r, 0], [r, 0], [0, -r * 0.8], [0, r]]) pts.push(new THREE.Vector3(s.centre.x + dx, 0, s.centre.z + dz));
+      const b = s.rect ?? { x0: s.centre.x - r, x1: s.centre.x + r, z0: s.centre.z - r * 0.8, z1: s.centre.z + r };
+      minX = Math.min(minX, b.x0); maxX = Math.max(maxX, b.x1);
+      minZ = Math.min(minZ, b.z0); maxZ = Math.max(maxZ, b.z1);
+      for (const [x, z] of [[b.x0, b.z1], [b.x1, b.z1], [b.x0, b.z0], [b.x1, b.z0]]) pts.push(new THREE.Vector3(x, 0, z));
       pts.push(s.labelAt.clone().setY(s.labelAt.y + 1.2));
+      if (s.kind === "jury") pts.push(new THREE.Vector3(s.centre.x, BENCH_SKY.y + 4.5, s.centre.z)); // the judges' hats on the bench
     }
+    // the overseer's office: a room of our building that is not a place of its own
+    minX = Math.min(minX, SUITE_RECT.x0); maxX = Math.max(maxX, SUITE_RECT.x1);
+    minZ = Math.min(minZ, SUITE_RECT.z0); maxZ = Math.max(maxZ, SUITE_RECT.z1);
+    for (const [x, z] of [[SUITE_RECT.x0, SUITE_RECT.z1], [SUITE_RECT.x0, SUITE_RECT.z0]]) pts.push(new THREE.Vector3(x, 0, z));
     pts.push(...this.zoneLabels);
     const target = new THREE.Vector3((minX + maxX) / 2, 2.2, (minZ + maxZ) / 2 + 0.5);
     const cam = this.camera.clone();
@@ -2160,18 +2003,37 @@ export class World {
       }
       return true;
     };
-    let lo = 16, hi = 170;
-    for (let i = 0; i < 16; i++) {
-      const mid = (lo + hi) / 2;
-      if (fits(mid)) hi = mid;
-      else lo = mid;
+    const fit = () => {
+      let lo = 16, hi = 170;
+      for (let i = 0; i < 16; i++) {
+        const mid = (lo + hi) / 2;
+        if (fits(mid)) hi = mid;
+        else lo = mid;
+      }
+      return hi;
+    };
+    // the world is wider than it is deep: once the width fits, slide the view so the picture sits in the middle
+    // of the screen from top to bottom, then come closer if that leaves room
+    let hi = fit();
+    const elev = Math.PI / 2 - Math.acos(clamp(this.camDir.y, -1, 1));
+    for (let pass = 0; pass < 3; pass++) {
+      fits(hi);
+      let top = -Infinity, bottom = Infinity;
+      for (const p of pts) {
+        tmp.copy(p).project(cam);
+        top = Math.max(top, tmp.y);
+        bottom = Math.min(bottom, tmp.y);
+      }
+      const shift = (top + bottom) / 2 - (0.86 - 0.93) / 2;
+      if (Math.abs(shift) < 0.02) break;
+      target.z -= (shift * hi * Math.tan(THREE.MathUtils.degToRad(cam.fov / 2))) / Math.max(0.3, Math.sin(elev));
+      hi = fit();
     }
     this.goal.target.copy(target);
     this.goal.dist = hi;
   }
 
   recenter() {
-    this.focus = null;
     this.auto = true;
     this.hooks.onAuto(true);
     this.reframe();
@@ -2211,7 +2073,7 @@ export class World {
     const r = this.renderer.domElement.getBoundingClientRect();
     const ndc = new THREE.Vector2(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1);
     this.ray.setFromCamera(ndc, this.camera);
-    const bodies = [...this.chars.values(), ...[...this.people.values()].map((p) => p.ch)].map((c) => c.bodyMesh);
+    const bodies = [...this.chars.values(), ...[...this.people.values()].filter((p) => !p.home).map((p) => p.ch)].map((c) => c.bodyMesh);
     const hit = this.ray.intersectObjects(bodies, false)[0];
     return hit ? (hit.object.userData.agentId as string) : null;
   }
@@ -2286,7 +2148,11 @@ export class World {
       return this.openCard(this.cardFor === pid ? null : pid);
     }
     if (this.card) this.openCard(null);
-    if (id === INTAKE_ID || id?.startsWith("worker-") || id?.startsWith("~")) this.chars.get(id)?.hop(); // not agents: nothing to open
+    if (id?.startsWith("~juror:")) {
+      // a juror is not an agent: its bench's panel says what it judges and how well
+      this.chars.get(id)?.hop();
+      this.hooks.onOpen?.({ kind: "jury" });
+    } else if (id?.startsWith("worker-") || id?.startsWith("~")) this.chars.get(id)?.hop(); // not agents: nothing to open
     else if (id) {
       this.chars.get(id)?.hop();
       this.hooks.onSelect(id);
@@ -2317,7 +2183,17 @@ export class World {
     if (this.fx.length) this.fx = this.fx.filter((f) => !f(dt));
 
     for (const ch of this.chars.values()) ch.update(dt, t, this.speed);
-    for (const p of this.people.values()) p.ch.update(real, t, 1);
+    for (const p of this.people.values()) {
+      p.ch.update(real, t, 1);
+      const l = p.leisure;
+      if (!l) continue;
+      // swimmers bob in the water; the ones on the lawn hop now and then, as if catching the ball
+      if (l.kind === "pool") p.ch.root.position.y = l.y + 0.06 * Math.sin(t * 1.8 + p.ch.root.position.x);
+      else if (l.kind === "lawn" && t > l.next) {
+        p.ch.hop();
+        l.next = t + 1.2 + Math.random() * 1.6;
+      }
+    }
     this.tickGaze(t);
     for (const m of this.mists) {
       m.s.position.x += m.v * real * 0.8;
@@ -2340,7 +2216,7 @@ export class World {
       if (s.leaving >= 0) {
         const k = clamp((this.now - s.leaving) / 0.6, 0, 1);
         s.group.scale.setScalar(Math.max(0.001, 1 - easeOut(k)));
-        if (s.road) s.road.scale.x = Math.max(0.001, 1 - k);
+        if (s.road) setRoad(s.road, Math.max(0.001, 1 - k));
         if (k >= 1) this.dropSite(s);
       } else if (s.born > -50) {
         const age = this.now - s.born;
@@ -2348,7 +2224,7 @@ export class World {
         s.group.scale.set(1, Math.max(0.001, overshoot(k)), 1);
         s.group.position.y = (1 - easeOut(clamp(age / 0.5, 0, 1))) * -0.01;
         s.group.visible = age > 0.5;
-        if (s.road) s.road.scale.x = Math.max(0.001, easeOut(clamp(age / 0.7, 0, 1)));
+        if (s.road) setRoad(s.road, Math.max(0.001, easeOut(clamp(age / 0.7, 0, 1))));
         if (age > 1.4) {
           s.born = -100;
           s.group.scale.setScalar(1);
@@ -2373,8 +2249,7 @@ export class World {
     }
     if (this.auto) {
       const k = 1 - Math.exp(-real * (this.story ? 1.8 : 2.6));
-      const focused = this.focus && this.clock.elapsedTime < this.focus.until ? this.focus : null;
-      const goal = this.story ? this.storyGoal : focused ?? this.goal;
+      const goal = this.story ? this.storyGoal : this.goal;
       this.controls.target.lerp(goal.target, k);
       const d = lerp(this.camera.position.distanceTo(this.controls.target), goal.dist, k);
       this.camera.position.copy(this.controls.target).addScaledVector(this.camDir, d);
@@ -2404,7 +2279,7 @@ export class World {
     for (const tag of this.siteTags.values()) put(tag);
     for (const tag of this.flyers) put(tag);
     for (const [id, p] of this.people) {
-      const show = p.ch.hovered || p.ch.selected || !!p.row.away;
+      const show = !p.home && (p.ch.hovered || p.ch.selected || !!p.row.away);
       p.tag.style.visibility = show ? "" : "hidden";
       if (!show && this.cardFor !== id) continue;
       p.ch.top(tmp).project(this.camera);
@@ -2415,17 +2290,41 @@ export class World {
     this.declutter();
   }
 
-  /** Agents standing together: only the one in front (or the one you look at) shows its full lines. */
+  /** Agents standing together: the one in front (or the one you look at) keeps its full label where it is; a label
+   *  behind it gives up its live lines and rises above the ones it would cover, so every name and job stays legible. */
   private declutter() {
-    const list = [...this.tags.entries()];
+    const list = [...this.tags.entries()].filter(([, t]) => t.el.style.visibility !== "hidden");
     const rank = ([id, t]: [string, AgentTag]) =>
       (id === this.selected ? 1e6 : 0) + (id === this.hovered ? 5e5 : 0) + ((t.bubbleUntil ?? 0) > this.now ? 1e4 : 0) + (t.sy ?? 0);
     list.sort((a, b) => rank(b) - rank(a));
-    const kept: AgentTag[] = [];
+    const kept: { t: AgentTag; x: number; top: number; bottom: number; w: number }[] = [];
     for (const [, t] of list) {
-      const crowded = kept.some((k) => Math.abs((k.sx ?? 0) - (t.sx ?? 0)) < 170 && Math.abs((k.sy ?? 0) - (t.sy ?? 0)) < 70);
-      t.el.classList.toggle("compact", crowded);
-      kept.push(t);
+      const x = t.sx ?? 0, y = t.sy ?? 0;
+      const near = kept.filter((k) => Math.abs(k.x - x) < 170 && Math.abs(k.bottom - y) < 90);
+      t.el.classList.toggle("compact", near.length > 0);
+      const stack = t.el.firstElementChild as HTMLElement | null;
+      const w = stack?.offsetWidth ?? 120, h = stack?.offsetHeight ?? 40;
+      // rise until the label's bottom clears the top of every kept label it overlaps sideways
+      // whole pixels and a bounded number of passes: a rounding error must never keep it rising forever
+      let lift = 0;
+      for (let pass = 0, moved = true; moved && pass < 12; pass++) {
+        moved = false;
+        for (const k of kept) {
+          if (Math.abs(k.x - x) >= (k.w + w) / 2 + 4) continue;
+          const bottom = y - 4 - lift, top = bottom - h;
+          if (bottom > k.top - 2.5 && top < k.bottom) {
+            lift = Math.ceil(y - 4 - (k.top - 3));
+            moved = true;
+          }
+        }
+      }
+      lift = Math.min(Math.max(0, Math.round(lift)), 160);
+      if (t.lift !== lift) {
+        t.lift = lift;
+        t.el.style.setProperty("--lift", `${lift}px`);
+        t.el.classList.toggle("lifted", lift > 0);
+      }
+      kept.push({ t, x, top: y - 4 - lift - h, bottom: y - 4 - lift, w });
     }
   }
 

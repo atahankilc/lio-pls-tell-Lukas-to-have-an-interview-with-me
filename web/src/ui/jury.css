@@ -1,0 +1,286 @@
+/* The jury panel, opened from the bench in the world. */
+
+.juror-card {
+  margin-top: 10px;
+  padding: 12px 14px;
+  background: #fff;
+  border-radius: 8px;
+  box-shadow: 0 0 0 1px rgba(28, 27, 24, 0.07), 0 4px 12px -8px rgba(28, 27, 24, 0.3);
+}
+
+.inspector .juror-card header {
+  padding: 0;
+  border: 0;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.inspector .juror-card h4 {
+  margin: 0;
+  text-transform: none;
+  color: var(--ink);
+  font: 800 15px/1.2 var(--cond);
+  letter-spacing: 0.02em;
+}
+
+.juror-card h4 small {
+  font-weight: 600;
+  color: var(--ink-3);
+}
+
+.jpill {
+  flex: none;
+  padding: 1px 8px 0;
+  border-radius: 999px;
+  font: 800 10px/1.6 var(--cond);
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+
+.jpill.ok {
+  background: #e3f4ea;
+  color: #1f7a4d;
+}
+
+.jpill.training {
+  background: #efeee9;
+  color: #6b6860;
+}
+
+.jdesc {
+  margin: 6px 0 2px;
+  font-size: 13px;
+  line-height: 1.35;
+}
+
+.jmeta {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.jalarm {
+  margin: 8px 0 0;
+  padding: 6px 8px;
+  background: #fdebe5;
+  color: var(--signal-ink);
+  border-radius: 6px;
+  font-size: 12.5px;
+}
+
+/* a rate against the bar */
+.jm {
+  margin-top: 10px;
+}
+
+.jm-head {
+  display: flex;
+  justify-content: space-between;
+  font: 700 12.5px/1.2 var(--cond);
+  letter-spacing: 0.02em;
+}
+
+.jm-head b {
+  color: var(--ink-2);
+}
+
+.jm-head b.ok {
+  color: #1f7a4d;
+}
+
+.jm-track {
+  position: relative;
+  height: 8px;
+  margin: 4px 0 3px;
+  background: #efeee9;
+  border-radius: 999px;
+  overflow: visible;
+}
+
+.jm-fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  background: #9aa3ad;
+  border-radius: 999px;
+}
+
+.jm-fill.ok {
+  background: #1f9d6b;
+}
+
+.jm-range {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  background: rgba(28, 27, 24, 0.12);
+  border-radius: 2px;
+}
+
+.jm-bar {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--ink);
+  border-radius: 1px;
+}
+
+.jm-foot {
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+
+.jsrc {
+  width: 100%;
+  margin-top: 10px;
+  border-collapse: collapse;
+  font: 600 12px/1.3 var(--cond);
+}
+
+.jsrc th {
+  text-align: left;
+  font-weight: 700;
+  color: var(--ink-3);
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  padding: 0 4px 3px;
+}
+
+.jsrc td {
+  padding: 3px 4px;
+  border-top: 1px solid rgba(28, 27, 24, 0.07);
+  color: var(--ink-2);
+}
+
+.jsrc td:first-child {
+  color: var(--ink);
+}
+
+.jlive {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin: 10px 0 0;
+}
+
+.jlive div {
+  padding: 6px 8px;
+  background: #f6f5f1;
+  border-radius: 6px;
+}
+
+.jlive dt {
+  font-size: 11px;
+  color: var(--ink-3);
+}
+
+.jlive dd {
+  margin: 2px 0 0;
+  font: 800 16px/1.1 var(--cond);
+}
+
+.jlive dd small {
+  font: 500 11px var(--text);
+  color: var(--ink-3);
+}
+
+.jprompt {
+  margin-top: 10px;
+  font-size: 12.5px;
+}
+
+.jprompt summary {
+  cursor: pointer;
+  font-weight: 700;
+  color: var(--ink-2);
+}
+
+.jprompt p {
+  margin: 6px 0 0;
+  white-space: pre-wrap;
+  color: var(--ink-2);
+  line-height: 1.4;
+}
+
+.jcodes {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.jcodes li {
+  padding: 8px 10px;
+  background: #fff;
+  border-radius: 6px;
+  box-shadow: 0 0 0 1px rgba(28, 27, 24, 0.07);
+}
+
+.jcodes li p {
+  margin: 3px 0 0;
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: var(--ink-2);
+}
+
+.jcodes.retired li {
+  opacity: 0.7;
+}
+
+.jcode-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font: 700 13px/1.2 var(--cond);
+}
+
+.jcode-head span {
+  font-weight: 600;
+  color: var(--ink-3);
+  font-size: 11.5px;
+}
+
+.jgold {
+  margin-top: 8px;
+  padding: 8px 10px;
+  background: #fff;
+  border-radius: 6px;
+  box-shadow: 0 0 0 1px rgba(28, 27, 24, 0.07);
+}
+
+.jgold-head {
+  display: flex;
+  justify-content: space-between;
+  font: 700 13px/1.2 var(--cond);
+}
+
+.jgold-head span {
+  font-weight: 600;
+  color: var(--ink-3);
+}
+
+.jgold ul {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  font-size: 12px;
+}
+
+.jgold li {
+  display: flex;
+  justify-content: space-between;
+  padding: 2px 0;
+  border-top: 1px solid rgba(28, 27, 24, 0.06);
+  color: var(--ink-2);
+}
+
+.jnote {
+  margin-top: 8px;
+}

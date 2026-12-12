@@ -23,6 +23,8 @@ export interface AgentState {
   costUsd: number;
   turns: number;
   traceUrl: string | null;
+  /** What the agent was hired for (customer, supplier), from the backend's scope. */
+  scope?: Record<string, unknown>;
 }
 
 export interface PlaceState {
@@ -293,6 +295,7 @@ export function agentFromPublic(a: AgentPublic, hiredBy = "system"): AgentState 
     costUsd: 0,
     turns: 0,
     traceUrl: null,
+    scope: a.scope ?? undefined,
   };
 }
 
@@ -410,6 +413,7 @@ export function reduce(s: WorldState, e: WorldEvent): WorldState {
       if (str("title")) patch.title = str("title");
       if (str("role")) patch.role = str("role");
       if (Array.isArray(ch.model)) patch.model = (ch.model[1] as string | null) ?? null;
+      if (Array.isArray(ch.scope) && ch.scope[1] && typeof ch.scope[1] === "object") patch.scope = ch.scope[1] as Record<string, unknown>;
       if (Array.isArray(ch.manager_id)) patch.managerId = (ch.manager_id[1] as string | null) ?? null;
       if (Array.isArray(ch.appearance) && ch.appearance[1] && typeof ch.appearance[1] === "object") {
         const ap = ch.appearance[1] as { accessory?: string; color?: string };
@@ -691,6 +695,30 @@ export function reduce(s: WorldState, e: WorldEvent): WorldState {
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
 
 /** "finding_supported" -> "Finding supported". */
+/** What a figure does, in one plain line under its name: from its role and what it was hired for. */
+export function doesOf(a: AgentState, s: WorldState): string {
+  const sc = a.scope ?? {};
+  const place = (id: unknown) => (typeof id === "string" ? s.places[id]?.name : undefined);
+  const customer = place(`customer:${sc.customer}`);
+  const supplier = place(`supplier:${sc.supplier}`) ?? (typeof sc.supplier === "string" ? sc.supplier.toUpperCase() : undefined);
+  switch (a.role) {
+    case "overseer":
+      return "Watches the whole team and reassigns work that stalls";
+    case "account_lead":
+      return `Finds ${customer ?? "the customer"}'s supply risks and opens cases`;
+    case "case_owner":
+      return supplier ? `Works every case with ${supplier}` : "Works one supplier's cases";
+    case "worker":
+      return "Reads one thing for an agent, then reports back";
+    case "auditor":
+      return "Checks the data for problems on every sync";
+    case "mail desk":
+      return "Reads every mail before it leaves";
+    default:
+      return a.title;
+  }
+}
+
 export function jurorName(name: string): string {
   const t = name.replace(/_/g, " ");
   return t.charAt(0).toUpperCase() + t.slice(1);

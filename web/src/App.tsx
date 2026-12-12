@@ -5,6 +5,7 @@ import { World, type WorldTarget } from "./scene/World";
 import { atStake, isOpen, money, spend, type WorldState } from "./state";
 import { Icon } from "./ui/Icon";
 import { Inspector } from "./ui/Inspector";
+import { JuryPanel } from "./ui/JuryPanel";
 import { CasesPanel, MailPanel, NowPanel, type PanelState } from "./ui/Panels";
 import { CaseFlowView } from "./ui/CaseFlow";
 import { NeedsYouOverlay, NeedsYouPanel, useNeedsYou } from "./ui/YourTurn";
@@ -30,6 +31,7 @@ export function App() {
   const openTarget = useCallback((t: WorldTarget) => {
     if (t.kind === "agent") setPanel({ kind: "agent", id: t.id });
     else if (t.kind === "story") setPanel({ kind: "story", caseId: t.caseId });
+    else if (t.kind === "jury") setPanel({ kind: "jury" });
     else if (t.kind === "mail") setPanel(t.threadId != null ? { kind: "mail", tab: "threads", threadId: t.threadId } : { kind: "mail" });
     else setPanel({ kind: "cases", caseId: t.caseId });
   }, []);
@@ -91,7 +93,6 @@ export function App() {
       <div className="world" ref={host} />
       <div className="topleft">
         <Waybill s={snap.state} />
-        <Intake s={snap.state} />
         {live && <NeedsYouOverlay data={needsYou} onOpen={setPanel} />}
       </div>
       {log && <Feed s={snap.state} onPick={setSelected} />}
@@ -105,6 +106,7 @@ export function App() {
       {panel?.kind === "now" && <NowPanel state={snap.state} onOpen={setPanel} onClose={close} />}
       {panel?.kind === "cases" && <CasesPanel state={snap.state} view={panel} onOpen={setPanel} onClose={close} waiting={needsYou} />}
       {panel?.kind === "inbox" && <NeedsYouPanel onOpen={setPanel} onClose={close} />}
+      {panel?.kind === "jury" && <JuryPanel onClose={close} />}
     </div>
   );
 }
@@ -157,54 +159,6 @@ function Waybill({ s }: { s: WorldState }) {
       </dl>
       <div className="bars" aria-hidden="true" />
     </section>
-  );
-}
-
-const DOC_TYPE: Record<string, string> = {
-  order_confirmation: "order confirmation", delivery_note: "delivery note", contract: "contract",
-  supplier_notice: "supplier notice", inspection_report: "inspection report", internal_directive: "internal directive",
-  org_chart: "org chart", policy: "policy", contact_list: "contact list", company_profile: "company profile",
-  table: "table", other: "document",
-};
-
-/** Intake: the customer's files being read once, outside the agents (D-030). */
-function Intake({ s }: { s: WorldState }) {
-  const entries = Object.entries(s.intake).filter(([, i]) => i.indexed + i.pending + i.failed > 0);
-  if (!entries.length) return null;
-  return (
-    <>
-      {entries.map(([cid, i]) => {
-        const total = i.indexed + i.failed + i.pending;
-        const pct = total ? Math.round((i.indexed / total) * 100) : 0;
-        const done = i.pending === 0;
-        const name = i.last?.path.split("/").pop() ?? "";
-        return (
-          <section key={cid} className="label intake" aria-label={`Intake for ${cid}`}>
-            <h2>
-              {!done && <span className="pulse" aria-hidden="true" />}
-              Intake · {done ? "all files read" : "reading the customer's files"}
-            </h2>
-            <div className="body">
-              <p className="count">
-                <b>{i.indexed}</b> of {total} files read{i.failed ? `, ${i.failed} failed` : ""}
-              </p>
-              <div className="meter" aria-hidden="true">
-                <i style={{ width: `${pct}%` }} />
-              </div>
-              {!done && name && (
-                <p className="last">
-                  Last: {name} <span>({DOC_TYPE[i.last!.docType] ?? i.last!.docType}{i.last!.via === "vision" ? ", scan" : ""})</span>
-                </p>
-              )}
-              <p className="facts">
-                {i.records} records extracted
-                {i.unverified ? ` · ${i.unverified} not backed by their source, kept out` : ""} · {usd(i.cost)}
-              </p>
-            </div>
-          </section>
-        );
-      })}
-    </>
   );
 }
 

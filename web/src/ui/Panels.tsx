@@ -14,7 +14,8 @@ export type PanelState =
   | { kind: "agent"; id: string }
   | { kind: "cases"; caseId?: number }
   | { kind: "mail"; tab?: "drafts" | "threads"; threadId?: number; draftId?: number }
-  | { kind: "inbox" };
+  | { kind: "inbox" }
+  | { kind: "jury" };
 
 export type Open = (p: PanelState) => void;
 
