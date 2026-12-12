@@ -21,10 +21,11 @@ export const shade = (hex: THREE.ColorRepresentation, k: number) => new THREE.Co
 
 /* ---------- the layout ---------- */
 
-const HQ = V(-21, 17);
-const ARCHIVE = V(-31, -5);
+const HQ = V(-30, 12);
+/** The data room is a wing of the office: its floor runs into the office's. */
+const ARCHIVE = V(HQ.x - 15, HQ.z);
 /** The bench floats above the horizon at the right, like the overseer but smaller. */
-const BENCH = V(42, -48);
+const BENCH = V(54, -50);
 export const BENCH_SKY = { scale: 1.6, y: 10 };
 /** The lane behind the front row of desks: everyone leaving or reaching a desk passes through it. */
 const HQ_LANE_Z = 0.1;
@@ -39,19 +40,19 @@ export const VERA = { at: new THREE.Vector3(1, -19 * 0.8, -52), size: 19, tilt: 
 /** The world ends in mist a little behind the customer. */
 export const WORLD_END_Z = -24;
 
-const SUPPLIER_SPOTS = [[15, 1], [26, 3], [13, 12], [24, 14], [18, 24], [30, 24], [7, 22], [36, 13]];
+const SUPPLIER_SPOTS = [[22, 1], [36, 3], [50, 5], [20, 16], [34, 18], [48, 20], [62, 9], [62, 24]];
 const SUPPLIER_COLORS = ["#e4572e", "#3a86ff", "#f2b705", "#1f9d6b", "#ff6fa8", "#16a3b8", "#9b5de5", "#f77f00"];
 const CUSTOMER_COLORS = ["#ef6f5c", "#00a6a6", "#c05299"];
-const CUSTOMER_R = 12, SUPPLIER_R = 4.6;
+const CUSTOMER_R = 12, SUPPLIER_R = 5.4;
 
 export function supplierSpot(n: number): THREE.Vector3 {
   if (n < SUPPLIER_SPOTS.length) return V(SUPPLIER_SPOTS[n][0], SUPPLIER_SPOTS[n][1]);
   const k = n - SUPPLIER_SPOTS.length;
-  return V(12 + (k % 3) * 11.5, 35 + Math.floor(k / 3) * 11.5);
+  return V(20 + (k % 4) * 14, 32 + Math.floor(k / 4) * 14);
 }
 
 export function customerSpot(n: number): THREE.Vector3 {
-  return V(1 + n * 28, -11);
+  return V(n * 30, -10);
 }
 
 /** Where agents step onto and off the customer's floor, left and right. */
@@ -170,33 +171,55 @@ function staff(g: THREE.Group, centre: THREE.Vector3, color: string, at: { x: nu
   };
 }
 
-/** A bookcase of documents in tones of one colour. `fill` 0..1 is how full its shelves are. */
-function bookcase(len: number, shelves: number, color: string, seed: number) {
-  const g = new THREE.Group();
-  const frame = matte(0xffffff, 0.9);
-  const H = 0.95, D = 0.9;
-  const box = (w: number, h: number, d: number, m: THREE.Material, px: number, py: number, pz: number) => add(g, new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m), px, py, pz);
-  for (const sx of [-len / 2, len / 2]) box(0.14, shelves * H + 0.14, D, frame, sx, (shelves * H) / 2 + 0.07, 0);
-  for (let k = 0; k <= shelves; k++) box(len, 0.1, D, frame, 0, k * H + 0.05, 0);
-  box(len, shelves * H, 0.06, frame, 0, (shelves * H) / 2, -D / 2 + 0.03);
+/** A curved library along the inside of a back wall: shelves and books in the company's tones.
+    `fill` 0..1 shows that share of its books, from the bottom shelf up. */
+function wallShelf(g: THREE.Group, R0: number, a0: number, a1: number, levels: number, color: string, seed: number) {
+  const LH = 0.95;
+  const white = matte(0xffffff, 0.8);
+  for (let l = 0; l <= levels; l++) {
+    const sh = new THREE.Shape();
+    sh.absarc(0, 0, R0, a0, a1, false);
+    sh.absarc(0, 0, R0 - 0.6, a1, a0, true);
+    const geo = new THREE.ExtrudeGeometry(sh, { depth: 0.08, bevelEnabled: false, curveSegments: 48 });
+    geo.rotateX(Math.PI / 2);
+    add(g, new THREE.Mesh(geo, white), 0, FLOOR + l * LH + 0.08, 0);
+  }
+  for (const a of [a0, a1]) add(g, new THREE.Mesh(new THREE.BoxGeometry(0.1, levels * LH, 0.62), white), Math.cos(a) * (R0 - 0.3), FLOOR + (levels * LH) / 2, Math.sin(a) * (R0 - 0.3)).rotation.y = -a - Math.PI / 2;
+  const tones = [new THREE.Color(color), tint(color, 0.4), shade(color, 0.3), new THREE.Color(0xf5f0e6), new THREE.Color(0x334155), new THREE.Color(0xf2b705)].map((c) => matte(c, 0.75));
   const r = rng(seed);
-  const tones = [new THREE.Color(color), tint(color, 0.35), tint(color, 0.6), shade(color, 0.25), new THREE.Color(0xf5f3ec)].map((c) => matte(c, 0.8));
   const books: THREE.Mesh[] = [];
-  for (let k = 0; k < shelves; k++) {
-    let at = -len / 2 + 0.12;
-    while (at < len / 2 - 0.3) {
-      const w = 0.12 + r() * 0.2;
-      const h = H * (0.55 + r() * 0.32);
-      const b = add(g, new THREE.Mesh(new THREE.BoxGeometry(w, h, D * 0.72), tones[Math.floor(r() * tones.length)]), at + w / 2, k * H + 0.1 + h / 2, 0.02);
-      if (r() < 0.08) b.rotation.z = -0.2;
+  const rad = R0 - 0.3;
+  for (let l = 0; l < levels; l++) {
+    let th = a0 + 0.04;
+    while (th < a1 - 0.06) {
+      const w = 0.14 + r() * 0.16, h = LH * (0.6 + r() * 0.28), step = w / rad, a = th + step / 2;
+      const b = add(g, new THREE.Mesh(new THREE.BoxGeometry(w * 0.92, h, 0.45), tones[Math.floor(r() * tones.length)]), Math.cos(a) * rad, FLOOR + 0.1 + l * LH + h / 2, Math.sin(a) * rad);
+      b.rotation.y = -a - Math.PI / 2;
+      if (r() < 0.06) b.rotation.z = 0.22;
+      b.visible = false;
       books.push(b);
-      at += w + 0.015;
+      th += step + 0.006;
     }
   }
-  return {
-    g,
-    top: shelves * H + 0.2,
-    fill: (k: number) => books.forEach((b, i) => (b.visible = i < Math.round(clamp(k, 0, 1) * books.length))),
+  return { fill: (k: number) => books.forEach((b, i) => (b.visible = i < Math.round(clamp(k, 0, 1) * books.length))), top: FLOOR + levels * LH };
+}
+
+/** What a company's library shows: what we have read of its files, loose paper for the rest, a taped box for new files. */
+function papersOf(g: THREE.Group, R0: number, levels: number, color: string, seed: number) {
+  const shelf = wallShelf(g, R0, Math.PI * 1.22, Math.PI * 1.78, levels, color, seed);
+  const loose = new THREE.Group();
+  add(g, loose, -R0 * 0.62, FLOOR, -R0 * 0.45);
+  const fresh = parcel();
+  add(g, fresh, R0 * 0.62, FLOOR, -R0 * 0.45);
+  fresh.visible = false;
+  let key = "";
+  return (files: number, opened: number, unseen: number) => {
+    const k = `${files}:${opened}:${unseen}`;
+    if (k === key) return;
+    key = k;
+    shelf.fill(files ? opened / files : 0);
+    pile(loose, Math.min(10, Math.ceil(Math.max(0, files - opened) / 5)), seed + 3, color);
+    fresh.visible = unseen > 0;
   };
 }
 
@@ -308,6 +331,10 @@ function buildArchive(): Partial<Site> & { group: THREE.Group } {
   const c = "#2f6fde";
   add(g, new THREE.Mesh(new THREE.CylinderGeometry(ARCHIVE_R, ARCHIVE_R * 1.02, FLOOR, 96), matte(tint(c, 0.9), 0.95)), 0, FLOOR / 2, 0);
   add(g, new THREE.Mesh(new THREE.CylinderGeometry(2.4, 2.4, 0.04, 64), matte(tint("#f2b705", 0.35))), 0, FLOOR + 0.03, 1.2); // a rug
+  // the hall it shares with the office: one floor, one building
+  const hall = HQ.x - ARCHIVE.x;
+  add(g, new THREE.Mesh(new THREE.BoxGeometry(hall, FLOOR, 9), matte(tint(c, 0.9), 0.95)), hall / 2, FLOOR / 2 - 0.002, 1.5);
+  add(g, new THREE.Mesh(new THREE.BoxGeometry(hall - 2 * ARCHIVE_R * 0.55, 2.4, 0.25), matte(0xfbfaf7, 0.85)), hall / 2, FLOOR + 1.2, -3.0); // its back wall
   const R0 = 5.6, LEVELS = 4, LH = 1.05;
   const white = matte(0xffffff, 0.8);
   add(g, new THREE.Mesh(new THREE.CylinderGeometry(R0, R0, LEVELS * LH + 0.2, 96, 1, true, Math.PI / 2, Math.PI), new THREE.MeshStandardMaterial({ color: 0xfbfaf7, roughness: 0.85, side: THREE.DoubleSide })), 0, FLOOR + (LEVELS * LH + 0.2) / 2, 0);
@@ -394,7 +421,6 @@ function buildArchive(): Partial<Site> & { group: THREE.Group } {
     }
     lastDrops = k.drops;
   };
-  const door = V(ARCHIVE.x + 4.4, ARCHIVE.z + 6.4);
   return {
     group: g,
     color: c,
@@ -402,7 +428,7 @@ function buildArchive(): Partial<Site> & { group: THREE.Group } {
     tick: (t: number) => {
       for (const p of parcels) p.m.scale.setScalar(Math.max(0.001, overshoot(clamp((t - p.born) / 0.5, 0, 1))));
     },
-    route: [HQ_WEST, door],
+    route: [HQ_WEST],
     // the two armchairs first, then standing room in front of the table
     slot: (i) => {
       if (i < 2) return V(ARCHIVE.x + ARMCHAIRS[i].x, ARCHIVE.z + ARMCHAIRS[i].z, ARMCHAIRS[i].y);
@@ -421,65 +447,55 @@ function buildArchive(): Partial<Site> & { group: THREE.Group } {
 
 /** Standing room in the data room, round the reading table, spaced so nobody overlaps. */
 const ARCHIVE_R = 7.6;
-const ARCHIVE_STANDING = [[-1.7, 4.9], [1.9, 4.4], [-4.8, 2.9], [4.8, 3.2], [0, 6.5], [-3.6, 6.0], [3.7, 6.1], [-6.3, 1.4], [6.3, 1.6]];
+const ARCHIVE_STANDING = [[-1.7, 4.9], [1.9, 4.4], [-4.8, 2.9], [4.4, 3.6], [0, 6.5], [-3.6, 6.0], [3.4, 6.2], [-6.3, 1.4]];
 
-const BENCH_R = 5.8, BENCH_Z = 1;
 /** No door and no road: nobody who is judged walks in (D-033). */
 function buildBench(): Partial<Site> & { group: THREE.Group } {
-  const outer = new THREE.Group();
   const g = new THREE.Group();
-  g.scale.setScalar(BENCH_SKY.scale);
-  g.position.y = BENCH_SKY.y;
-  outer.add(g);
   const c = "#8a2846";
-  add(g, new THREE.Mesh(new THREE.CylinderGeometry(7.5, 7.5 * 1.02, FLOOR, 96), matte(tint(c, 0.9), 0.95)), 0, FLOOR / 2, 0);
-  const arc = (rIn: number, rOut: number, h: number, y: number, mat: THREE.Material) => {
-    const a0 = Math.PI * 1.22, a1 = Math.PI * 1.78;
-    const sh = new THREE.Shape();
-    sh.absarc(0, 0, rOut, a0, a1, false);
-    sh.absarc(0, 0, rIn, a1, a0, true);
-    const geo = new THREE.ExtrudeGeometry(sh, { depth: h, bevelEnabled: false, curveSegments: 48 });
-    geo.rotateX(Math.PI / 2);
-    add(g, new THREE.Mesh(geo, mat), 0, y + h, BENCH_Z);
+  const white = new THREE.MeshStandardMaterial({ color: 0xfbfaf7, roughness: 0.85, transparent: true });
+  const cap = new THREE.MeshStandardMaterial({ color: new THREE.Color(c), roughness: 0.7, transparent: true });
+  const capLight = new THREE.MeshStandardMaterial({ color: tint(c, 0.3), roughness: 0.7, transparent: true });
+  // each juror stands on its own column: the judges at the back and higher, the code checks in front
+  const JUDGE_TOP = BENCH_SKY.y + 5, CHECK_TOP = BENCH_SKY.y;
+  const place = (i: number) =>
+    i < 100
+      ? { x: spread(Math.min(i, 4), 4.6), z: -3.2, top: JUDGE_TOP, r: 1.5, judge: true }
+      : { x: spread((i - 100) % 9, 3.1), z: 2.6 + Math.floor((i - 100) / 9) * 3.2, top: CHECK_TOP, r: 1.1, judge: false };
+  const columns = new Map<number, THREE.Group>();
+  const column = (i: number) => {
+    if (columns.has(i)) return;
+    const p = place(i);
+    const col = new THREE.Group();
+    const shaft = add(col, new THREE.Mesh(new THREE.CylinderGeometry(p.r * 0.8, p.r, p.top - 0.5, 32), white), 0, (p.top - 0.5) / 2, 0);
+    const base = add(col, new THREE.Mesh(new THREE.CylinderGeometry(p.r * 1.35, p.r * 1.45, 0.5, 32), white), 0, 0.25, 0);
+    const top = add(col, new THREE.Mesh(new THREE.CylinderGeometry(p.r * 1.25, p.r * 1.05, 0.5, 32), p.judge ? cap : capLight), 0, p.top - 0.25, 0);
+    for (const m of [shaft, base, top]) {
+      m.renderOrder = 10; // drawn after the mist, like the overseer
+      m.castShadow = m.receiveShadow = true;
+    }
+    col.position.set(p.x, 0, p.z);
+    g.add(col);
+    columns.set(i, col);
   };
-  arc(BENCH_R - 0.7, BENCH_R + 1.2, 1.1, FLOOR, matte(0xffffff));
-  arc(BENCH_R - 0.7, BENCH_R + 0.5, 0.5, FLOOR + 1.1, matte(tint(c, 0.3)));
-  arc(BENCH_R - 0.95, BENCH_R - 0.7, 0.5, FLOOR + 1.6, matte(c)); // a low front rail, so the judges show above it
-  for (const side of [-1, 1]) for (let r = 0; r < 2; r++)
-    add(g, new THREE.Mesh(new THREE.BoxGeometry(1, 0.45 + r * 0.35, 5), matte(r ? shade(c, 0.1) : c, 0.9)), side * (3.9 + r * 1.1), FLOOR + 0.22 + r * 0.17, 2.2);
-  // the clerks' table in front, and a gavel
-  add(g, new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.8, 1.2), matte(0xffffff)), 0, FLOOR + 0.4, 1.4);
-  add(g, new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.24, 0.1, 18), matte(0x7a4b2a)), 1.6, FLOOR + 0.85, 1.4);
-  // drawn after the mist, like the overseer, so the haze at the horizon never veils it
-  g.traverse((o) => {
-    const m = o as THREE.Mesh;
-    if (!m.isMesh) return;
-    (m.material as THREE.Material).transparent = true;
-    m.renderOrder = 10;
-  });
-  const S = BENCH_SKY.scale;
-  const at = (x: number, z: number, y: number) => new THREE.Vector3(BENCH.x + x * S, BENCH_SKY.y + y * S, BENCH.z + z * S);
   return {
-    group: outer,
+    group: g,
     color: c,
     route: [],
-    // 0..99: the judges on the arc, from the middle outwards; from 100: the code checks on the side benches
+    // 0..99: the judges, from the middle outwards; from 100: the code checks in front
     slot: (i) => {
-      if (i < 100) {
-        const k = Math.min(i, 6);
-        const a = Math.PI / 2 + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 0.13 * Math.PI;
-        return at(BENCH_R * Math.cos(a), BENCH_Z - BENCH_R * Math.sin(a), FLOOR + 1.65);
-      }
-      const k = i - 100;
-      const side = k % 2 ? 1 : -1, row = Math.floor(k / 2) % 2, along = Math.floor(k / 4);
-      return at(side * (3.9 + row * 1.1), 1.0 + (along % 3) * 1.5, FLOOR + 0.45 + row * 0.35);
+      column(i);
+      const p = place(i);
+      return V(BENCH.x + p.x, BENCH.z + p.z, p.top);
     },
-    labelAt: at(0, 0, FLOOR + 3.9),
-    mailAt: at(0, 0, 2.4),
-    radius: 7.5 * S,
+    labelAt: V(BENCH.x, BENCH.z - 3.2, JUDGE_TOP + 3.4),
+    mailAt: V(BENCH.x, BENCH.z, CHECK_TOP + 2),
+    radius: 16,
     floor: 0,
   };
 }
+
+const spread = (k: number, step: number) => (k % 2 ? 1 : -1) * Math.ceil(k / 2) * step;
 
 /* ---------- a customer ---------- */
 
@@ -488,8 +504,7 @@ function buildCustomer(n: number): Partial<Site> & { group: THREE.Group } {
   const color = CUSTOMER_COLORS[n % CUSTOMER_COLORS.length];
   const g = new THREE.Group();
   const { top, rim } = campus(g, CUSTOMER_R, color, 3.4);
-  const shelf = bookcase(2.4, 2, color, 21 + n); // what we hold on this customer
-  add(g, shelf.g, -CUSTOMER_R + 1.6, FLOOR, 1.4).rotation.y = Math.PI / 2;
+  const setStack = papersOf(g, CUSTOMER_R * 0.94 - 0.15, 3, color, 21 + n); // what we hold on this customer
   const setPeople = staff(g, centre, color, { x: 0, perRow: 7, dx: 3.0, rowZ: [-5.6, -0.8, 4.0] });
   // the alarm: a light on the wall that pulses when its supply is at risk
   const beaconMat = new THREE.MeshStandardMaterial({ color: C.signal, emissive: C.signal, emissiveIntensity: 0, roughness: 0.4 });
@@ -509,6 +524,7 @@ function buildCustomer(n: number): Partial<Site> & { group: THREE.Group } {
     radius: CUSTOMER_R,
     floor: CUSTOMER_R,
     setPeople,
+    setStack,
     setAlarm: (on) => {
       alarm = on;
       beacon.visible = on;
@@ -531,26 +547,10 @@ function buildSupplier(n: number): Partial<Site> & { group: THREE.Group } {
   const centre = supplierSpot(n);
   const color = SUPPLIER_COLORS[n % SUPPLIER_COLORS.length];
   const g = new THREE.Group();
-  const { top } = campus(g, SUPPLIER_R, color, 2.2);
-  // its paperwork: the shelf fills with what we have read, loose sheets on top for the rest, a taped box for new files
-  const shelf = bookcase(1.5, 2, color, 30 + n);
-  add(g, shelf.g, -3.2, FLOOR, 0.6).rotation.y = Math.PI / 2;
-  shelf.fill(0);
-  const loose = new THREE.Group();
-  add(g, loose, -3.2, FLOOR + shelf.top, 0.6);
-  const fresh = parcel();
-  add(g, fresh, -2.4, FLOOR, 2.4);
-  fresh.visible = false;
-  let stackKey = "";
-  const setStack = (files: number, opened: number, unseen: number) => {
-    const key = `${files}:${opened}:${unseen}`;
-    if (key === stackKey) return;
-    stackKey = key;
-    shelf.fill(files ? opened / files : 0);
-    pile(loose, Math.min(10, Math.ceil(Math.max(0, files - opened) / 5)), n + 3, color);
-    fresh.visible = unseen > 0;
-  };
-  const setPeople = staff(g, centre, color, { x: 0.6, perRow: 2, dx: 2.4, rowZ: [-0.6, 2.2] });
+  const { top } = campus(g, SUPPLIER_R, color, 2.6);
+  // its paperwork, in a library along the back wall
+  const setStack = papersOf(g, SUPPLIER_R * 0.94 - 0.15, 2, color, 30 + n);
+  const setPeople = staff(g, centre, color, { x: 0, perRow: 2, dx: 2.6, rowZ: [0.2, 2.9] });
   const custOut = customerGates(0).out;
   const gate = V(centre.x - SUPPLIER_R + 0.6, centre.z + 3.6);
   return {
@@ -559,7 +559,7 @@ function buildSupplier(n: number): Partial<Site> & { group: THREE.Group } {
     setStack,
     setPeople,
     route: [HQ_EAST, customerGates(0).in, custOut, gate],
-    slot: (i) => V(centre.x - 1.4 + (i % 3) * 1.7, centre.z + 3.3 + Math.floor(i / 3) * 1.2 - (i % 3 === 1 ? 0.3 : 0)),
+    slot: (i) => V(centre.x - 2.2 + (i % 3) * 2.2, centre.z + 4.3 + Math.floor(i / 3) * 1.2 - (i % 3 === 1 ? 0.3 : 0)),
     labelAt: V(centre.x, centre.z, top + 0.8),
     mailAt: V(centre.x, centre.z, 2),
     radius: SUPPLIER_R + 1,
@@ -594,7 +594,7 @@ export function buildSite(id: string, kind: string, indexOfKind: number, now: nu
   } else if (kind === "archive") {
     centre = ARCHIVE.clone();
     part = buildArchive();
-    road = tapeRoad(HQ_WEST, part.route![1]);
+    road = null; // a wing of the office: no road between them
   } else if (kind === "jury") {
     centre = BENCH.clone();
     part = buildBench();
@@ -629,7 +629,7 @@ export function buildSite(id: string, kind: string, indexOfKind: number, now: nu
 /** The fixed furniture: a dashed line from the office to the suppliers (we also write to them directly). */
 export function buildJunction(): THREE.Group {
   const g = new THREE.Group();
-  const a = V(HQ.x + 7.2, HQ.z + 1, 0.06), b = V(8.6, 12, 0.06);
+  const a = V(HQ.x + 7.2, HQ.z + 1, 0.06), b = V(14, 13, 0.06);
   const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([a, b]), new THREE.LineDashedMaterial({ color: 0xb9b6ad, dashSize: 0.9, gapSize: 0.8 }));
   line.computeLineDistances();
   g.add(line);

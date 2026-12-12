@@ -1577,7 +1577,11 @@ export class World {
       read = cov.reduce((a, c) => a + c.totals.opened, 0);
       unseen = cov.reduce((a, c) => a + c.totals.unseen + c.totals.stale, 0);
       notes = cov.reduce((a, c) => a + c.knowledge.kb_entries + c.knowledge.agent_memories, 0);
-      for (const c of cov)
+      for (const c of cov) {
+        // the customer's own files: everything in its workspace not filed under one of its suppliers
+        const own = (k: "files" | "opened") => Math.max(0, c.totals[k] - c.places.reduce((a, p) => a + p[k], 0));
+        const ownUnseen = Math.max(0, c.totals.unseen + c.totals.stale - c.places.reduce((a, p) => a + p.unseen + p.stale, 0));
+        this.sites.get(`customer:${c.customer_id}`)?.setStack?.(own("files"), own("opened"), ownUnseen);
         for (const p of c.places) {
           this.sites.get(p.id)?.setStack?.(p.files, p.opened, p.unseen + p.stale);
           const tag = this.siteTags.get(p.id);
@@ -1588,6 +1592,7 @@ export class World {
             tag.sub.classList.add("on");
           }
         }
+      }
     } else {
       files = Object.values(state.files).reduce((a, b) => a + b, 0);
       read = Object.keys(state.docsRead).length;

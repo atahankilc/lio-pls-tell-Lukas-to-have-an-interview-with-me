@@ -99,7 +99,7 @@ export function App() {
       {snap.ready && panel?.kind !== "story" && <Narrator state={snap.state} onOpen={openTarget} log={log} onLog={() => setLog((v) => !v)} />}
       <Controls snap={snap} auto={auto} panel={panel} onPanel={setPanel} onRecenter={() => world.current?.recenter()} waiting={needsYou?.total ?? 0} />
       <Quiet snap={snap} />
-      <Opening ready={snap.ready} lost={snap.link === "lost"} />
+      <Opening ready={snap.settled} lost={snap.link === "lost"} />
       {panel?.kind === "agent" && <Inspector key={panel.id} id={panel.id} state={snap.state} live={live} onClose={close} onOpen={setPanel} />}
       {panel?.kind === "mail" && <MailPanel state={snap.state} live={live} view={panel} onOpen={setPanel} onClose={close} />}
       {panel?.kind === "now" && <NowPanel state={snap.state} onOpen={setPanel} onClose={close} />}
@@ -362,7 +362,7 @@ function Opening({ ready, lost }: { ready: boolean; lost: boolean }) {
   const [phase, setPhase] = useState<"on" | "lifting" | "gone">("on");
   useEffect(() => {
     if (!ready || phase !== "on") return;
-    const t1 = window.setTimeout(() => setPhase("lifting"), 1600);
+    const t1 = window.setTimeout(() => setPhase("lifting"), 900);
     return () => window.clearTimeout(t1);
   }, [ready, phase]);
   useEffect(() => {

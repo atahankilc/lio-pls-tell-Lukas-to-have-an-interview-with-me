@@ -22,6 +22,8 @@ export interface Snapshot {
   state: WorldState;
   link: Link;
   ready: boolean;
+  /** The first loads after boot (jury, file counts, what was read) have come back: the world looks whole. */
+  settled: boolean;
   replay: ReplayInfo | null;
 }
 
@@ -40,7 +42,19 @@ class Director {
   private listeners = new Set<() => void>();
   private eventListeners = new Set<(e: WorldEvent) => void>();
   private shownListeners = new Set<(e: WorldEvent, after: WorldState, speed: number) => void>();
-  private snapshot: Snapshot = { state: this.view, link: this.link, ready: false, replay: null };
+  private snapshot: Snapshot = { state: this.view, link: this.link, ready: false, settled: false, replay: null };
+  /** First loads still out after boot; -1 before boot. */
+  private opening = -1;
+  private opened<T>(p: Promise<T>): Promise<T> {
+    if (this.opening < 0) return p;
+    this.opening++;
+    const done = () => {
+      // after the caller's own handler has seeded what came back
+      if (--this.opening === 0) window.setTimeout(() => this.publish(), 0);
+    };
+    p.then(done, done);
+    return p;
+  }
   private pending = false;
   private started = false;
 
@@ -79,6 +93,7 @@ class Director {
         state: this.view,
         link: this.link,
         ready: this.ready,
+        settled: this.ready && this.opening === 0,
         replay: r
           ? { loading: r.loading, playing: r.playing, speed: r.speed, index: r.index, total: r.events.length, ts: r.events[Math.max(0, r.index - 1)]?.ts ?? null }
           : null,
@@ -148,10 +163,11 @@ class Director {
         },
         () => {},
       );
+      this.opening = 0;
       this.loadJury();
       this.customers = world.customers.map((c) => c.id);
       this.countFiles(this.customers);
-      for (const c of this.customers) this.loadCoverage(c);
+      for (const c of this.customers) this.fetchCoverage(c);
       this.listen();
     } catch {
       this.link = "lost";
@@ -196,35 +212,37 @@ class Director {
     clearTimeout(this.coverageTimers.get(cid));
     this.coverageTimers.set(
       cid,
-      window.setTimeout(() => {
-        api.knowledgeCoverage(cid).then(
-          (k) => {
-            if (typeof k?.indexed !== "number") return;
-            this.live = seedIntake(this.live, cid, k);
-            if (!this.rp) this.view = this.live;
-            this.publish();
-          },
-          () => {},
-        );
-        api.coverage(cid).then(
-          (c) => {
-            if (!c?.totals) return;
-            this.live = seedCoverage(this.live, c);
-            if (!this.rp) {
-              this.view = this.live;
-              this.world?.snapKnowledge(this.live);
-            }
-            this.publish();
-          },
-          () => {},
-        );
-      }, wait),
+      window.setTimeout(() => this.fetchCoverage(cid), wait),
+    );
+  }
+
+  private fetchCoverage(cid: string) {
+    this.opened(api.knowledgeCoverage(cid)).then(
+      (k) => {
+        if (typeof k?.indexed !== "number") return;
+        this.live = seedIntake(this.live, cid, k);
+        if (!this.rp) this.view = this.live;
+        this.publish();
+      },
+      () => {},
+    );
+    this.opened(api.coverage(cid)).then(
+      (c) => {
+        if (!c?.totals) return;
+        this.live = seedCoverage(this.live, c);
+        if (!this.rp) {
+          this.view = this.live;
+          this.world?.snapKnowledge(this.live);
+        }
+        this.publish();
+      },
+      () => {},
     );
   }
 
   /** The evaluators and their calibration; eval.calibrated events keep it current after that. */
   private loadJury() {
-    api.evalStatus().then(
+    this.opened(api.evalStatus()).then(
       (r) => {
         if (!Array.isArray(r?.evaluators)) return;
         this.live = seedJury(this.live, r.evaluators);
@@ -242,7 +260,7 @@ class Director {
   /** How many files each customer has given us: the data room measures what we read against it. */
   private countFiles(customers: string[]) {
     for (const cid of customers)
-      api.workspaceFiles(cid).then(
+      this.opened(api.workspaceFiles(cid)).then(
         (r) => {
           if (typeof r?.count !== "number") return;
           this.live = seedFiles(this.live, { [cid]: r.count });
