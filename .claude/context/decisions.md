@@ -482,3 +482,13 @@ responsiveness, outcomes by what proves them, buyer effort per case with model s
 what it needs when only the customer can give the figure (no baseline yet; disruption avoided is empty until the
 line-stop cost is known). The Now panel shows it under the company plan; the plan's money line is relabelled "at
 stake in resolved cases". The mail asking Acme for the two baselines is not sent yet (user).
+
+## D-050: Pending decisions wait for their reply, then get chased or re-routed (Sat 12 Dec; user)
+At 17:41 CET 18 decision requests were pending, 15 to one decider who answered about 10 of 13–16 mails an hour.
+Overdue ones were neither chased nor re-routed (one since 07:49 on an out-of-office reply, one answered with a
+request for more), while owners woke every 30 minutes only to rewrite the next action, which the idle guard
+counted as progress. Now: a case whose decision request is pending and not yet due does not wake its owner (the
+reply does). Once due, the case card says what the request needs, read from its thread: follow up once, then send
+it to the deputy or manager (`who_decides`); after an automatic reply, re-route; after a reply that is still open,
+record it, redirect, or answer and ask again. A new `request_decision` replaces the pending one in those three
+states (stored as redirected). The idle guard ignores changes to the next action's text and time.

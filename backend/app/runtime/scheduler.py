@@ -132,7 +132,8 @@ def spend_by_kind() -> dict[str, float]:
 def _case_snapshot(case_ids: list[int]) -> dict[int, tuple]:
     from app.core.models import Case
     with session() as s:
-        return {c.id: (c.stage, c.next_action, c.next_action_at, len(c.evidence or []), c.summary)
+        # the next action's text and time are left out: rewriting them is not progress (D-050)
+        return {c.id: (c.stage, c.waiting_on, c.resolution, len(c.evidence or []), c.summary)
                 for c in s.scalars(select(Case).where(Case.id.in_(case_ids or [-1])))}
 
 

@@ -88,6 +88,13 @@ async def request(*, agent_id: str, case_id: int, decider_name: str, decider_add
             row = s.get(Approval, pending.id)
             row.status, row.answer, row.decided_at = "redirected", "decider away (automatic reply)", now()
         pending = None
+    if pending and pending.queued_at is None:
+        kind, _ = cases.pending_hint(pending)  # answered without a choice, or unanswered past due after a follow-up
+        if kind in ("away", "replied", "chased"):
+            with session() as s:
+                row = s.get(Approval, pending.id)
+                row.status, row.answer, row.decided_at = "redirected", "replaced by a new request (D-050)", now()
+            pending = None
     if pending:
         raise ToolError(f"case #{case_id} already has a pending decision request (#{pending.id}). One at a time: wait "
                         "for the reply (it wakes you), follow up in its thread, or record a redirect.")

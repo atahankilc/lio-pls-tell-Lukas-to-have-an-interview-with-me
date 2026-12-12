@@ -33,7 +33,7 @@ def is_no_action(option: dict) -> bool:
     """The "Do nothing" option of a decision request (older requests carry no resolution on it)."""
     return option.get("resolution") == NO_ACTION or (option.get("action") or "").strip().lower() == "do nothing"
 # Our own next look at a case is never far away (D-045): a counterpart's later date is context, not a reason to sit.
-MAX_WAIT = timedelta(minutes=float(os.environ.get("CASE_MAX_WAIT_MINUTES", 30)))
+MAX_WAIT = timedelta(minutes=float(os.environ.get("CASE_MAX_WAIT_MINUTES", "30")))
 IDLE_PUSH = timedelta(minutes=30)
 STALL_AFTER = 3
 
@@ -255,9 +255,13 @@ def check_proof(case: Case, resolution: str, proof: dict) -> dict:
 # ---------- what a turn sees ----------
 
 def due_cases(agent_id: str, limit: int = 3) -> list[Case]:
+    """Cases whose next action is due. A case with a decision request that is pending and not yet due is left
+    alone: the decider's reply wakes the owner, and waking before the due time only rewrote the note (D-050)."""
+    waiting = select(Approval.id).where(Approval.case_id == Case.id, Approval.status == "pending",
+                                        Approval.due_at > now()).exists()
     with session() as s:
         q = (select(Case).where(Case.owner_agent_id == agent_id, Case.stage != "closed", Case.next_action_at.is_not(None),
-                                Case.next_action_at <= now())
+                                Case.next_action_at <= now(), ~waiting)
              .order_by(Case.deadline_at.is_(None), Case.deadline_at, Case.next_action_at).limit(limit))
         return list(s.scalars(q))
 
@@ -302,6 +306,11 @@ def case_card(case_id: int) -> str:
                      + (f", due {_when(a.due_at)}" if a.due_at else "") + f": {a.topic or a.question[:200]}. {opts}"
                      + (f" -> chose {a.chosen}: \"{a.answer[:200]}\"" if a.chosen else "")
                      + (f" (mail thread #{a.mail_thread_id})" if a.mail_thread_id else ""))
+    for a in aps:
+        if a.status == "pending" and c.stage != "closed":
+            _, hint = pending_hint(a)
+            if hint:
+                lines.append(hint)
     last = next((a for a in reversed(aps) if a.status == "decided"), None)
     if last is not None and c.stage != "closed":
         chosen = next((o for o in (last.options or []) if o.get("key") == last.chosen), {})
@@ -316,6 +325,38 @@ def case_card(case_id: int) -> str:
         lines.append(f"Mail thread #{th.id} [{th.status}] with {th.counterpart_name or th.counterpart_address} "
                      f"({th.kind}): {th.subject}")
     return "\n".join(lines)
+
+
+def pending_hint(a: Approval) -> tuple[str | None, str | None]:
+    """What a pending decision request needs now, read from its thread (D-050): (kind, instruction), kind one of
+    away | replied | overdue | chased. (None, None) while it is simply not due."""
+    from app.mail.models import MailMessage
+    if not a.mail_thread_id:
+        return None, None
+    with session() as s:
+        ms = list(s.scalars(select(MailMessage).where(MailMessage.thread_id == a.mail_thread_id,
+                                                      MailMessage.at >= a.created_at).order_by(MailMessage.at)))
+    replies = [m for m in ms if m.direction == "in"]
+    who = a.decider_name or a.approver
+    if replies and replies[-1].auto_reply:
+        return "away", (f"Decision request #{a.id}: {who} answered with an automatic reply (email #{replies[-1].id}). They "
+                "cannot decide now: find their deputy or manager with who_decides or company_people and send the "
+                "request there (it replaces this one), stating the absence as the basis.")
+    if replies:
+        return "replied", (f"Decision request #{a.id}: {who} replied (email #{replies[-1].id}) and it is still open. "
+                           "If the reply chooses an option of this request, record_decision now; if they named someone, "
+                           "record_decision with option 'redirect'; if they asked for something, give it and send a new "
+                           "request_decision with outcome options (it replaces this one).")
+    if a.due_at and a.due_at <= now():
+        late = round((now() - a.due_at).total_seconds() / 3600, 1)
+        chased = sum(1 for m in ms if m.direction == "out") - 1
+        if chased < 1:
+            return "overdue", (f"Decision request #{a.id} to {who} is {late} h past due with no answer: follow up once in its "
+                    f"thread now (one short line naming the choice and the cost of no answer).")
+        return "chased", (f"Decision request #{a.id} to {who} is {late} h past due and was followed up: send it to their deputy "
+                "or manager (who_decides) as a new request_decision, stating that it went unanswered; it replaces "
+                "this one.")
+    return None, None
 
 
 def case_mail(case_id: int, per_thread: int = 3, max_chars: int = 9000, exclude_thread: int | None = None,

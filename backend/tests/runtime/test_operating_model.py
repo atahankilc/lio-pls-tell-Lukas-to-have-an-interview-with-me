@@ -541,3 +541,42 @@ async def test_do_nothing_closes_as_no_action_and_only_then(world):
     assert (case(nothing).status, case(nothing).resolution) == ("resolved", "no_action")
     with pytest.raises(ToolError, match="Do nothing"):
         await call("close_case", ctx(agent), case_id=other, resolution="no_action", summary="Nothing to do.")
+
+
+async def test_a_pending_decision_waits_for_its_reply_and_says_what_it_needs(world):
+    """D-050: no wake before the request is due; once due, the card says follow up, then re-route; an automatic
+    reply or a reply without a choice lets a new request replace the pending one."""
+    agent, _ = world
+    cid = await open_case(agent)
+    with session() as s:
+        t = MailThread(customer_id="testco", counterpart_address=STAFF, counterpart_name="Bea", kind="customer",
+                       case_id=cid, subject="d", status="open")
+        s.add(t)
+        s.flush()
+        a = Approval(case_id=cid, customer_id="testco", requested_by=agent.id, approver="Bea", decider_name="Bea",
+                     decider_address=STAFF, question="q", options=[], status="pending", mail_thread_id=t.id,
+                     created_at=now() - timedelta(hours=3), due_at=now() + timedelta(hours=1))
+        s.add(a)
+        s.add(MailMessage(thread_id=t.id, direction="out", from_address="us", to_address=STAFF, subject="d", text="x",
+                          at=now() - timedelta(hours=3)))
+        s.get(Case, cid).next_action_at = now() - timedelta(minutes=1)
+        tid, aid = t.id, a.id
+    assert cid not in [c.id for c in cases.due_cases(agent.id)]  # not due: the reply wakes the owner
+    with session() as s:
+        s.get(Approval, aid).due_at = now() - timedelta(hours=2)
+    assert cid in [c.id for c in cases.due_cases(agent.id)]
+    assert cases.pending_hint(case_approval(aid))[0] == "overdue"
+    with session() as s:
+        s.add(MailMessage(thread_id=tid, direction="out", from_address="us", to_address=STAFF, subject="d", text="chase",
+                          at=now() - timedelta(hours=1)))
+    assert cases.pending_hint(case_approval(aid))[0] == "chased"
+    with session() as s:
+        s.add(MailMessage(thread_id=tid, direction="in", from_address=STAFF, to_address="us", subject="d",
+                          text="Send me the volumes first.", at=now()))
+    kind, text = cases.pending_hint(case_approval(aid))
+    assert kind == "replied" and "record_decision" in text and "Decision request" in cases.case_card(cid)
+
+
+def case_approval(aid):
+    with session() as s:
+        return s.get(Approval, aid)
