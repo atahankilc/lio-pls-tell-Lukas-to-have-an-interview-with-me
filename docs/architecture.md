@@ -666,8 +666,14 @@ text field) but no quantity; only the tracker has a status. A doc type for the p
    value of finished products per unit of the part (Σ planned units × `std_cost` / Σ part use), in the
    product's currency; without a cost, or when only below safety, the gap × the order price. Dedupe key:
    the part, so a slipping date updates the same case.
-5. Params: `horizon_days` (28), `working_days` (5), `max_snapshot_age_days` (7). A snapshot older than
-   that: no findings, the reason in `skipped`.
+5. The plan horizon is stated (detector version 6): the summary and evidence give the released plan's
+   period and source file and the stock left at its end against safety stock. A date after the plan's end
+   is called a projection at the standing build rate, naming each product's `weekly_units` and its source
+   file, and the title ends "(beyond the released plan)". Without any plan, the whole finding is said to
+   be such a projection.
+6. Params: `horizon_days` (28), `working_days` (5), `max_snapshot_age_days` (7), `max_days_past_plan`
+   (14: a breach more days than that after the plan's end, or after the snapshot when there is no plan,
+   is not reported). A snapshot older than its limit: no findings, the reason in `skipped`.
 
 **Case flow:** unchanged. The owner asks the supplier for the earliest date. An expedite that costs
 money (air freight, premium) goes to the buyer as a decision request; the customer's own policy decides

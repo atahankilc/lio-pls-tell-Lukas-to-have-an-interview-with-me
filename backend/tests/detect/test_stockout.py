@@ -65,9 +65,9 @@ def company(ws):  # noqa: F811
     return "testco"
 
 
-def run(today: date = TODAY) -> dict[str, dict]:
+def run(today: date = TODAY, **params) -> dict[str, dict]:
     d = SEED["stockout_projection"]
-    det = SimpleNamespace(key=d["key"], case_type=d["case_type"], sql=d["sql"], params=d["params"])
+    det = SimpleNamespace(key=d["key"], case_type=d["case_type"], sql=d["sql"], params={**d["params"], **params})
     return {f["dedupe_key"]: f for f in detectors.run_detector("testco", det, today)}
 
 
@@ -83,6 +83,10 @@ def test_part_used_by_two_products_runs_out_before_its_shipment(company):
     # end. Value per unit of PART-M: (2,500 x 100 + 1,000 x 200) EUR of pumps need 9,000 of it, so 50 EUR: 200,000 EUR.
     assert m["currency"] == "EUR" and abs(m["amount"] - 200000) < 1 and "short by 4000" in m["summary"]
     assert "Small pump" in m["summary"] and "Large pump" in m["summary"] and m["supplier"] == "SUP-A"
+    # inside the released plan: said so, with the plan's period and source, and no projection wording
+    assert m["summary"].startswith("Within the released production plan (14 Dec to 20 Dec 2026, plan).")
+    assert "beyond" not in m["title"] and "standing build rate" not in m["summary"]
+    assert "plan plan covers 2026-12-14 to 2026-12-20" in m["evidence"]
 
 
 def test_a_shipment_with_its_own_quantity_keeps_a_part_in_stock(company):
@@ -92,13 +96,34 @@ def test_a_shipment_with_its_own_quantity_keeps_a_part_in_stock(company):
     tables.execute("testco", "DELETE FROM cv_inbound_shipment WHERE shipment = 'SH-2'")
     k = run()["stockout:partk"]
     assert k["due_at"] == "2026-12-22" and k["amount"] == 140000.0  # short by 700 at 200 EUR of pump per unit
+    # 22 Dec is after the plan's end (20 Dec): the finding says the date comes from the standing rate, and which
+    assert k["title"] == "PART-K runs out on 22 Dec 2026 (beyond the released plan)"
+    assert k["summary"].startswith("The released production plan covers 14 Dec to 20 Dec 2026 (plan); at its end 50 "
+                                   "are left against safety stock 0. After 20 Dec this is a projection at the standing "
+                                   "build rate (Large pump 250 a week, from products), not a released plan.")
+    assert "at its end 50 on hand vs safety stock 0; after it standing rate Large pump 250 a week" in k["evidence"]
+
+
+def test_breaches_far_past_the_plan_are_not_reported(company):
+    tables.execute("testco", "DELETE FROM cv_inbound_shipment WHERE shipment = 'SH-2'")
+    assert "stockout:partk" in run(max_days_past_plan=2)  # 22 Dec is 2 days past the plan's end
+    assert "stockout:partk" not in run(max_days_past_plan=1)
+    assert "stockout:partm" in run(max_days_past_plan=0)  # inside the plan: always reported
+
+
+def test_without_a_plan_everything_is_called_a_projection(company):
+    tables.execute("testco", "DELETE FROM cv_production_plan")
+    m = run(max_days_past_plan=28)["stockout:partm"]
+    assert m["title"].endswith("(beyond the released plan)")
+    assert m["summary"].startswith("No released production plan covers the coming weeks: this is a projection at the "
+                                   "standing build rate (Large pump 250 a week, Small pump 500 a week, from products).")
 
 
 def test_a_stale_snapshot_gives_no_findings(company):
     assert run(date(2027, 1, 30)) == {}
 
 
-def test_seed_is_version_5_and_renders():
+def test_seed_is_version_6_and_renders():
     data = json.loads((detectors.SEEDS / "detectors.json").read_text())
-    assert data["version"] >= 5
+    assert data["version"] >= 6 and SEED["stockout_projection"]["params"]["max_days_past_plan"] >= 0
     detectors.render(SEED["stockout_projection"]["sql"], SEED["stockout_projection"]["params"], TODAY)
