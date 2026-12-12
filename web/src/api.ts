@@ -68,8 +68,23 @@ export interface Funnel {
   cases: number;
   reached: Record<string, number>;
   median_hours_from_previous_step: Record<string, number | null>;
+  /** Amount at stake of resolved cases: not money won (D-060). */
   money_resolved: Record<string, number>;
   resolved_by?: Record<string, number>;
+  /** D-060: at risk (open, no claim yet), claimed (our notice went out), recovered (the supplier's evidence). */
+  money?: {
+    at_risk: Record<string, number>;
+    claimed: Record<string, number>;
+    recovered: Record<string, number>;
+    cases: { at_risk: number; claimed: number; recovered: number };
+  };
+  /** Where the cases stand (D-060). */
+  by_state?: {
+    open: number;
+    waiting: { customer: number; supplier: number; data: number };
+    watch: number;
+    closed: { supplier: number; enforced: number; decision: number; no_action: number; dropped: number };
+  };
   dropped: number;
   open: number;
 }

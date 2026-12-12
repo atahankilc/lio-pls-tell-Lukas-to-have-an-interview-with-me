@@ -225,6 +225,8 @@ def check_proof(case: Case, resolution: str, proof: dict) -> dict:
             ok_items.append(e)
         else:
             bad.append(f"{kind}:{ref}")
+    if need in ("recovery", "notice_and_recovery"):
+        return _recovery_proof(case, resolution, need, decision, ok_items, bad, proof.get("recovered"))
     if need == "decision_and_notice":
         if decision is None:
             raise ToolError(f"{resolution!r} enforces our position and needs the decider's recorded choice first. Send "
@@ -255,6 +257,86 @@ def check_proof(case: Case, resolution: str, proof: dict) -> dict:
         stored["decision_id"] = decision.id
         stored["option"] = decision.chosen
     return stored
+
+
+def _recovery_proof(case: Case, resolution: str, need: str, decision, ok_items: list[dict], bad: list[str],
+                    recovered: dict | None) -> dict:
+    """Money that came back (D-060): the supplier's own evidence, the amount it shows, and for a claim we made, our
+    notice before it. Our notice alone recovers nothing."""
+    from app.mail.models import MailMessage
+    from app.runtime import money
+    notice = None
+    if need == "notice_and_recovery":
+        if decision is None:
+            raise ToolError(f"{resolution!r} needs the decider's recorded choice to claim first. Send request_decision "
+                            "and record the reply with record_decision.")
+        notice = _notice_after(case, decision.decided_at)
+        if notice is None:
+            raise ToolError(f"{resolution!r} needs our notice to the supplier, sent after the decision on a thread of "
+                            "this case (intent 'commitment'): what we claim, the amount, the clause. Send it; the case "
+                            "then waits for the supplier's answer.")
+    with session() as s:
+        sent_at = s.get(MailMessage, notice).at if notice else None
+        texts, theirs = [], []
+        for e in ok_items:
+            if e.get("kind") == "mail":
+                m = s.get(MailMessage, int(e["ref"]))
+                if m.auto_reply or (sent_at is not None and m.at < sent_at):
+                    continue
+                theirs.append(e)
+                texts.append(m.text or "")
+            else:
+                theirs.append(e)
+                if e.get("kind") == "file":
+                    texts.append(_file_text(case.customer_id, str(e["ref"])))
+    if not theirs:
+        raise ToolError(f"{resolution!r} closes on the supplier's own evidence that the money comes back: their mail "
+                        f"on a thread of this case{' after our notice' if notice else ''} (not an automatic reply), a "
+                        "credit note or corrected confirmation file, or a row of a later data sync. Until then the "
+                        "case waits on the supplier: follow up. If they refuse or stay silent, ask the decider whether "
+                        "to escalate, accept, or keep the claim (rights_reserved)."
+                        + (f" These do not resolve to anything real: {bad}" if bad else ""))
+    amount = (recovered or {}).get("amount")
+    try:
+        amount = float(amount)
+    except (TypeError, ValueError):
+        amount = 0.0
+    if amount <= 0:
+        raise ToolError("give recovered_amount: the money the supplier's evidence shows coming back (credit, corrected "
+                        "price times quantity, or the accepted penalty), in recovered_currency, with recovered_basis "
+                        "saying how it follows from the evidence.")
+    cur = ((recovered or {}).get("currency") or case.value_currency or "").strip().upper()
+    if case.value_amount and (not case.value_currency or cur == case.value_currency.upper()) \
+            and amount > float(case.value_amount) * 1.01:
+        raise ToolError(f"recovered_amount {amount:,.2f} is more than the {case.value_amount:,.2f} at stake on this "
+                        "case. Correct the amount at stake with update_case first if it was wrong.")
+    stored: dict = {"kind": need, "evidence": theirs,
+                    "recovered": {"amount": round(amount, 2), "currency": cur,
+                                  "basis": str((recovered or {}).get("basis") or "")[:500],
+                                  "stated_in_source": any(money.stated_in(t, amount) for t in texts)}}
+    if decision is not None:
+        stored["decision_id"], stored["option"] = decision.id, decision.chosen
+    if notice:
+        stored["notice_email_id"] = notice
+    return stored
+
+
+def _file_text(customer_id: str, rel: str) -> str:
+    with session() as s:
+        c = s.get(Customer, customer_id)
+    if c is None:
+        return ""
+    root = Path(c.workspace_path)
+    if not root.is_absolute():
+        from app.core.config import REPO_ROOT
+        root = REPO_ROOT / root
+    p = (root / rel.strip().lstrip("/")).resolve()
+    if root.resolve() not in p.parents:
+        return ""
+    try:
+        return p.read_text(errors="ignore")[:200_000]
+    except OSError:
+        return ""
 
 
 # ---------- what a turn sees ----------
@@ -336,6 +418,21 @@ def case_card(case_id: int) -> str:
                    "proof from whoever does the work and close when it arrives. " if by_proof else "")
                 + "Send a new request_decision (each option naming a resolution of this type) only when the outcome "
                 "itself is a choice the approved action did not make.")
+    if c.stage != "closed":
+        from app.runtime import money
+        notice = money.claim_notice(c)
+        if notice:
+            lines.append(
+                f"Our claim went out (mail #{notice}); nothing has come back yet. This case closes on the supplier's own "
+                "evidence: their written acceptance, a credit note, or a corrected confirmation or invoice at our "
+                "figure, then close with recovered_amount. Follow up on the thread until they answer. If they refuse "
+                "or stay silent after two follow-ups, ask the decider to choose between escalating, accepting, or "
+                "keeping the claim (rights_reserved).")
+    recovered = (c.closing_proof or {}).get("recovered") if c.stage == "closed" else None
+    if recovered:
+        lines.append(f"Recovered: {recovered.get('amount')} {recovered.get('currency') or ''} "
+                     f"({'stated in the source' if recovered.get('stated_in_source') else 'computed'}: "
+                     f"{recovered.get('basis') or '-'})")
     asked = {a.mail_thread_id for a in aps}
     for th in threads:
         lines.append(f"Mail thread #{th.id} [{th.status}] with {th.counterpart_name or th.counterpart_address} "

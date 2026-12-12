@@ -211,11 +211,17 @@ class CloseCaseArgs(BaseModel):
     duplicate_of: int | None = None
     agreed_unit_price: float | None = Field(default=None, description="Price cases closed as negotiated: the unit price "
                                             "the supplier agreed to, in the notice's currency and price unit")
+    recovered_amount: float | None = Field(default=None, description="Resolutions that bring money back (proof recovery "
+                                           "or notice_and_recovery): the money the supplier's evidence shows coming "
+                                           "back (credit, corrected price times quantity, accepted penalty)")
+    recovered_currency: str | None = Field(default=None, description="Currency of recovered_amount (default: the case's)")
+    recovered_basis: str = Field(default="", description="How recovered_amount follows from the evidence, in one line")
 
 
 @tool("close_case", "Close a case with a resolution of its type. Resolutions that close by decision need a decision "
       "recorded with record_decision; resolutions that close by evidence need a file, an inbound mail of this case or "
-      "a table row that shows it. Telling someone is never a resolution.", CloseCaseArgs, mutating=True)
+      "a table row that shows it. Resolutions that bring money back close only on the supplier's evidence (after our "
+      "notice, if we claimed) and state recovered_amount. Telling someone is never a resolution.", CloseCaseArgs, mutating=True)
 async def close_case(ctx: ToolContext, args: CloseCaseArgs) -> str:
     with session() as s:
         c = s.get(Case, args.case_id)
@@ -225,8 +231,10 @@ async def close_case(ctx: ToolContext, args: CloseCaseArgs) -> str:
         raise ToolError(f"case #{c.id} is already closed ({c.resolution})")
     if c.owner_agent_id and c.owner_agent_id != ctx.agent_id:
         raise ToolError(f"case #{c.id} is owned by {c.owner_agent_id}; only the owner closes it")
-    proof = cases.check_proof(c, args.resolution.strip(), {"evidence": [e.model_dump() for e in args.evidence],
-                                                          "duplicate_of": args.duplicate_of})
+    proof = cases.check_proof(c, args.resolution.strip(), {
+        "evidence": [e.model_dump() for e in args.evidence], "duplicate_of": args.duplicate_of,
+        "recovered": {"amount": args.recovered_amount, "currency": args.recovered_currency,
+                      "basis": args.recovered_basis}})
     from app.detect.negotiation import close_saving
     saving = close_saving(c, args.resolution.strip(), args.agreed_unit_price)
     if saving:

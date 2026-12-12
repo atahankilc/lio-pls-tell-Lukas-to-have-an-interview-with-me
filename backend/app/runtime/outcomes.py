@@ -5,6 +5,7 @@ from sqlalchemy import select
 
 from app.core.db import session
 from app.core.models import Agent, Approval, Case, Message
+from app.runtime import money
 from app.runtime.cases import STALL_AFTER, parse_when
 from app.runtime.models import MailCheck, Turn
 
@@ -109,8 +110,9 @@ def report(customer_id: str | None = None, since: str | None = None) -> dict:
             "stalled": sum(1 for c in cs if c.idle_wakes >= STALL_AFTER and c.stage != "closed"),
             # per currency: amounts in different currencies are never added (they were before)
             "money_at_stake_open": _by_currency(c for c in cs if c.stage != "closed"),
-            "money_closed": _by_currency(c for c in cs if c.stage == "closed"
-                                         and c.resolution not in ("invalid", "duplicate", "no_action")),
+            # D-060: at risk (open, no claim yet), claimed (open, our notice went out), recovered (the supplier's
+            # evidence shows it came back). The amount of a case that closed any other way is not money won.
+            "money": money.ledger(cs),
             "negotiation_saving_per_year": _savings(cs),
         },
         "decision_requests": {

@@ -609,3 +609,20 @@ and its mail goes to the decider only after a person on the customer's side appr
 be decided right there. `DECISION_CHANNEL=mail` stays (an approved request still goes by mail). Code follow-ups the
 hold needed: a held request leaves the batch queue without crashing it (e77a6ce), and an approved held mail links
 every request it carries to its thread, so a reply by mail is recorded against them (8b12b4b).
+
+## D-060: Money counts only when it comes back; the plan shows cases by state, not gains
+
+User, Sat 12 Dec ~20:00–20:20 ("evet, üçünü de yap" to the money split; "Kazanç yoksa da panelde kazanç diye
+göstermeyelim. Açık kaseler kapalı caseler, bir şeye bağlı yada izlenmesi gereken caselar..."). Found: no closed case
+ended in a supplier-confirmed result; price, claim and chargeback cases had closed on our own notice, and the panel
+summed the amount at stake of resolved cases as if won. Built by the "Uygulamada kalan işler" session, reviewed and
+committed by the main session:
+- Case types v6: money that must come back closes only on the supplier's own evidence (`recovery`), or for our
+  claim on decision + notice + their evidence after it (`notice_and_recovery`), with `recovered_amount` (capped at the
+  amount at stake, checked against the source text). A refused or ignored claim ends only by a decision
+  (`rights_reserved`, now also on price and shortfall types, accepted once, waived).
+- `runtime/money.py`: ledger at risk / claimed / recovered per currency; `reopen_unrecovered` reopens cases closed on
+  our notice alone (old proof and summary kept in the evidence).
+- A late order's amount is its exposure (the projected stock-out shortfall of its parts), not the order value.
+- Plan panel: cases by state (being worked; waiting on customer, supplier or data; to watch; closed by supplier
+  evidence, our position, decision, do nothing, dropped). "Recovered, supplier confirmed" shows only when above zero.

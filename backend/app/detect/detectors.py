@@ -131,6 +131,51 @@ def run_detector(customer_id: str, d: Detector, today: date) -> list[dict]:
     return out
 
 
+LATE_TYPES = ("late_or_unconfirmed_order",)
+SHORTAGE_TYPE = "stock_shortage"
+
+
+def _nk(x) -> str:
+    return re.sub(r"^0+([0-9])", r"\1", re.sub(r"[^a-z0-9]", "", str(x or "").lower()))
+
+
+def value_late_orders(findings: list[dict], shortage_ran: bool) -> None:
+    """A late order puts money at risk only through the shortage it causes (D-060), so its amount is that exposure,
+    not the order's value: the projected shortfall of its parts (the stock-out check's valuation, which already
+    plans with confirmed dates). Each part's shortfall is carried by one late order (the largest), so it is never
+    counted twice. No projected shortfall means no money at risk; the order value stays in the summary."""
+    shortages = {_nk(f.get("part")): f for f in findings if f.get("case_type") == SHORTAGE_TYPE and f.get("amount")}
+    late = [f for f in findings if f.get("case_type") in LATE_TYPES]
+    carrier: dict[str, dict] = {}
+    for f in sorted(late, key=lambda f: -(f.get("amount") or 0)):
+        for p in str(f.get("part") or "").split(", "):
+            if _nk(p) in shortages:
+                carrier.setdefault(_nk(p), f)
+    for f in late:
+        value, cur = f.get("amount"), f.get("currency") or ""
+        f["order_value"], f["order_currency"] = value, cur
+        mine = [shortages[k] for k, g in carrier.items() if g is f]
+        others = sorted({str(g.get("order_no")) for k, g in carrier.items() if g is not f and any(
+            _nk(p) == k for p in str(f.get("part") or "").split(", "))})
+        note = f"order value {value:,.2f} {cur}".rstrip() if value else ""
+        if mine:
+            curs = {m.get("currency") for m in mine}
+            exp = mine if len(curs) == 1 else [max(mine, key=lambda m: m.get("amount") or 0)]
+            f["amount"], f["currency"] = round(sum(float(m["amount"]) for m in exp), 2), exp[0].get("currency")
+            note += ("; " if note else "") + "money at risk: the projected shortfall of " + "; ".join(
+                str(m.get("title")) for m in exp)
+        else:
+            f["amount"] = None
+            if others:
+                why = f"the shortfall of the same part is counted on order {', '.join(others)}"
+            elif shortage_ran:
+                why = "no stock-out is projected from this delay"
+            else:
+                why = "the stock-out projection did not run, so the exposure is not known"
+            note += ("; " if note else "") + f"no money counted at risk: {why}"
+        f["summary"] = f"{f.get('summary') or ''} ({note})".strip()
+
+
 def _evidence(f: dict) -> list[dict]:
     items = []
     for part in str(f.get("evidence") or "").split(" || "):
@@ -188,6 +233,8 @@ async def run(customer_id: str, today: date | None = None) -> dict:
             findings += await asyncio.to_thread(run_detector, customer_id, d, today)
         except Exception as e:  # noqa: BLE001  one broken detector must not stop the others
             errors[d.key] = str(e).split("\n")[0][:300]
+    value_late_orders(findings, any(d.case_type == SHORTAGE_TYPE and d.key not in skipped and d.key not in errors
+                                    for d in dets))
     with session() as s:
         by_key = {c.detector_key: c for c in s.scalars(select(Case).where(
             Case.customer_id == customer_id, Case.detector_key.is_not(None)).order_by(Case.id))}
@@ -241,6 +288,7 @@ def _update(case_id: int, f: dict) -> str:
         known = bool(reported)
         old = reported[-1] if known else (c.value_amount or 0)
         amount = f.get("amount") or 0
+        none = f.get("amount") is None and f.get("case_type") in LATE_TYPES  # no exposure: no amount (D-060)
         new_deadline = cases.parse_when(f.get("due_at")) if f.get("due_at") else None
         moved = new_deadline is not None and c.deadline_at != new_deadline and c.status not in ("resolved", "dropped")
         if moved:  # e.g. a stock-out day that moved with the plan or a shipment
@@ -265,7 +313,9 @@ def _update(case_id: int, f: dict) -> str:
                 return "unchanged"
             c.stage, c.resolution, c.closed_at = "detected", "", None
             c.next_action, c.next_action_at = "The detector found this again with a larger amount; review it", now()
-        c.value_amount = amount
+        c.value_amount = None if none else amount
+        if f.get("currency"):
+            c.value_currency = f["currency"]
         c.evidence = list(c.evidence or []) + [entry]
         if GONE_NOTE in (c.wait_reason or ""):
             c.wait_reason = ""

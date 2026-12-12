@@ -26,9 +26,32 @@ STEPS = ("detected", "owned", "first_question", "decision_requested", "decided",
 
 def resolved_by(c: Case) -> str:
     proof = c.closing_proof or {}
+    if proof.get("kind") in ("recovery", "notice_and_recovery"):  # D-060
+        return "supplier"
     if proof.get("kind") == "decision_and_notice":
         return "enforced"
     return "supplier" if proof.get("evidence") else "decision"
+
+
+def by_state(cases: list[Case]) -> dict:
+    """Where the cases stand, for the plan panel (user, D-060): being worked, waiting on someone, to watch, and how
+    the closed ones ended. No money here: a figure is shown only when the supplier's evidence backs it."""
+    out = {"open": 0, "waiting": {"customer": 0, "supplier": 0, "data": 0}, "watch": 0,
+           "closed": {"supplier": 0, "enforced": 0, "decision": 0, "no_action": 0, "dropped": 0}}
+    for c in cases:
+        if c.stage == "closed":
+            key = ("dropped" if c.resolution in NOT_REAL else "no_action" if c.resolution == "no_action"
+                   else resolved_by(c))
+            out["closed"][key] += 1
+        elif c.status == "watch" or c.waiting_on == "watch":
+            out["watch"] += 1
+        elif c.waiting_on in ("customer", "decision"):
+            out["waiting"]["customer"] += 1
+        elif c.waiting_on in out["waiting"]:
+            out["waiting"][c.waiting_on] += 1
+        else:
+            out["open"] += 1
+    return out
 
 
 def _hours(a, b) -> float | None:
@@ -83,9 +106,12 @@ def funnel(customer_id: str) -> dict:
                 cur = c.value_currency or "?"
                 money[cur] = round(money.get(cur, 0.0) + float(c.value_amount), 2)
                 money_by[who][cur] = round(money_by[who].get(cur, 0.0) + float(c.value_amount), 2)
+    from app.runtime import money as money_tiers
     return {"customer_id": customer_id, "cases": len(cases), "reached": reached,
             "median_hours_from_previous_step": {k: (median(v) if v else None) for k, v in gaps.items()},
+            # money_resolved is the amount at stake of resolved cases, not money won; `money` splits it (D-060)
             "money_resolved": money, "resolved_by": by, "money_resolved_by": money_by,
+            "money": money_tiers.ledger(cases), "by_state": by_state(cases),
             "dropped": sum(1 for c in cases if c.stage == "closed" and c.resolution in NOT_REAL),
             "open": sum(1 for c in cases if c.stage != "closed")}
 

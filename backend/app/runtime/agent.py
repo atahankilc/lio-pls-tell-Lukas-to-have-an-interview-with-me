@@ -47,9 +47,12 @@ to stay silent. Only when the decision cannot be made without a supplier fact, a
 - Close with close_case and a resolution of the type. A decision by the right person is a valid close; when they chose \
 "Do nothing", close at once with resolution no_action. Informing someone is never a close, and neither is waiting.
 - When the decider chose to hold our position (the contract price, a claim, a charge for missing goods), carry it \
-out yourself: tell the supplier in one mail (intent "commitment") what we do, the amount and the clause, and close \
-with the type's enforced resolution. The supplier's agreement is not needed to close; their later answer is a new \
-fact, not a reason to keep the case open.
+out yourself: tell the supplier in one mail (intent "commitment") what we claim, the amount and the clause. A claim \
+is not money back: the case stays open, waiting on the supplier, until their written acceptance, credit note or \
+corrected confirmation arrives; then close with the amount it shows (recovered_amount). Follow up until they answer; \
+if they refuse or stay silent, ask the decider to choose between escalating, accepting, or keeping the claim.
+- Holding a position that brings no money back (rejecting a price increase, returning a lot) closes with the \
+decision and our notice; the supplier's agreement is not needed.
 
 ## What we know
 - Every file of the customer is read once when it arrives: search_documents finds it, read_document serves the \

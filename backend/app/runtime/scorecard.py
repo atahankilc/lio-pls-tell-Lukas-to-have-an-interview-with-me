@@ -32,6 +32,8 @@ def outcome_class(c: Case) -> str:
         return "no_action"
     proof = c.closing_proof or {}
     kind = proof.get("kind")
+    if kind in ("recovery", "notice_and_recovery"):  # D-060: the supplier's evidence that money came back
+        return "supplier_evidence"
     if kind == "decision_and_notice" or proof.get("notice_email_id"):
         return "enforced"
     if kind == "evidence" or (kind == "either" and proof.get("evidence") and not proof.get("decision_id")):

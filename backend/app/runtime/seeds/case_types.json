@@ -1,6 +1,6 @@
 {
-  "version": 5,
-  "note": "Portable case types (foundations §3.3). No customer, supplier, person or part names. Every type also accepts the generic resolutions 'invalid' and 'duplicate'. Proof 'decision_and_notice' (D-039): our position, enforced without the supplier's agreement; it needs the decider's recorded choice and our notice to the supplier sent after it. v4 (D-047): an outcome the supplier must carry out or accept (expedited, split, negotiated, renewed, partly corrected, sorted at their cost) closes only on their evidence; our own position enforced (held, returned, scrapped and claimed, claimed) needs decision and notice.",
+  "version": 6,
+  "note": "Portable case types (foundations §3.3). No customer, supplier, person or part names. Every type also accepts the generic resolutions 'invalid' and 'duplicate'. Proof 'decision_and_notice' (D-039): our position, enforced without the supplier's agreement; it needs the decider's recorded choice and our notice to the supplier sent after it. v4 (D-047): an outcome the supplier must carry out or accept (expedited, split, negotiated, renewed, partly corrected, sorted at their cost) closes only on their evidence; our own position enforced (held, returned, scrapped and claimed, claimed) needs decision and notice. v6 (D-060): money that must come back closes only when it has: 'recovery' is the supplier's evidence (an inbound mail, file or row) plus the recovered amount; 'notice_and_recovery' is our position enforced (decision and notice) and then accepted or paid by the supplier, with their evidence after the notice. A claim the supplier refuses or ignores ends only by a decision (rights_reserved, accepted_once, waived), which recovers nothing.",
   "types": [
     {
       "key": "contract_renewal",
@@ -21,11 +21,12 @@
       "name": "Price above contract",
       "description": "An order or confirmation carries a price above the contracted price for the same part and period.",
       "resolutions": [
-        {"code": "corrected", "label": "Supplier corrected the price or issued a credit", "proof": "evidence"},
+        {"code": "corrected", "label": "Supplier corrected the price or issued a credit", "proof": "recovery"},
         {"code": "accepted_and_amended", "label": "Price accepted and contract amended", "proof": "decision"},
         {"code": "accepted_once", "label": "Accepted for this order only", "proof": "decision"},
-        {"code": "partial", "label": "Partly corrected", "proof": "evidence"},
-        {"code": "contract_price_enforced", "label": "Contract price enforced: supplier told the order is paid at the contract price", "proof": "decision_and_notice"}
+        {"code": "partial", "label": "Partly corrected", "proof": "recovery"},
+        {"code": "contract_price_enforced", "label": "Contract price enforced and accepted: after our notice the supplier corrected the confirmation, issued a credit note or invoiced at the contract price", "proof": "notice_and_recovery"},
+        {"code": "rights_reserved", "label": "Not recovered now; the claim is kept (the supplier refused or did not answer, and the decider chose to stop chasing)", "proof": "decision"}
       ],
       "decider_roles": ["category_lead", "head_of_procurement"],
       "closing_evidence": "The supplier's corrected confirmation or credit note, or a recorded decision; later orders checked on the next sync.",
@@ -65,7 +66,7 @@
         {"code": "returned", "label": "Returned to the supplier", "proof": "decision_and_notice"},
         {"code": "sorted_at_supplier_cost", "label": "Sorted or reworked at the supplier's cost", "proof": "evidence"},
         {"code": "concession", "label": "Used under a concession", "proof": "decision"},
-        {"code": "scrapped_and_claimed", "label": "Scrapped and claimed", "proof": "decision_and_notice"}
+        {"code": "scrapped_and_claimed", "label": "Scrapped and claimed: the supplier accepted the claim or issued a credit", "proof": "notice_and_recovery"}
       ],
       "decider_roles": ["quality"],
       "closing_evidence": "The lot is blocked or returned (or a concession is on file), and the supplier acknowledged with a containment date.",
@@ -77,9 +78,10 @@
       "description": "Less was received than ordered, or an order was closed although quantity is missing.",
       "resolutions": [
         {"code": "backordered", "label": "Remainder ships on a confirmed date", "proof": "evidence"},
-        {"code": "credited", "label": "Credit for the missing quantity", "proof": "evidence"},
+        {"code": "credited", "label": "Credit for the missing quantity", "proof": "recovery"},
         {"code": "accepted_short", "label": "Short quantity accepted", "proof": "decision"},
-        {"code": "charged_back", "label": "Missing quantity charged back: supplier told it is deducted or debited", "proof": "decision_and_notice"}
+        {"code": "charged_back", "label": "Missing quantity charged back and accepted: the supplier credited it or accepted our debit note", "proof": "notice_and_recovery"},
+        {"code": "rights_reserved", "label": "Not recovered now; the claim is kept (the supplier refused or did not answer, and the decider chose to stop chasing)", "proof": "decision"}
       ],
       "decider_roles": ["buyer"],
       "closing_evidence": "A supplier ship date for the remainder or a credit, and the order matches reality.",
@@ -117,7 +119,7 @@
       "name": "Late-delivery penalty",
       "description": "A contract gives a penalty or rebate for late delivery and a delivery was late.",
       "resolutions": [
-        {"code": "claimed", "label": "Claimed and acknowledged", "proof": "decision_and_notice"},
+        {"code": "claimed", "label": "Claimed and acknowledged: the supplier accepted the penalty or issued a credit", "proof": "notice_and_recovery"},
         {"code": "waived", "label": "Waived with a reason", "proof": "decision"},
         {"code": "rights_reserved", "label": "Not claimed now; the right to claim is kept (internal position until the facts and the contract are reviewed)", "proof": "decision"}
       ],

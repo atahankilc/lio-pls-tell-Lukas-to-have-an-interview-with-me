@@ -112,11 +112,15 @@ async def test_close_needs_a_resolution_of_the_type_and_real_proof(world):
         await call("close_case", ctx(agent), case_id=cid, resolution="informed", summary="told the buyer")
     with pytest.raises(ToolError, match="recorded decision"):
         await call("close_case", ctx(agent), case_id=cid, resolution="accepted_once", summary="s")
-    with pytest.raises(ToolError, match="resolves"):
+    with pytest.raises(ToolError, match="do not resolve"):
         await call("close_case", ctx(agent), case_id=cid, resolution="corrected", summary="s",
                    evidence=[{"kind": "file", "ref": "nowhere.pdf"}])
+    with pytest.raises(ToolError, match="recovered_amount"):  # D-060: money back states how much
+        await call("close_case", ctx(agent), case_id=cid, resolution="corrected", summary="s",
+                   evidence=[{"kind": "file", "ref": "people/list.csv", "quote": "corrected"}])
     out = await call("close_case", ctx(agent), case_id=cid, resolution="corrected", summary="Supplier corrected the price.",
-                     evidence=[{"kind": "file", "ref": "people/list.csv", "quote": "corrected"}])
+                     evidence=[{"kind": "file", "ref": "people/list.csv", "quote": "corrected"}], recovered_amount=450,
+                     recovered_basis="credit for the price difference")
     c = case(cid)
     assert "closed" in out and (c.stage, c.status, c.resolution, c.next_action_at) == ("closed", "resolved", "corrected", None)
     assert c.closing_proof["evidence"][0]["ref"] == "people/list.csv"
@@ -128,7 +132,7 @@ async def test_close_needs_a_resolution_of_the_type_and_real_proof(world):
 async def test_enforced_resolution_needs_the_decision_and_our_notice(world):
     from app.evals import funnel
     from app.runtime import decisions
-    agent, _ = world
+    agent, fake = world
     cid = await open_case(agent)
     with pytest.raises(ToolError, match="recorded choice"):
         await call("close_case", ctx(agent), case_id=cid, resolution="contract_price_enforced", summary="s")
@@ -142,13 +146,30 @@ async def test_enforced_resolution_needs_the_decision_and_our_notice(world):
     await call("send_email", ctx(agent), to=SUPPLIER, subject="Order 7 price", intent="commitment", case_id=cid,
                body="As agreed in the contract, order 7 is paid at 4.20, not 4.65.", to_name="Sam Supplier",
                party_kind="supplier", party_key="S-1")
+    # D-060: our notice is a claim, not money back; the case waits for the supplier
+    with pytest.raises(ToolError, match="supplier's own evidence"):
+        await call("close_case", ctx(agent), case_id=cid, resolution="contract_price_enforced",
+                   summary="Contract price enforced; the supplier was told.")
+    from app.runtime import money
+    assert money.ledger([case(cid)])["claimed"] == {"EUR": 450.0}
+    assert "Our claim went out" in cases.case_card(cid)
+    sent = fake.sent[-1]
+    fake.deliver(SUPPLIER, "Re: " + sent["subject"], "Agreed. We issue a credit note of EUR 450.00 for order 7.",
+                 thread_id=sent["thread_id"], from_name="Sam Supplier")
+    await service.poll_once()
+    with session() as s:
+        reply = s.scalars(select(MailMessage).where(MailMessage.direction == "in")).one()
     await call("close_case", ctx(agent), case_id=cid, resolution="contract_price_enforced",
-               summary="Contract price enforced; the supplier was told.")
+               summary="The supplier accepted the contract price and credits the difference.",
+               evidence=[{"kind": "mail", "ref": str(reply.id), "quote": "credit note of EUR 450.00"}],
+               recovered_amount=450, recovered_basis="the supplier's credit note")
     c = case(cid)
-    assert c.closing_proof["kind"] == "decision_and_notice" and c.closing_proof["notice_email_id"]
+    assert c.closing_proof["kind"] == "notice_and_recovery" and c.closing_proof["notice_email_id"]
+    assert c.closing_proof["recovered"] == {"amount": 450.0, "currency": "EUR", "basis": "the supplier's credit note",
+                                            "stated_in_source": True}
     f = funnel.funnel("testco")
-    assert f["reached"]["resolved"] == 1 and f["resolved_by"] == {"supplier": 0, "enforced": 1, "decision": 0}
-    assert f["money_resolved_by"]["enforced"] == {"EUR": 450.0}
+    assert f["reached"]["resolved"] == 1 and f["resolved_by"] == {"supplier": 1, "enforced": 0, "decision": 0}
+    assert f["money"]["recovered"] == {"EUR": 450.0} and f["money"]["claimed"] == {}
 
 
 async def test_no_decision_request_to_someone_out_of_office(world):
@@ -260,8 +281,8 @@ async def test_decision_request_goes_out_in_the_format_and_closes_by_mail(world)
                to_name="Sam Supplier", party_kind="supplier", party_key="S-1", intent="commitment", case_id=cid)
     with pytest.raises(ToolError, match="evidence"):  # D-047: a partial correction is the supplier's to show
         await call("close_case", ctx(agent), case_id=cid, resolution="partial", summary="Rejected as decided.")
-    await call("close_case", ctx(agent), case_id=cid, resolution="contract_price_enforced", summary="Rejected as decided.")
-    assert case(cid).closing_proof["option"] == "A"
+    with pytest.raises(ToolError, match="supplier's own evidence"):  # D-060: and so is money coming back
+        await call("close_case", ctx(agent), case_id=cid, resolution="contract_price_enforced", summary="Rejected.")
 
 
 async def test_decisions_to_one_person_go_out_as_one_list(world, monkeypatch):

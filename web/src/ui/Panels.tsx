@@ -569,7 +569,9 @@ function CompanyPlan({ customerId, name }: { customerId: string; name: string })
   useLive(load, (t) => t.startsWith("case.") || t.startsWith("approval.") || t === "email.sent");
   if (!f || !f.cases) return null;
   const top = Math.max(1, f.reached.detected ?? f.cases);
-  const won = Object.entries(f.money_resolved || {}).map(([c, a]) => money(a, c)).join(" · ");
+  const st = f.by_state;
+  // a gain is shown only when the supplier's evidence backs it (D-060); claims and amounts at stake are not gains
+  const recovered = Object.entries(f.money?.recovered || {}).filter(([, a]) => a > 0).map(([c, a]) => money(a, c)).join(" · ");
   return (
     <section className="now-group">
       <h3>Company plan · {name}</h3>
@@ -585,9 +587,26 @@ function CompanyPlan({ customerId, name }: { customerId: string; name: string })
           );
         })}
       </ul>
-      <p className="row-sub">
-        {f.open} open · {f.dropped} dropped{won ? ` · at stake in resolved cases ${won}` : ""}
-      </p>
+      {st ? (
+        <ul className="case-states row-sub" style={{ listStyle: "none", padding: 0, margin: 0 }}>
+          <li>Being worked: <b>{st.open}</b></li>
+          <li>
+            Waiting: customer {st.waiting.customer} · supplier {st.waiting.supplier} · data {st.waiting.data}
+          </li>
+          {st.watch > 0 && <li>To watch: {st.watch}</li>}
+          <li>
+            Closed: supplier confirmed {st.closed.supplier} · our position {st.closed.enforced} · decided{" "}
+            {st.closed.decision} · do nothing {st.closed.no_action} · dropped {st.closed.dropped}
+          </li>
+          {recovered && (
+            <li title="Only what the supplier's own evidence shows coming back">Recovered, supplier confirmed: <b>{recovered}</b></li>
+          )}
+        </ul>
+      ) : (
+        <p className="row-sub">
+          {f.open} open · {f.dropped} dropped
+        </p>
+      )}
     </section>
   );
 }
