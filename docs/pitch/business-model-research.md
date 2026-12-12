@@ -1,8 +1,8 @@
-# Business model: research and proposal
+# Business model: research and pricing
 
 _Main session, Sat 12 Dec 2026. Research from public sources (links at the end). Numbers
-marked (est.) are our assumptions. Nothing here is decided until it is in
-`.claude/context/decisions.md` (open question Q-041)._
+marked (est.) are our assumptions. The pricing in section 3 is the current pricing,
+accepted by the user (D-045)._
 
 ## 1. What procurement costs a manufacturer
 
@@ -204,9 +204,9 @@ reason to stay.
 
 ## 6. Still open
 
-- The Head of Procurement's own number: what the last price drift or missed renewal
-  cost (the user approved asking her by email; answer to be logged in
-  `docs/interviews/acme-mv.md`).
+- The Head of Procurement's own number for what the last price drift or missed renewal
+  cost. Not asked: the user decided not to send that email. The pitch uses the
+  researched benchmarks above.
 - Market size: the number of German manufacturers with 50–499 employees is in Destatis
   GENESIS table 42251-0001; not pulled yet.
 

@@ -422,3 +422,11 @@ Also live on the same day, without a new decision: Negotiator part 2 (098fc40, D
 wording and `max_days_past_plan` 14 for `stockout_projection` (e5b0b70; user confirmed 14), calibration
 status reads held-out runs only (a99817c), hired case owners follow their role template on startup
 (9361c88; before this the Negotiator template never reached the four live owners).
+
+## D-045: Business model and current pricing (Sat 12 Dec; user)
+The user accepted the pricing in `docs/pitch/business-model-research.md`: a monthly fee per plant by
+spend under management (Starter up to EUR 20M at EUR 2,000; Growth EUR 20–75M at EUR 4,500; Scale
+EUR 75–200M at EUR 8,000; Enterprise custom), plus 15% of verified recoveries capped at the annual
+fee; entry is a free one-week leakage scan, then a 60-day pilot paid only by the success share (20%).
+The pitch opens with money and time savings; line-stop risk is the upside. No email to the Head of
+Procurement about her cost of contract drift (user: "dont send email"). Name and brand stay open (Q-041).
