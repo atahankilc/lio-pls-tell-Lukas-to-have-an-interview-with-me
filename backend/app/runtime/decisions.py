@@ -17,7 +17,7 @@ import os
 import re
 from datetime import timedelta
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.core import events
 from app.core.db import session
@@ -449,6 +449,7 @@ def _held(items: list[Approval], draft_id: int | None) -> None:
         for a in items:
             row = s.get(Approval, a.id)
             row.queued_at = None
+            row.batch_item = (items.index(a) + 1) if len(items) > 1 else None  # its number in the held list
             c = s.get(Case, a.case_id)
             if c is not None and c.stage != "closed":
                 c.next_action = (f"Decision request #{a.id} waits for a person on the customer's side: its mail "
@@ -482,15 +483,39 @@ def away_since(address: str, days: int = 21) -> str | None:
     return last.at.astimezone().strftime("%a %d %b %H:%M") if last is not None and last.auto_reply else None
 
 
-def link_draft_thread(case_id: int | None, thread_id: int) -> None:
-    """A decision request held for the founder got its thread when the founder released it."""
-    if not case_id:
-        return
+def link_draft_thread(case_id: int | None, thread_id: int, *, customer_id: str | None = None, to_address: str = "",
+                      body: str = "") -> list[int]:
+    """A decision request whose mail was held for review got its thread when a person released it. The held mail may
+    carry several requests to one decider (a numbered list, case unset): each request whose text is in the draft the
+    agent wrote is linked, keeping its number. With no text match (the draft was edited beyond recognition), the one
+    open request of that case or decider is linked if there is exactly one. Returns the linked request ids."""
+    addr = (to_address or "").strip().lower()
     with session() as s:
-        a = s.scalars(select(Approval).where(Approval.case_id == case_id, Approval.status == "pending",
-                                             Approval.mail_thread_id.is_(None))).first()
-        if a is not None:
+        q = select(Approval).where(Approval.status == "pending", Approval.mail_thread_id.is_(None),
+                                   Approval.queued_at.is_(None))
+        if case_id:
+            q = q.where(Approval.case_id == case_id)
+        if addr:
+            q = q.where(func.lower(Approval.decider_address) == addr)
+        if customer_id:
+            q = q.where(Approval.customer_id == customer_id)
+        if not case_id and not addr:
+            return []
+        open_ = list(s.scalars(q.order_by(Approval.id)))
+        text = _norm(body)
+
+        def written(a: Approval) -> bool:
+            part = a.question.split("\n\n", 1)[1] if "\n\n" in a.question else a.question
+            part = _norm(part.replace(f" {REDIRECT_LINE}", "").replace(REDIRECT_LINE, ""))
+            return bool(part) and part in text
+        hits = [a for a in open_ if written(a)] if text else []
+        if not hits and len(open_) == 1:
+            hits = open_
+        for a in hits:
             a.mail_thread_id = thread_id
+            if len(hits) == 1:
+                a.batch_item = None
+        return [a.id for a in hits]
 
 
 def _norm(t: str) -> str:

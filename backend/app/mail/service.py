@@ -794,7 +794,8 @@ async def decide_draft(draft_id: int, *, approve: bool, by: str = "human", note:
                                     case_id=d.case_id, intent=d.intent or "info_request", approved=not recheck)
     if m is not None and d.intent == "decision_request":
         from app.runtime import decisions
-        decisions.link_draft_thread(d.case_id, t.id)
+        decisions.link_draft_thread(d.case_id, t.id, customer_id=d.customer_id, to_address=d.to_address or "",
+                                    body=d.body)
     with session() as s:
         d = s.get(MailDraft, draft_id)
         if edited:

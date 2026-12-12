@@ -741,3 +741,32 @@ async def test_a_held_decision_mail_leaves_the_queue_without_crashing(world, mon
         assert s.get(Approval, aid).queued_at is None and "draft #77" in s.get(Case, cid).next_action
         assert any("held for review" in m.body for m in s.scalars(select(Message).where(Message.to_id == agent.id)))
     assert await decisions.flush() == []  # nothing left to send twice
+
+
+async def test_a_released_held_decision_list_links_each_request_to_the_thread(world):
+    """A held numbered list of decisions, once a person sends it, carries every request it holds (by text)."""
+    from app.runtime import decisions
+    agent, _ = world
+    cid = await open_case(agent)
+    ids = []
+    with session() as s:
+        for k in ("Pick A or B for the price.", "Pick A or B for the date."):
+            a = Approval(case_id=cid, customer_id="testco", requested_by=agent.id, approver="Bea", decider_name="Bea",
+                         decider_address=STAFF, question=f"DECISION: q\n\n{k}", options=[], status="pending",
+                         due_at=now() + timedelta(hours=1))
+            s.add(a)
+            s.flush()
+            ids.append(a.id)
+        other = Approval(case_id=cid, customer_id="testco", requested_by=agent.id, approver="Bea", decider_name="Bea",
+                         decider_address=STAFF, question="DECISION: q\n\nSomething else.", options=[], status="pending")
+        s.add(other)
+        s.flush()
+        oid = other.id
+    with session() as s:
+        items = [s.get(Approval, i) for i in ids]
+    _, body = decisions.render_batch(items)
+    assert sorted(decisions.link_draft_thread(None, 501, customer_id="testco", to_address=STAFF.upper(),
+                                              body=body)) == ids
+    with session() as s:
+        assert [s.get(Approval, i).mail_thread_id for i in ids] == [501, 501]
+        assert s.get(Approval, oid).mail_thread_id is None
