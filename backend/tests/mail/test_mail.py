@@ -382,3 +382,35 @@ def test_api(world):
     c = TestClient(app)
     assert c.get("/api/mail/threads").json() == []
     assert c.get("/api/mail/threads/1").status_code == 404
+
+
+async def test_quota_of_a_provider_that_counts_received_mail(world, monkeypatch):
+    agent, fake = world
+    monkeypatch.setattr(fake, "counts_received", True, raising=False)
+    monkeypatch.setattr(cfg, "provider_daily_quota", 2)
+    monkeypatch.setattr(cfg, "cooldown_seconds", 0)
+    await send(agent)
+    fake.deliver(SUPPLIER, "Re: Price on order 1", "4.20", thread_id=fake.sent[0]["thread_id"])
+    await service.poll_once()
+    assert service.provider_quota_used(fake) == 2
+    with pytest.raises(ToolError, match="daily quota"):
+        await send(agent, subject="Another")
+    assert len(fake.sent) == 1
+
+
+async def test_old_threads_are_answered_at_their_own_provider(world, monkeypatch):
+    agent, old = world
+    new = FakeProvider("new@team.test")
+    new.name = "newco"
+    new._n = iter(range(100, 200))  # message ids must not collide with the old provider's
+    with session() as s:
+        s.add(MailInbox(provider="newco", provider_inbox_id="new@team.test", address="new@team.test", cursor_at=now()))
+    await send(agent)  # thread starts at the old provider
+    monkeypatch.setattr(service, "_override", None)
+    monkeypatch.setattr(service, "_providers", {"fake": old, "newco": new})
+    monkeypatch.setattr(cfg, "provider", "newco")
+    monkeypatch.setattr(cfg, "cooldown_seconds", 0)
+    await send(agent, to=STAFF, subject="Question", key="buyer", kind="customer")
+    assert len(new.sent) == 1 and new.sent[0]["to"] == STAFF
+    await call("reply_email", ctx(agent), thread_id=1, body="Following up.")
+    assert old.sent[-1]["op"] == "reply" and len(new.sent) == 1

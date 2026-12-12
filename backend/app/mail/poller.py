@@ -27,7 +27,7 @@ async def _loop() -> None:
 
 def startup() -> None:
     global _task
-    if service.get_provider() is None:
+    if not service.any_provider():
         log.info("mail: no API key, inbound poller not started")
         return
     _task = asyncio.get_running_loop().create_task(_loop())

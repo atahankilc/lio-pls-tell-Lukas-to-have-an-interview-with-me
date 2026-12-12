@@ -6,7 +6,7 @@ customer's own files and from who has written to us.
 import logging
 import re
 import time
-from datetime import UTC, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from string import Formatter
 
@@ -24,6 +24,7 @@ from app.mail.provider import (
     InboxInfo,
     MailProvider,
     MailProviderError,
+    ResendInboxProvider,
 )
 from app.runtime import messaging
 
@@ -44,20 +45,44 @@ class MailRefused(Exception):
 
 # ---------- provider ----------
 
-_provider: MailProvider | None = None
+_providers: dict[str, MailProvider] = {}
+_override: MailProvider | None = None
 
 
-def get_provider() -> MailProvider | None:
-    """The configured provider, or None when there is no API key."""
-    global _provider
-    if _provider is None and settings.agentmail_api_key:
-        _provider = AgentMailProvider(settings.agentmail_api_key)
-    return _provider
+def _build(name: str) -> MailProvider | None:
+    if name == "agentmail" and settings.agentmail_api_key:
+        return AgentMailProvider(settings.agentmail_api_key)
+    if name == "resend" and cfg.resend_api_key and cfg.domain:
+        return ResendInboxProvider(cfg.resend_api_key, cfg.domain)
+    return None
+
+
+def get_provider(name: str | None = None) -> MailProvider | None:
+    """The provider for new mail (MAIL_PROVIDER), or the named one for an existing inbox.
+
+    None when that provider has no key configured.
+    """
+    if _override is not None:
+        return _override
+    name = name or cfg.provider
+    if name not in _providers:
+        p = _build(name)
+        if p is None:
+            return None
+        _providers[name] = p
+    return _providers[name]
+
+
+def any_provider() -> bool:
+    """Whether some provider has a key, so there is mail to poll."""
+    return _override is not None or any(get_provider(n) for n in ("agentmail", "resend"))
 
 
 def set_provider(p: MailProvider | None) -> None:
-    global _provider
-    _provider = p
+    """Use this provider for everything (tests), or go back to the configured ones with None."""
+    global _override
+    _override = p
+    _providers.clear()
 
 
 # ---------- small helpers ----------
@@ -315,9 +340,16 @@ def may_review(reviewer_id: str, author_id: str) -> bool:
 # ---------- inboxes ----------
 
 def inbox_for(agent_id: str | None) -> MailInbox | None:
-    """The agent's own inbox if it has one, else the shared company inbox."""
+    """The agent's own inbox if it has one, else the shared company inbox.
+
+    Inboxes at the provider for new mail come first; older ones are the fallback.
+    """
+    active = get_provider()
     with session() as s:
         rows = list(s.scalars(select(MailInbox).order_by(MailInbox.id)))
+    if active is not None:
+        current = [i for i in rows if i.provider == active.name]
+        rows = current or rows
     own = [i for i in rows if agent_id and i.agent_id == agent_id]
     shared = [i for i in rows if i.agent_id is None]
     return (own or shared or [None])[0]
@@ -361,7 +393,8 @@ async def setup_inbox(agent_id: str | None = None, address: str | None = None) -
     """
     provider = get_provider()
     if provider is None:
-        raise MailProviderError("No mail API key configured (AGENTMAIL_API_KEY).")
+        raise MailProviderError(f"No key configured for the mail provider {cfg.provider!r} "
+                                "(AGENTMAIL_API_KEY, or RESEND_API_KEY and MAIL_DOMAIN).")
     prefer = norm_address(address or cfg.inbox_address) or None
     info = await _find_inbox(provider, prefer, create=True, agent_id=agent_id)
     await provider.fetch_new(info.inbox_id, after=now(), skip_ids=set())  # read access works
@@ -404,7 +437,41 @@ def _live_inbox(agent_id: str) -> tuple[MailProvider | None, MailInbox | None]:
         raise MailRefused("Email is not configured (no provider key). Tell your manager; nothing was sent.")
     if inbox is None:
         raise MailRefused("No inbox has been set up yet. Tell your manager; nothing was sent.")
-    return provider, inbox
+    return provider_for(inbox), inbox
+
+
+def provider_for(inbox: MailInbox) -> MailProvider:
+    """The provider an inbox lives at. Raises MailRefused when its key is gone."""
+    p = get_provider(inbox.provider)
+    if p is None:
+        raise MailRefused(f"The inbox {inbox.address} is at {inbox.provider}, which has no key configured any more. "
+                          "Tell your manager; nothing was sent.")
+    check_provider_quota(p)
+    return p
+
+
+def provider_quota_used(provider: MailProvider) -> int:
+    """Mail the provider has counted against the account today (UTC), sent and received."""
+    since = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+    with session() as s:
+        addrs = list(s.scalars(select(MailInbox.address).where(MailInbox.provider == provider.name)))
+        if not addrs:
+            return 0
+        return s.scalar(select(func.count()).select_from(MailMessage).where(
+            MailMessage.at >= since, MailMessage.dry_run.is_(False),
+            ((MailMessage.direction == "out") & MailMessage.from_address.in_(addrs))
+            | ((MailMessage.direction == "in") & MailMessage.to_address.in_(addrs)))) or 0
+
+
+def check_provider_quota(provider: MailProvider) -> None:
+    """Providers that count received mail too (Resend) stop for the day at their quota."""
+    if not getattr(provider, "counts_received", False) or cfg.provider_daily_quota <= 0:
+        return
+    used = provider_quota_used(provider)
+    if used >= cfg.provider_daily_quota:
+        raise MailRefused(f"The mail provider's daily quota is used up ({used} of {cfg.provider_daily_quota} mails sent "
+                          "and received today, UTC). Nothing was sent. Note what you wanted to send; it can go out after "
+                          "midnight UTC. Tell your manager it is waiting.")
 
 
 async def send_email(*, agent_id: str, customer_id: str | None, to: str, subject: str, body: str, to_name: str,
@@ -483,6 +550,8 @@ async def reply_email(*, agent_id: str, thread_id: int, body: str, intent: str =
     if inbox and t.inbox_id:
         with session() as s:
             inbox = s.get(MailInbox, t.inbox_id) or inbox  # answer from the inbox the thread lives in
+        if provider:
+            provider = provider_for(inbox)
     customer, agent = _customer_and_agent(t.customer_id, agent_id)
     text = compose(body, agent, customer)
     subject = t.subject if norm_subject(t.subject) != t.subject.lower() else f"Re: {t.subject}"
@@ -870,13 +939,13 @@ def ingest(msg: InboundMessage, inbox: MailInbox | None = None) -> MailMessage |
 
 async def poll_once() -> int:
     """Fetch and store new inbound mail for every inbox. Returns how many were new."""
-    provider = get_provider()
-    if provider is None:
-        return 0
     with session() as s:
-        inboxes = list(s.scalars(select(MailInbox).where(MailInbox.provider == provider.name)))
+        inboxes = list(s.scalars(select(MailInbox)))
     new = 0
     for inbox in inboxes:
+        provider = get_provider(inbox.provider)
+        if provider is None:
+            continue
         after = (inbox.cursor_at or inbox.created_at) - timedelta(minutes=5)
         with session() as s:
             skip = set(s.scalars(select(MailMessage.provider_message_id).where(

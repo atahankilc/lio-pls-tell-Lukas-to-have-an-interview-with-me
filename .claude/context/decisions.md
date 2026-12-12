@@ -253,7 +253,10 @@ Consequence: a `ResendInboxProvider` behind `MailProvider`; AgentMail threads st
 they close. Every new address is registered as a sender in the portal before it sends. Inboxes live on the
 subdomain `team.atem-lab.com` (user: "alt domain olsun"), added in Resend on 12 Dec with sending and
 receiving on (region eu-west-1); its DNS records (DKIM TXT, two SPF CNAMEs, one MX) go into GoDaddy.
-Open: the 100/day quota caps how much the agents can mail.
+The domain is verified for sending and receiving (12 Dec). The account stays on the free plan for
+now (user: "şuan ücretsizde kalalım"); the mail module stops new mail for the day when sent plus
+received mail at Resend reaches MAIL_PROVIDER_DAILY_QUOTA (default 90, leaving room for the site).
+If the agents keep hitting it, a paid plan is reconsidered.
 
 ## D-030: Step 2 contracts accepted: ingestion, document types, company model, claims, layered briefing (Sat 12 Dec; user)
 

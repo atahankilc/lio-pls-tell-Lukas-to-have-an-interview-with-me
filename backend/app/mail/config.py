@@ -3,8 +3,10 @@
 Environment (or the repo-root .env): MAIL_DRY_RUN, MAIL_DAILY_CAP,
 MAIL_COOLDOWN_SECONDS, MAIL_ALLOWLIST, MAIL_POLL_SECONDS, MAIL_INBOX_USERNAME,
 MAIL_INBOX_DISPLAY_NAME, MAIL_INBOX_ADDRESS, MAIL_REQUIRE_APPROVAL,
-MAIL_COMPANY_NAME, MAIL_COMPANY_URL, MAIL_SIGNATURE_TEMPLATE, MAIL_DISCLOSE_AI.
+MAIL_COMPANY_NAME, MAIL_COMPANY_URL, MAIL_SIGNATURE_TEMPLATE, MAIL_DISCLOSE_AI,
+MAIL_PROVIDER, MAIL_DOMAIN, MAIL_PROVIDER_DAILY_QUOTA, RESEND_API_KEY.
 """
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.core.config import REPO_ROOT
@@ -34,6 +36,15 @@ class MailSettings(BaseSettings):
                                "on behalf of {customer} Procurement\n{url}")
     disclose_ai: bool = True  # adds " (AI agent)" after the title
     inbox_address: str = ""  # which existing inbox to use: its address or a distinctive part of it
+
+    # Which provider new inboxes and new threads use: "agentmail" or "resend". Threads that
+    # began at the other provider keep being read and answered there while its key is set.
+    provider: str = "agentmail"
+    domain: str = ""  # our own domain for Resend inboxes, e.g. a subdomain with receiving on
+    resend_api_key: str = Field(default="", validation_alias="RESEND_API_KEY")
+    # Mail per UTC day that the provider counts against the account, sent and received
+    # together (Resend's free plan: 100). 0 means the provider has no such quota.
+    provider_daily_quota: int = 90
 
 
 cfg = MailSettings()
