@@ -1118,3 +1118,36 @@
   text-transform: none;
   color: var(--ink);
 }
+
+.cv-tl-head {
+  justify-content: flex-start;
+}
+.cv-tl-head .cv-tl-filters {
+  margin-left: auto;
+}
+.cv-tl-head .cv-latest {
+  margin: 0;
+}
+.cv-mode {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--paper-3);
+}
+.cv-mode button {
+  height: 28px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--ink-2);
+  font: 800 12.5px/1 var(--cond);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.cv-mode button.on {
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: 0 1px 2px rgba(28, 27, 24, 0.12);
+}

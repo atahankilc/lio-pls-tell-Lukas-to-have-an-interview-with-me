@@ -9,6 +9,7 @@ import { isOpen, isShortage, money, nameOf, type CaseState, type WorldState } fr
 import { gap } from "./caseStory";
 import { Icon } from "./Icon";
 import { useLive } from "./Panels";
+import { FlowChart } from "./FlowChart";
 import { CaseTrust, NEEDS_YOU_EVENTS, TurnCard, itemKind, itemTitle } from "./YourTurn";
 import "./cases.css";
 
@@ -337,6 +338,9 @@ function CaseDetail({ caseId, state, onAgent }: { caseId: number; state: WorldSt
   const [flow, setFlow] = useState<CaseFlow | null>(null);
   const [failed, setFailed] = useState(false);
   const [shown, setShown] = useState<Shown>("all");
+  // how the story is drawn: the chart of who did what to whom (the default), or a list to read down
+  const [mode, setMode] = useState<"chart" | "list">(() => (localStorage.getItem("cases.mode") === "list" ? "list" : "chart"));
+  useEffect(() => localStorage.setItem("cases.mode", mode), [mode]);
   const [openNode, setOpenNode] = useState<string | null>(null);
   const [showEvidence, setShowEvidence] = useState(false);
   const main = useRef<HTMLDivElement>(null);
@@ -362,8 +366,16 @@ function CaseDetail({ caseId, state, onAgent }: { caseId: number; state: WorldSt
   const jump = (id: string) => {
     setShown("all");
     setOpenNode(id);
-    requestAnimationFrame(() => main.current?.querySelector(`[data-node="${id}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" }));
+    requestAnimationFrame(() => {
+      const el = main.current?.querySelector(mode === "chart" ? `[data-card="${id}"]` : `[data-node="${id}"]`);
+      el?.scrollIntoView({ block: "center", inline: "center", behavior: "smooth" });
+    });
   };
+  const picked = mode === "chart" && openNode ? flow?.nodes.find((n) => n.id === openNode) : undefined;
+  const customerName = useMemo(() => {
+    const id = Object.keys(state.places).find((p) => p.startsWith("customer:"));
+    return (id && state.places[id]?.name) || "Customer";
+  }, [state.places]);
   const nodeFor = (o: FlowOpenItem): FlowNode | undefined => {
     const ns = flow?.nodes ?? [];
     if (o.approval_id != null) return ns.find((n) => n.kind === "ask" && n.refs.approval_id === o.approval_id);
@@ -496,22 +508,39 @@ function CaseDetail({ caseId, state, onAgent }: { caseId: number; state: WorldSt
               )}
             </section>
 
-            <section className="cv-timeline" aria-label="What happened">
+            <section className={`cv-timeline${mode === "chart" ? " chart" : ""}`} aria-label="What happened">
               <header className="cv-tl-head">
                 <h3>What happened</h3>
-                <button className="hud-link cv-latest" onClick={() => main.current?.scrollTo({ top: main.current.scrollHeight, behavior: "smooth" })}>
-                  Latest ↓
-                </button>
-                <div className="cv-tl-filters" role="tablist" aria-label="Show">
+                <div className="cv-mode" role="tablist" aria-label="Draw it as">
+                  <button role="tab" aria-selected={mode === "chart"} className={mode === "chart" ? "on" : ""} onClick={() => setMode("chart")} title="Who did what, to whom, and when">
+                    Flow chart
+                  </button>
+                  <button role="tab" aria-selected={mode === "list"} className={mode === "list" ? "on" : ""} onClick={() => setMode("list")} title="The same, as a list to read down">
+                    List
+                  </button>
+                </div>
+                {mode === "list" && (
+                  <button className="hud-link cv-latest" onClick={() => main.current?.scrollTo({ top: main.current.scrollHeight, behavior: "smooth" })}>
+                    Latest ↓
+                  </button>
+                )}
+                {mode === "list" && <div className="cv-tl-filters" role="tablist" aria-label="Show">
                   {SHOWN.filter(([k]) => k === "all" || counts[k]).map(([k, label]) => (
                     <button key={k} role="tab" aria-selected={shown === k} className={shown === k ? "on" : ""} onClick={() => setShown(k)}>
                       {label}
                       <small>{counts[k] ?? 0}</small>
                     </button>
                   ))}
-                </div>
+                </div>}
               </header>
-              <Timeline nodes={nodes} openNode={openNode} setOpenNode={setOpenNode} closed={closed} waitingOn={c.waiting_on} />
+              {mode === "chart" ? (
+                <>
+                  <FlowChart flow={flow} customerName={customerName} selected={openNode ?? undefined} onPick={(n) => setOpenNode(openNode === n.id ? null : n.id)} isOpen={!closed} waitingOn={c.waiting_on} />
+                  {picked && <Picked n={picked} onClose={() => setOpenNode(null)} />}
+                </>
+              ) : (
+                <Timeline nodes={nodes} openNode={openNode} setOpenNode={setOpenNode} closed={closed} waitingOn={c.waiting_on} />
+              )}
             </section>
           </>
         )}
@@ -705,6 +734,27 @@ function Entry({ n, open, onToggle }: { n: FlowNode; open: boolean; onToggle: ()
         {open && <Detail n={n} mail={m} />}
       </div>
     </li>
+  );
+}
+
+/** The act picked in the chart, in full, under it. */
+function Picked({ n, onClose }: { n: FlowNode; onClose: () => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => ref.current?.scrollIntoView({ block: "nearest", behavior: "smooth" }), [n.id]);
+  const m = n.kind === "mail_out" || n.kind === "mail_in" ? mailParts(n) : null;
+  return (
+    <div className="cv-picked" ref={ref}>
+      <header className="cv-picked-head">
+        <div>
+          <p>{words(n.kind)}</p>
+          <h4>{m?.subject || n.title}</h4>
+        </div>
+        <button className="iconbtn" onClick={onClose} aria-label="Close">
+          <Icon name="close" size={16} />
+        </button>
+      </header>
+      <Detail n={n} mail={m} />
+    </div>
   );
 }
 
