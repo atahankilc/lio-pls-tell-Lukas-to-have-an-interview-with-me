@@ -114,6 +114,16 @@ def passes_bar(r: dict) -> bool:
             and (r["tnr"] or 0) >= BAR)
 
 
+def faithful(g: GoldItem) -> bool:
+    """Was the item's input what the judge really read? Mail inputs rebuilt after the fact show the case card as
+    it is now, with replies that came later, so a checker reading them sees 'repeats' that were not there
+    (checker-v5 passed 88-91 % of good mails on stored inputs, 37-45 % on rebuilt ones). Those are kept as
+    labels but not used to calibrate. Nor are items whose blind second label disagreed with the first
+    (meta.ambiguous): the rubric does not settle them."""
+    meta = g.meta or {}
+    return not (meta.get("rebuilt") or ":draft:" in g.key or meta.get("ambiguous"))
+
+
 def calibrated_from(total: dict, real: dict) -> bool:
     """The bar must hold overall and on labels about real items (not made bad by code). Mutations are easy
     negatives: a judge can catch all of them and none of the real bad items (finding_supported v2 did, 0 of 3)."""
@@ -126,9 +136,11 @@ async def calibrate(judge: str, split: str = "heldout", concurrency: int = 4) ->
     from app.management import langfuse_client as lf
     version = current_version(judge)
     with session() as s:
-        items = [{"key": g.key, "input": g.input, "label": g.label, "labeler": g.labeler}
-                 for g in s.scalars(select(GoldItem).where(GoldItem.judge == judge, GoldItem.split == split,
-                                                           GoldItem.label.is_not(None)))]
+        rows = list(s.scalars(select(GoldItem).where(GoldItem.judge == judge, GoldItem.split == split,
+                                                     GoldItem.label.is_not(None))))
+    items = [{"key": g.key, "input": g.input, "label": g.label, "labeler": g.labeler}
+             for g in rows if faithful(g)]
+    unfaithful = len(rows) - len(items)
     if not items:
         return {"judge": judge, "error": f"no labelled {split} items"}
     by_key = {i["key"]: i for i in items}
@@ -183,6 +195,7 @@ async def calibrate(judge: str, split: str = "heldout", concurrency: int = 4) ->
     events.emit("eval.calibrated", judge=judge, version=version, calibrated=ok, tpr=total["tpr"], tnr=total["tnr"],
                 n_fail=total["n_fail"], n_pass=total["n_pass"])
     return {"judge": judge, "version": version, "split": split, "calibrated": ok, **total, "by_labeler": per,
+            "unfaithful_skipped": unfaithful, "real": real,
             "cost_usd": cost, "experiment_url": url}
 
 
