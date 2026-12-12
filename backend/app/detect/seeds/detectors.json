@@ -1,139 +1,139 @@
 {
- "version": 1,
- "note": "Detectors (D-032): one SQL each over cv_* and doc_* views, returning findings with the columns dedupe_key, title, summary, supplier, order_no, part, amount, currency, due_at, evidence. {today} and the params are filled in by code. Macros nk(), num(), dt() normalise identifiers, numbers and dates.",
- "detectors": [
-  {
-   "key": "price_above_reference",
-   "case_type": "price_above_contract",
-   "description": "Order lines priced above the agreed or listed price of the same part and supplier, at the order date.",
-   "requires": [
-    "cv_purchase_order_line",
-    "cv_part_price"
-   ],
-   "params": {
-    "tolerance": 0.005
-   },
-   "sql": "WITH po AS (SELECT p.*, p.unit_price / coalesce(nullif(p.price_unit, 0), 1) AS paid FROM cv_purchase_order_line p WHERE coalesce(p.status, 'open') <> 'cancelled' AND p.unit_price IS NOT NULL), ref AS (SELECT * FROM cv_part_price WHERE coalesce(kind, 'master') <> 'announced'), m AS (SELECT po.order_no, po.line, po.supplier, po.part, po.quantity, po.currency, po.paid, po.source, min(ref.price) AS agreed, any_value(ref.source) AS ref_source FROM po JOIN ref ON nk(ref.part) = nk(po.part) AND (ref.supplier IS NULL OR nk(ref.supplier) = nk(po.supplier)) AND (ref.currency IS NULL OR po.currency IS NULL OR upper(ref.currency) = upper(po.currency)) AND (ref.valid_from IS NULL OR po.order_date IS NULL OR po.order_date >= ref.valid_from) AND (ref.valid_to IS NULL OR po.order_date IS NULL OR po.order_date <= ref.valid_to) GROUP BY ALL) SELECT 'price:' || nk(supplier) || ':' || nk(part) AS dedupe_key, 'Paid above the agreed price for ' || part || ' (' || supplier || ')' AS title, count(*) || ' order line(s) at up to ' || round(max(paid), 4) || ' ' || coalesce(any_value(currency), '') || ' per unit against an agreed ' || round(min(agreed), 4) || ' from ' || any_value(ref_source) AS summary, supplier, string_agg(DISTINCT order_no, ', ') AS order_no, part, sum((paid - agreed) * quantity) AS amount, any_value(currency) AS currency, NULL::DATE AS due_at, 'order lines ' || string_agg(DISTINCT order_no || '/' || line, ', ') || ' in ' || any_value(source) || '; agreed price in ' || any_value(ref_source) AS evidence FROM m WHERE paid > agreed * (1 + {tolerance}) GROUP BY supplier, part"
-  },
-  {
-   "key": "confirmation_price_above_order",
-   "case_type": "price_above_contract",
-   "description": "A supplier's order confirmation states a higher unit price than the order.",
-   "requires": [
-    "cv_purchase_order_line",
-    "doc_order_confirmation"
-   ],
-   "params": {
-    "tolerance": 0.005
-   },
-   "sql": "WITH c AS (SELECT nk(order_number) AS o, nk(line) AS l, num(unit_price) / coalesce(nullif(num(price_unit), 0), 1) AS cp, dt(confirmed_date) AS cd, source_path, quote FROM doc_order_confirmation WHERE order_number IS NOT NULL), p AS (SELECT p.*, p.unit_price / coalesce(nullif(p.price_unit, 0), 1) AS pp FROM cv_purchase_order_line p) SELECT 'confprice:' || nk(p.order_no) AS dedupe_key, 'Order ' || p.order_no || ' confirmed at a higher price than ordered' AS title, count(*) || ' line(s) confirmed at up to ' || round(max(c.cp), 4) || ' against ' || round(min(p.pp), 4) || ' ' || coalesce(any_value(p.currency), '') || ' ordered' AS summary, any_value(p.supplier) AS supplier, p.order_no, string_agg(DISTINCT p.part, ', ') AS part, sum((c.cp - p.pp) * p.quantity) AS amount, any_value(p.currency) AS currency, min(p.requested_date) AS due_at, string_agg(DISTINCT c.source_path || ': \"' || coalesce(c.quote, '') || '\"', ' || ') AS evidence FROM c JOIN p ON c.o = nk(p.order_no) AND (c.l IS NULL OR c.l = nk(p.line)) WHERE c.cp IS NOT NULL AND p.pp IS NOT NULL AND c.cp > p.pp * (1 + {tolerance}) GROUP BY p.order_no"
-  },
-  {
-   "key": "confirmation_later_than_requested",
-   "case_type": "late_or_unconfirmed_order",
-   "description": "An open order line confirmed for a date later than the customer requested.",
-   "requires": [
-    "cv_purchase_order_line",
-    "doc_order_confirmation"
-   ],
-   "params": {
-    "grace_days": 2
-   },
-   "sql": "WITH c AS (SELECT nk(order_number) AS o, nk(line) AS l, num(unit_price) / coalesce(nullif(num(price_unit), 0), 1) AS cp, dt(confirmed_date) AS cd, source_path, quote FROM doc_order_confirmation WHERE order_number IS NOT NULL), p AS (SELECT p.*, p.unit_price / coalesce(nullif(p.price_unit, 0), 1) AS pp FROM cv_purchase_order_line p) SELECT 'confdate:' || nk(p.order_no) AS dedupe_key, 'Order ' || p.order_no || ' confirmed later than requested' AS title, count(*) || ' open line(s) confirmed for ' || strftime(max(c.cd), '%d %b %Y') || ', requested ' || strftime(min(p.requested_date), '%d %b %Y') AS summary, any_value(p.supplier) AS supplier, p.order_no, string_agg(DISTINCT p.part, ', ') AS part, sum(p.quantity * coalesce(p.pp, 0)) AS amount, any_value(p.currency) AS currency, min(p.requested_date) AS due_at, string_agg(DISTINCT c.source_path || ': \"' || coalesce(c.quote, '') || '\"', ' || ') AS evidence FROM c JOIN p ON c.o = nk(p.order_no) AND (c.l IS NULL OR c.l = nk(p.line)) WHERE coalesce(p.status, 'open') = 'open' AND c.cd > p.requested_date + {grace_days} GROUP BY p.order_no"
-  },
-  {
-   "key": "unconfirmed_due_soon",
-   "case_type": "late_or_unconfirmed_order",
-   "description": "Open order lines due soon (or just overdue) with no order confirmation on file.",
-   "requires": [
-    "cv_purchase_order_line",
-    "doc_order_confirmation"
-   ],
-   "params": {
-    "horizon_days": 21,
-    "past_days": 14
-   },
-   "sql": "WITH p AS (SELECT p.*, coalesce(p.requested_date, p.promised_date) AS due, p.unit_price / coalesce(nullif(p.price_unit, 0), 1) AS pp FROM cv_purchase_order_line p WHERE coalesce(p.status, 'open') = 'open') SELECT 'unconf:' || nk(p.order_no) AS dedupe_key, 'Order ' || p.order_no || ' is due ' || strftime(min(p.due), '%d %b') || ' without a confirmation' AS title, count(*) || ' open line(s), due ' || strftime(min(p.due), '%d %b %Y') || '; no order confirmation on file' || CASE WHEN bool_or(p.confirmed = 'no') THEN ' and the export marks it unconfirmed' ELSE '' END AS summary, any_value(p.supplier) AS supplier, p.order_no, string_agg(DISTINCT p.part, ', ') AS part, sum(p.quantity * coalesce(p.pp, 0)) AS amount, any_value(p.currency) AS currency, min(p.due) AS due_at, 'order ' || p.order_no || ' in ' || any_value(p.source) || '; no document of type order_confirmation names it' AS evidence FROM p WHERE p.due BETWEEN {today} - {past_days} AND {today} + {horizon_days} AND coalesce(p.confirmed, '') <> 'yes' AND NOT EXISTS (SELECT 1 FROM doc_order_confirmation c WHERE nk(c.order_number) = nk(p.order_no)) GROUP BY p.order_no"
-  },
-  {
-   "key": "short_receipt_closed",
-   "case_type": "short_receipt",
-   "description": "Order lines closed although less was received than ordered.",
-   "requires": [
-    "cv_purchase_order_line",
-    "cv_goods_receipt"
-   ],
-   "params": {
-    "tolerance": 0.02,
-    "lookback_days": 120
-   },
-   "sql": "WITH r AS (SELECT nk(order_no) AS o, nk(line) AS l, sum(quantity) AS q, max(date) AS d, string_agg(receipt, ', ') AS rs FROM cv_goods_receipt GROUP BY 1, 2) SELECT 'short:' || nk(p.order_no) || ':' || nk(p.line) AS dedupe_key, 'Order ' || p.order_no || ' line ' || p.line || ' closed short' AS title, 'Ordered ' || p.quantity || ', received ' || r.q || ' (receipts ' || r.rs || '), and the line is closed' AS summary, p.supplier, p.order_no, p.part, (p.quantity - r.q) * coalesce(p.unit_price / coalesce(nullif(p.price_unit, 0), 1), 0) AS amount, p.currency, NULL::DATE AS due_at, 'order line ' || p.order_no || '/' || p.line || ' in ' || p.source || '; receipts ' || r.rs AS evidence FROM cv_purchase_order_line p JOIN r ON r.o = nk(p.order_no) AND r.l = nk(p.line) WHERE p.status = 'closed' AND r.q < p.quantity * (1 - {tolerance}) AND r.d >= {today} - {lookback_days}"
-  },
-  {
-   "key": "delivery_note_vs_booking",
-   "case_type": "booking_mismatch",
-   "description": "The quantity on a supplier's delivery note differs from the quantity booked as received.",
-   "requires": [
-    "cv_goods_receipt",
-    "doc_delivery_note"
-   ],
-   "params": {
-    "tolerance": 0.01
-   },
-   "sql": "WITH d AS (SELECT nk(delivery_note_number) AS n, nk(part_number) AS pt, sum(num(quantity)) AS q, any_value(source_path) AS sp, any_value(quote) AS qu, any_value(correction) AS corr FROM doc_delivery_note WHERE num(quantity) IS NOT NULL AND delivery_note_number IS NOT NULL GROUP BY 1, 2), g AS (SELECT nk(delivery_note) AS n, nk(part) AS pt, sum(quantity) AS q, any_value(order_no) AS o, any_value(line) AS l, string_agg(receipt, ', ') AS rs FROM cv_goods_receipt WHERE delivery_note IS NOT NULL GROUP BY 1, 2) SELECT 'note:' || d.n || ':' || coalesce(d.pt, '') AS dedupe_key, 'Delivery note ' || d.n || ': booked ' || g.q || ', the note says ' || d.q AS title, 'Receipts ' || g.rs || ' book ' || g.q || ' against order ' || coalesce(g.o, '?') || '; the delivery note shows ' || d.q || CASE WHEN d.corr IS NOT NULL AND d.corr <> '' THEN ' (note correction: ' || d.corr || ')' ELSE '' END AS summary, p.supplier, g.o AS order_no, coalesce(p.part, d.pt) AS part, abs(g.q - d.q) * coalesce(p.unit_price / coalesce(nullif(p.price_unit, 0), 1), 0) AS amount, p.currency, NULL::DATE AS due_at, d.sp || ': \"' || coalesce(d.qu, '') || '\"; receipts ' || g.rs AS evidence FROM d JOIN g ON d.n = g.n AND (d.pt IS NULL OR g.pt IS NULL OR d.pt = g.pt) LEFT JOIN cv_purchase_order_line p ON nk(p.order_no) = nk(g.o) AND nk(p.line) = nk(g.l) WHERE abs(g.q - d.q) > greatest(d.q, 1) * {tolerance}"
-  },
-  {
-   "key": "failed_lot_in_stock",
-   "case_type": "failed_lot",
-   "description": "A lot that failed incoming inspection is still in stock.",
-   "requires": [
-    "cv_stock",
-    "doc_inspection_report"
-   ],
-   "params": {},
-   "sql": "WITH pr AS (SELECT nk(part) AS p, avg(price) AS price, any_value(currency) AS currency FROM cv_part_price GROUP BY 1) SELECT 'lot:' || nk(r.lot) AS dedupe_key, 'Lot ' || r.lot || ' failed inspection and is in stock' AS title, 'Inspection result \"' || r.result || '\"' || coalesce(' (' || r.disposition || ')', '') || '; stock shows ' || s.quantity || ' of ' || s.part || ' in lot ' || s.lot AS summary, NULL AS supplier, r.order_number AS order_no, s.part, s.quantity * coalesce(pr.price, 0) AS amount, pr.currency, NULL::DATE AS due_at, r.source_path || ': \"' || coalesce(r.quote, '') || '\"; stock lot ' || s.lot AS evidence FROM doc_inspection_report r JOIN cv_stock s ON nk(s.lot) = nk(r.lot) LEFT JOIN pr ON pr.p = nk(s.part) WHERE regexp_matches(lower(coalesce(r.result, '') || ' ' || coalesce(r.disposition, '')), 'fail|reject|nok|not ok|n\\.i\\.o|nicht|block|non.?conform|quarantin') AND s.quantity > 0"
-  },
-  {
-   "key": "contract_expiring",
-   "case_type": "contract_renewal",
-   "description": "A supplier contract ends soon (or just ended) while orders run past its end.",
-   "requires": [
-    "cv_purchase_order_line",
-    "cv_supplier",
-    "doc_contract"
-   ],
-   "params": {
-    "horizon_days": 45,
-    "past_days": 14
-   },
-   "sql": "WITH x AS (SELECT coalesce(contract_number, source_path) AS kn, any_value(supplier) AS sup, max(dt(valid_to)) AS vt, arg_max(source_path, dt(valid_to)) AS sp, arg_max(quote, dt(valid_to)) AS qu FROM doc_contract WHERE dt(valid_to) IS NOT NULL GROUP BY 1), s AS (SELECT supplier, name FROM cv_supplier), k AS (SELECT x.*, coalesce(any_value(s.supplier), x.sup) AS sid FROM x LEFT JOIN s ON nk(x.sup) IN (nk(s.supplier), nk(s.name)) OR (length(nk(x.sup)) >= 4 AND (nk(s.name) LIKE nk(x.sup) || '%' OR nk(x.sup) LIKE nk(s.name) || '%')) GROUP BY ALL) SELECT 'contract:' || nk(k.kn) AS dedupe_key, 'Contract ' || k.kn || ' ends ' || strftime(k.vt, '%d %b %Y') AS title, 'Contract with ' || coalesce(k.sid, '?') || ' ends ' || strftime(k.vt, '%d %b %Y') || '; ' || count(p.order_no) || ' open order line(s) are due after that' AS summary, k.sid AS supplier, string_agg(DISTINCT p.order_no, ', ') AS order_no, NULL AS part, sum(p.quantity * coalesce(p.unit_price / coalesce(nullif(p.price_unit, 0), 1), 0)) AS amount, any_value(p.currency) AS currency, k.vt AS due_at, k.sp || ': \"' || coalesce(k.qu, '') || '\"' AS evidence FROM k LEFT JOIN cv_purchase_order_line p ON nk(p.supplier) = nk(k.sid) AND coalesce(p.status, 'open') = 'open' AND coalesce(p.requested_date, p.promised_date) > k.vt WHERE k.vt BETWEEN {today} - {past_days} AND {today} + {horizon_days} GROUP BY k.kn, k.sid, k.vt, k.sp, k.qu HAVING count(p.order_no) > 0"
-  },
-  {
-   "key": "price_notice_deadline",
-   "case_type": "supplier_price_increase",
-   "description": "A supplier announced a price increase or surcharge that takes effect, or needs an answer, soon.",
-   "requires": [
-    "cv_purchase_order_line",
-    "doc_supplier_notice"
-   ],
-   "params": {
-    "horizon_days": 45,
-    "past_days": 14
-   },
-   "sql": "WITH n AS (SELECT * , coalesce(dt(response_deadline), dt(effective_date)) AS due, num(new_value) - num(old_value) AS delta FROM doc_supplier_notice), q AS (SELECT nk(part) AS pt, sum(quantity) AS qty, any_value(currency) AS currency FROM cv_purchase_order_line WHERE coalesce(status, 'open') = 'open' GROUP BY 1) SELECT 'notice:' || nk(n.source_path) AS dedupe_key, 'Supplier notice: ' || coalesce(any_value(n.kind), 'change') || ' from ' || strftime(min(n.due), '%d %b %Y') AS title, count(*) || ' change(s): ' || string_agg(coalesce(n.part_number, '') || ' ' || coalesce(n.old_value, '?') || ' -> ' || coalesce(n.new_value, '?'), '; ') AS summary, any_value(n.supplier) AS supplier, NULL AS order_no, string_agg(DISTINCT n.part_number, ', ') AS part, sum(coalesce(n.delta, 0) * coalesce(q.qty, 0)) AS amount, coalesce(any_value(n.currency), any_value(q.currency)) AS currency, min(n.due) AS due_at, any_value(n.source_path) || ': \"' || coalesce(any_value(n.quote), '') || '\"' AS evidence FROM n LEFT JOIN q ON q.pt = nk(n.part_number) WHERE n.due BETWEEN {today} - {past_days} AND {today} + {horizon_days} AND (regexp_matches(lower(coalesce(n.kind, '') || ' ' || coalesce(n.change, '')), 'price|surcharge|increase|cost|preis|prix|precio') OR n.delta > 0) GROUP BY n.source_path"
-  },
-  {
-   "key": "directive_due",
-   "case_type": "internal_directive",
-   "description": "An internal directive asks for something by a date that is close.",
-   "requires": [
-    "doc_internal_directive"
-   ],
-   "params": {
-    "horizon_days": 30,
-    "past_days": 7
-   },
-   "sql": "SELECT 'directive:' || nk(source_path) || ':' || nk(coalesce(part_number, ask)) AS dedupe_key, 'Directive due ' || strftime(dt(due_date), '%d %b %Y') || ': ' || left(ask, 120) AS title, coalesce(owner, '?') || ' asks: ' || ask || coalesce(' (suppliers: ' || affected_suppliers || ')', '') AS summary, affected_suppliers AS supplier, NULL AS order_no, part_number AS part, NULL::DOUBLE AS amount, NULL AS currency, dt(due_date) AS due_at, source_path || ': \"' || coalesce(quote, '') || '\"' AS evidence FROM doc_internal_directive WHERE dt(due_date) BETWEEN {today} - {past_days} AND {today} + {horizon_days}"
-  }
- ]
+  "version": 2,
+  "note": "Detectors (D-032): one SQL each over cv_* and doc_* views, returning findings with the columns dedupe_key, title, summary, supplier, order_no, part, amount, currency, due_at, evidence. {today} and the params are filled in by code. Macros nk(), num(), dt() normalise identifiers, numbers and dates.",
+  "detectors": [
+    {
+      "key": "price_above_reference",
+      "case_type": "price_above_contract",
+      "description": "Order lines priced above the agreed or listed price of the same part and supplier, at the order date.",
+      "requires": [
+        "cv_purchase_order_line",
+        "cv_part_price"
+      ],
+      "params": {
+        "tolerance": 0.005
+      },
+      "sql": "WITH po AS (SELECT p.*, p.unit_price / coalesce(nullif(p.price_unit, 0), 1) AS paid FROM cv_purchase_order_line p WHERE coalesce(p.status, 'open') <> 'cancelled' AND p.unit_price IS NOT NULL), ref AS (SELECT * FROM cv_part_price WHERE coalesce(kind, 'master') <> 'announced'), m AS (SELECT po.order_no, po.line, po.supplier, po.part, po.quantity, po.currency, po.paid, po.source, min(ref.price) AS agreed, any_value(ref.source) AS ref_source FROM po JOIN ref ON nk(ref.part) = nk(po.part) AND (ref.supplier IS NULL OR nk(ref.supplier) = nk(po.supplier)) AND (ref.currency IS NULL OR po.currency IS NULL OR upper(ref.currency) = upper(po.currency)) AND (ref.valid_from IS NULL OR po.order_date IS NULL OR po.order_date >= ref.valid_from) AND (ref.valid_to IS NULL OR po.order_date IS NULL OR po.order_date <= ref.valid_to) GROUP BY ALL) SELECT 'price:' || nk(supplier) || ':' || nk(part) AS dedupe_key, 'Paid above the agreed price for ' || part || ' (' || supplier || ')' AS title, count(*) || ' order line(s) at up to ' || round(max(paid), 4) || ' ' || coalesce(any_value(currency), '') || ' per unit against an agreed ' || round(min(agreed), 4) || ' from ' || any_value(ref_source) AS summary, supplier, string_agg(DISTINCT order_no, ', ') AS order_no, part, sum((paid - agreed) * quantity) AS amount, any_value(currency) AS currency, NULL::DATE AS due_at, 'order lines ' || string_agg(DISTINCT order_no || '/' || line, ', ') || ' in ' || any_value(source) || '; agreed price in ' || any_value(ref_source) AS evidence FROM m WHERE paid > agreed * (1 + {tolerance}) GROUP BY supplier, part"
+    },
+    {
+      "key": "confirmation_price_above_order",
+      "case_type": "price_above_contract",
+      "description": "A supplier's order confirmation states a higher unit price than the order.",
+      "requires": [
+        "cv_purchase_order_line",
+        "doc_order_confirmation"
+      ],
+      "params": {
+        "tolerance": 0.005
+      },
+      "sql": "WITH c AS (SELECT nk(order_number) AS o, nk(line) AS l, nk(part_number) AS pt, num(unit_price) / coalesce(nullif(num(price_unit), 0), 1) AS cp, dt(confirmed_date) AS cd, source_path, quote FROM doc_order_confirmation WHERE order_number IS NOT NULL), p AS (SELECT p.*, p.unit_price / coalesce(nullif(p.price_unit, 0), 1) AS pp FROM cv_purchase_order_line p) SELECT 'confprice:' || nk(p.order_no) AS dedupe_key, 'Order ' || p.order_no || ' confirmed at a higher price than ordered' AS title, count(*) || ' line(s) confirmed at up to ' || round(max(c.cp), 4) || ' against ' || round(min(p.pp), 4) || ' ' || coalesce(any_value(p.currency), '') || ' ordered' AS summary, any_value(p.supplier) AS supplier, p.order_no, string_agg(DISTINCT p.part, ', ') AS part, sum((c.cp - p.pp) * p.quantity) AS amount, any_value(p.currency) AS currency, min(p.requested_date) AS due_at, string_agg(DISTINCT c.source_path || ': \"' || coalesce(c.quote, '') || '\"', ' || ') AS evidence FROM c JOIN p ON c.o = nk(p.order_no) AND (c.l = nk(p.line) OR c.pt = nk(p.part) OR (c.l IS NULL AND c.pt IS NULL)) WHERE c.cp IS NOT NULL AND p.pp IS NOT NULL AND c.cp > p.pp * (1 + {tolerance}) GROUP BY p.order_no"
+    },
+    {
+      "key": "confirmation_later_than_requested",
+      "case_type": "late_or_unconfirmed_order",
+      "description": "An open order line confirmed for a date later than the customer requested.",
+      "requires": [
+        "cv_purchase_order_line",
+        "doc_order_confirmation"
+      ],
+      "params": {
+        "grace_days": 2
+      },
+      "sql": "WITH c AS (SELECT nk(order_number) AS o, nk(line) AS l, nk(part_number) AS pt, num(unit_price) / coalesce(nullif(num(price_unit), 0), 1) AS cp, dt(confirmed_date) AS cd, source_path, quote FROM doc_order_confirmation WHERE order_number IS NOT NULL), p AS (SELECT p.*, p.unit_price / coalesce(nullif(p.price_unit, 0), 1) AS pp FROM cv_purchase_order_line p) SELECT 'confdate:' || nk(p.order_no) AS dedupe_key, 'Order ' || p.order_no || ' confirmed later than requested' AS title, count(*) || ' open line(s) confirmed for ' || strftime(max(c.cd), '%d %b %Y') || ', requested ' || strftime(min(p.requested_date), '%d %b %Y') AS summary, any_value(p.supplier) AS supplier, p.order_no, string_agg(DISTINCT p.part, ', ') AS part, sum(p.quantity * coalesce(p.pp, 0)) AS amount, any_value(p.currency) AS currency, min(p.requested_date) AS due_at, string_agg(DISTINCT c.source_path || ': \"' || coalesce(c.quote, '') || '\"', ' || ') AS evidence FROM c JOIN p ON c.o = nk(p.order_no) AND (c.l = nk(p.line) OR c.pt = nk(p.part) OR (c.l IS NULL AND c.pt IS NULL)) WHERE coalesce(p.status, 'open') = 'open' AND c.cd > p.requested_date + {grace_days} GROUP BY p.order_no"
+    },
+    {
+      "key": "unconfirmed_due_soon",
+      "case_type": "late_or_unconfirmed_order",
+      "description": "Open order lines due soon (or just overdue) with no order confirmation on file.",
+      "requires": [
+        "cv_purchase_order_line",
+        "doc_order_confirmation"
+      ],
+      "params": {
+        "horizon_days": 21,
+        "past_days": 14
+      },
+      "sql": "WITH p AS (SELECT p.*, coalesce(p.requested_date, p.promised_date) AS due, p.unit_price / coalesce(nullif(p.price_unit, 0), 1) AS pp FROM cv_purchase_order_line p WHERE coalesce(p.status, 'open') = 'open') SELECT 'unconf:' || nk(p.order_no) AS dedupe_key, 'Order ' || p.order_no || ' is due ' || strftime(min(p.due), '%d %b') || ' without a confirmation' AS title, count(*) || ' open line(s), due ' || strftime(min(p.due), '%d %b %Y') || '; no order confirmation on file' || CASE WHEN bool_or(p.confirmed = 'no') THEN ' and the export marks it unconfirmed' ELSE '' END AS summary, any_value(p.supplier) AS supplier, p.order_no, string_agg(DISTINCT p.part, ', ') AS part, sum(p.quantity * coalesce(p.pp, 0)) AS amount, any_value(p.currency) AS currency, min(p.due) AS due_at, 'order ' || p.order_no || ' in ' || any_value(p.source) || '; no document of type order_confirmation names it' AS evidence FROM p WHERE p.due BETWEEN {today} - {past_days} AND {today} + {horizon_days} AND coalesce(p.confirmed, '') <> 'yes' AND NOT EXISTS (SELECT 1 FROM doc_order_confirmation c WHERE nk(c.order_number) = nk(p.order_no)) GROUP BY p.order_no"
+    },
+    {
+      "key": "short_receipt_closed",
+      "case_type": "short_receipt",
+      "description": "Order lines closed although less was received than ordered.",
+      "requires": [
+        "cv_purchase_order_line",
+        "cv_goods_receipt"
+      ],
+      "params": {
+        "tolerance": 0.02,
+        "lookback_days": 120
+      },
+      "sql": "WITH r AS (SELECT nk(order_no) AS o, nk(line) AS l, sum(quantity) AS q, max(date) AS d, string_agg(receipt, ', ') AS rs FROM cv_goods_receipt GROUP BY 1, 2) SELECT 'short:' || nk(p.order_no) || ':' || nk(p.line) AS dedupe_key, 'Order ' || p.order_no || ' line ' || p.line || ' closed short' AS title, 'Ordered ' || p.quantity || ', received ' || r.q || ' (receipts ' || r.rs || '), and the line is closed' AS summary, p.supplier, p.order_no, p.part, (p.quantity - r.q) * coalesce(p.unit_price / coalesce(nullif(p.price_unit, 0), 1), 0) AS amount, p.currency, NULL::DATE AS due_at, 'order line ' || p.order_no || '/' || p.line || ' in ' || p.source || '; receipts ' || r.rs AS evidence FROM cv_purchase_order_line p JOIN r ON r.o = nk(p.order_no) AND r.l = nk(p.line) WHERE p.status = 'closed' AND r.q < p.quantity * (1 - {tolerance}) AND r.d >= {today} - {lookback_days}"
+    },
+    {
+      "key": "delivery_note_vs_booking",
+      "case_type": "booking_mismatch",
+      "description": "The quantity on a supplier's delivery note differs from the quantity booked as received.",
+      "requires": [
+        "cv_goods_receipt",
+        "doc_delivery_note"
+      ],
+      "params": {
+        "tolerance": 0.01
+      },
+      "sql": "WITH d AS (SELECT nk(delivery_note_number) AS n, nk(part_number) AS pt, sum(num(quantity)) AS q, any_value(source_path) AS sp, any_value(quote) AS qu, any_value(correction) AS corr FROM doc_delivery_note WHERE num(quantity) IS NOT NULL AND delivery_note_number IS NOT NULL GROUP BY 1, 2), g AS (SELECT nk(delivery_note) AS n, nk(part) AS pt, sum(quantity) AS q, any_value(order_no) AS o, any_value(line) AS l, string_agg(receipt, ', ') AS rs FROM cv_goods_receipt WHERE delivery_note IS NOT NULL GROUP BY 1, 2) SELECT 'note:' || d.n || ':' || coalesce(d.pt, '') AS dedupe_key, 'Delivery note ' || d.n || ': booked ' || g.q || ', the note says ' || d.q AS title, 'Receipts ' || g.rs || ' book ' || g.q || ' against order ' || coalesce(g.o, '?') || '; the delivery note shows ' || d.q || CASE WHEN d.corr IS NOT NULL AND d.corr <> '' THEN ' (note correction: ' || d.corr || ')' ELSE '' END AS summary, p.supplier, g.o AS order_no, coalesce(p.part, d.pt) AS part, abs(g.q - d.q) * coalesce(p.unit_price / coalesce(nullif(p.price_unit, 0), 1), 0) AS amount, p.currency, NULL::DATE AS due_at, d.sp || ': \"' || coalesce(d.qu, '') || '\"; receipts ' || g.rs AS evidence FROM d JOIN g ON d.n = g.n AND (d.pt IS NULL OR g.pt IS NULL OR d.pt = g.pt) LEFT JOIN cv_purchase_order_line p ON nk(p.order_no) = nk(g.o) AND nk(p.line) = nk(g.l) WHERE abs(g.q - d.q) > greatest(d.q, 1) * {tolerance}"
+    },
+    {
+      "key": "failed_lot_in_stock",
+      "case_type": "failed_lot",
+      "description": "A lot that failed incoming inspection is still in stock.",
+      "requires": [
+        "cv_stock",
+        "doc_inspection_report"
+      ],
+      "params": {},
+      "sql": "WITH pr AS (SELECT nk(part) AS p, avg(price) AS price, any_value(currency) AS currency FROM cv_part_price GROUP BY 1) SELECT 'lot:' || nk(r.lot) AS dedupe_key, 'Lot ' || r.lot || ' failed inspection and is in stock' AS title, 'Inspection result \"' || r.result || '\"' || coalesce(' (' || r.disposition || ')', '') || '; stock shows ' || s.quantity || ' of ' || s.part || ' in lot ' || s.lot AS summary, NULL AS supplier, r.order_number AS order_no, s.part, s.quantity * coalesce(pr.price, 0) AS amount, pr.currency, NULL::DATE AS due_at, r.source_path || ': \"' || coalesce(r.quote, '') || '\"; stock lot ' || s.lot AS evidence FROM doc_inspection_report r JOIN cv_stock s ON nk(s.lot) = nk(r.lot) LEFT JOIN pr ON pr.p = nk(s.part) WHERE regexp_matches(lower(coalesce(r.result, '') || ' ' || coalesce(r.disposition, '')), 'fail|reject|nok|not ok|n\\.i\\.o|nicht|block|non.?conform|quarantin') AND s.quantity > 0"
+    },
+    {
+      "key": "contract_expiring",
+      "case_type": "contract_renewal",
+      "description": "A supplier contract ends soon (or just ended) while orders run past its end.",
+      "requires": [
+        "cv_purchase_order_line",
+        "cv_supplier",
+        "doc_contract"
+      ],
+      "params": {
+        "horizon_days": 45,
+        "past_days": 14
+      },
+      "sql": "WITH x AS (SELECT coalesce(contract_number, source_path) AS kn, any_value(supplier) AS sup, max(dt(valid_to)) AS vt, arg_max(source_path, dt(valid_to)) AS sp, arg_max(quote, dt(valid_to)) AS qu FROM doc_contract WHERE dt(valid_to) IS NOT NULL GROUP BY 1), s AS (SELECT supplier, name FROM cv_supplier), k AS (SELECT x.kn, x.sup, x.vt, x.sp, x.qu, coalesce(any_value(s.supplier), any_value(x.sup)) AS sid FROM x LEFT JOIN s ON nk(x.sup) IN (nk(s.supplier), nk(s.name)) OR (length(nk(x.sup)) >= 4 AND (nk(s.name) LIKE nk(x.sup) || '%' OR nk(x.sup) LIKE nk(s.name) || '%')) GROUP BY x.kn, x.sup, x.vt, x.sp, x.qu) SELECT 'contract:' || nk(k.kn) AS dedupe_key, 'Contract ' || k.kn || ' ends ' || strftime(k.vt, '%d %b %Y') AS title, 'Contract with ' || coalesce(k.sid, '?') || ' ends ' || strftime(k.vt, '%d %b %Y') || '; ' || count(p.order_no) || ' open order line(s) are due after that' AS summary, k.sid AS supplier, string_agg(DISTINCT p.order_no, ', ') AS order_no, NULL AS part, sum(p.quantity * coalesce(p.unit_price / coalesce(nullif(p.price_unit, 0), 1), 0)) AS amount, any_value(p.currency) AS currency, k.vt AS due_at, k.sp || ': \"' || coalesce(k.qu, '') || '\"' AS evidence FROM k LEFT JOIN cv_purchase_order_line p ON nk(p.supplier) = nk(k.sid) AND coalesce(p.status, 'open') = 'open' AND coalesce(p.requested_date, p.promised_date) > k.vt WHERE k.vt BETWEEN {today} - {past_days} AND {today} + {horizon_days} GROUP BY k.kn, k.sid, k.vt, k.sp, k.qu HAVING count(p.order_no) > 0"
+    },
+    {
+      "key": "price_notice_deadline",
+      "case_type": "supplier_price_increase",
+      "description": "A supplier announced a price increase or surcharge that takes effect, or needs an answer, soon.",
+      "requires": [
+        "cv_purchase_order_line",
+        "doc_supplier_notice"
+      ],
+      "params": {
+        "horizon_days": 45,
+        "past_days": 14
+      },
+      "sql": "WITH n AS (SELECT * , coalesce(dt(response_deadline), dt(effective_date)) AS due, num(new_value) - num(old_value) AS delta FROM doc_supplier_notice), q AS (SELECT nk(part) AS pt, sum(quantity) AS qty, any_value(currency) AS currency FROM cv_purchase_order_line WHERE coalesce(status, 'open') = 'open' GROUP BY 1) SELECT 'notice:' || nk(n.source_path) AS dedupe_key, 'Supplier notice: ' || coalesce(any_value(n.kind), 'change') || ' from ' || strftime(min(n.due), '%d %b %Y') AS title, count(*) || ' change(s): ' || string_agg(coalesce(n.part_number, '') || ' ' || coalesce(n.old_value, '?') || ' -> ' || coalesce(n.new_value, '?'), '; ') AS summary, any_value(n.supplier) AS supplier, NULL AS order_no, string_agg(DISTINCT n.part_number, ', ') AS part, sum(coalesce(n.delta, 0) * coalesce(q.qty, 0)) AS amount, coalesce(any_value(n.currency), any_value(q.currency)) AS currency, min(n.due) AS due_at, any_value(n.source_path) || ': \"' || coalesce(any_value(n.quote), '') || '\"' AS evidence FROM n LEFT JOIN q ON q.pt = nk(n.part_number) WHERE n.due BETWEEN {today} - {past_days} AND {today} + {horizon_days} AND (regexp_matches(lower(coalesce(n.kind, '') || ' ' || coalesce(n.change, '')), 'price|surcharge|increase|cost|preis|prix|precio') OR n.delta > 0) GROUP BY n.source_path"
+    },
+    {
+      "key": "directive_due",
+      "case_type": "internal_directive",
+      "description": "An internal directive asks for something by a date that is close.",
+      "requires": [
+        "doc_internal_directive"
+      ],
+      "params": {
+        "horizon_days": 30,
+        "past_days": 7
+      },
+      "sql": "SELECT 'directive:' || nk(source_path) || ':' || nk(coalesce(part_number, ask)) AS dedupe_key, 'Directive due ' || strftime(dt(due_date), '%d %b %Y') || ': ' || left(ask, 120) AS title, coalesce(owner, '?') || ' asks: ' || ask || coalesce(' (suppliers: ' || affected_suppliers || ')', '') AS summary, affected_suppliers AS supplier, NULL AS order_no, part_number AS part, NULL::DOUBLE AS amount, NULL AS currency, dt(due_date) AS due_at, source_path || ': \"' || coalesce(quote, '') || '\"' AS evidence FROM doc_internal_directive WHERE dt(due_date) BETWEEN {today} - {past_days} AND {today} + {horizon_days}"
+    }
+  ]
 }

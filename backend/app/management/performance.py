@@ -125,7 +125,7 @@ def collect_turns(agent_id: str | None = None, since: datetime | None = None, un
     return out, info
 
 
-BENCHMARK_SCORES = {"finding_recall", "finding_recall_weighted", "finding_precision", "run_cost_usd"}
+BENCHMARK_SCORES = {"finding_recall", "finding_recall_weighted", "finding_recall_money", "finding_precision", "run_cost_usd"}
 
 
 def collect_scores(turns: list[TurnStat], since: datetime, until: datetime | None = None) -> dict[str, dict[str, float]]:
@@ -134,16 +134,26 @@ def collect_scores(turns: list[TurnStat], since: datetime, until: datetime | Non
     out: dict[str, dict[str, float]] = {}
     if not keys:
         return out
+    # D-033: only the current version of each evaluator counts (scores of two versions are never pooled),
+    # and a judge counts only while its current version is calibrated.
+    from app.evals import calibration
+    usable = calibration.usable_versions()
     with session() as s:
         for r in s.scalars(select(EvaluatorRun).where(EvaluatorRun.subject_key.in_(keys), EvaluatorRun.value.is_not(None))
                            .order_by(EvaluatorRun.id)):
+            if usable.get(r.evaluator) != r.evaluator_version:
+                continue
             out.setdefault(r.subject_key, {})[r.evaluator] = float(r.value)
     from app.management.judgements import JUDGEMENT_SCORES
 
+    registry = calibration.registry_names()
     for sc in lf.scores(since=since - timedelta(minutes=5), until=None):
         # Evaluator measurements only: reviews and draft decisions are judgements shown in the traces, and
-        # benchmark scores never live on turn traces (and are dropped here by name as well).
-        if sc["name"] in JUDGEMENT_SCORES or sc["name"] in BENCHMARK_SCORES:
+        # benchmark scores never live on turn traces (and are dropped here by name as well). Registry
+        # evaluators come from the local mirror above, where their version is known.
+        if sc["name"] in JUDGEMENT_SCORES or sc["name"] in BENCHMARK_SCORES or sc["name"] in registry:
+            continue
+        if sc["name"] == calibration.MAIL_JUDGE and not calibration.is_calibrated(calibration.MAIL_JUDGE):
             continue
         if sc["trace_id"] in keys and isinstance(sc["value"], int | float):
             out.setdefault(sc["trace_id"], {})[sc["name"]] = float(sc["value"])

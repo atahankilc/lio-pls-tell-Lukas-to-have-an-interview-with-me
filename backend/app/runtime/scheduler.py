@@ -78,15 +78,54 @@ def budget_limits() -> dict[str, float]:
             "openai": float(os.environ.get("BUDGET_OPENAI_USD") or 150)}
 
 
+def _provider(model: str) -> str:
+    provider = (model or "").split(":")[0]
+    if provider in ("senior", "mid", "junior"):
+        provider = getattr(settings, f"tier_{provider}").split(":")[0]
+    return provider or "unknown"
+
+
 def spend_by_provider() -> dict[str, float]:
-    """Money spent so far across all runs, from the turns table."""
+    """Money spent so far across all runs: the llm_calls ledger (every model call, inside turns or
+    not), plus the cost of turns that ran before the ledger existed."""
+    from app.runtime.models import LLMCall
     out: dict[str, float] = {}
     with session() as s:
-        for model, cost in s.execute(select(Turn.model, func.sum(Turn.cost_usd)).group_by(Turn.model)):
-            provider = (model or "").split(":")[0]
-            if provider in ("senior", "mid", "junior"):
-                provider = getattr(settings, f"tier_{provider}").split(":")[0]
+        first = s.scalar(select(func.min(LLMCall.at)))
+        for provider, cost in s.execute(select(LLMCall.provider, func.sum(LLMCall.cost_usd)).group_by(LLMCall.provider)):
             out[provider or "unknown"] = round(out.get(provider or "unknown", 0.0) + float(cost or 0), 4)
+        tq = select(Turn.model, func.sum(Turn.cost_usd)).group_by(Turn.model)
+        if first is not None:
+            tq = tq.where(Turn.started_at < first)
+        for model, cost in s.execute(tq):
+            p = _provider(model)
+            out[p] = round(out.get(p, 0.0) + float(cost or 0), 4)
+    return out
+
+
+# what a call without an agent was for, by generation name prefix
+SPEND_KINDS = (("ingest-", "intake"), ("extract-company-model", "intake"), ("document-", "intake"),
+               ("map-entity", "detection"), ("mail-check", "mail checks"), ("judge-", "evals"),
+               ("benchmark", "evals"), ("calibration", "evals"))
+
+
+def spend_by_kind() -> dict[str, float]:
+    """Ledger spend by what it was for: agents (their turns and the documents they read), workers,
+    intake, detection, mail checks, evals, other."""
+    from app.runtime.models import LLMCall
+    out: dict[str, float] = {}
+    with session() as s:
+        rows = s.execute(select(LLMCall.name, LLMCall.agent_id.is_(None), func.sum(LLMCall.cost_usd))
+                         .group_by(LLMCall.name, LLMCall.agent_id.is_(None)))
+        for name, no_agent, cost in rows:
+            name = name or ""
+            if name.startswith("worker"):
+                kind = "workers"
+            elif not no_agent:
+                kind = "agents"
+            else:
+                kind = next((k for prefix, k in SPEND_KINDS if name.startswith(prefix)), "other")
+            out[kind] = round(out.get(kind, 0.0) + float(cost or 0), 4)
     return out
 
 
@@ -138,7 +177,7 @@ async def _run(agent_id: str, trigger: str, msgs, duty, case_ids: list[int] | No
     try:
         async with _sem:
             await agent_loop.run_turn(agent_id, trigger, messages=msgs, duty=duty, due_case_ids=case_ids)
-            events.emit("budget.updated", spent_usd=spend_by_provider(), limit_usd=budget_limits())
+            events.emit("budget.updated", spent_usd=spend_by_provider(), by_kind=spend_by_kind(), limit_usd=budget_limits())
         if case_ids:
             guard_idle_cases(case_ids, before, started)
     except Exception as e:  # never let one agent kill the clock
@@ -204,7 +243,7 @@ def pause() -> dict:
 
 
 def status() -> dict:
-    return {**state, "busy": sorted(_busy), "spend_usd": spend_by_provider(),
+    return {**state, "busy": sorted(_busy), "spend_usd": spend_by_provider(), "spend_by_kind": spend_by_kind(),
             "llm_ready": not _llm_is_stub()}
 
 

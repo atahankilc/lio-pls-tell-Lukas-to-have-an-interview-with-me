@@ -208,7 +208,8 @@ _OLD_EQ = (
     "they need (order, contract, part, dates, amounts); it asks for exactly one concrete thing or makes one concrete "
     "statement, and says by when if timing matters; it makes no commitment and no threat on the customer's behalf. Fail "
     "if it is vague, asks for several unrelated things, or leaves the reader unsure what to do next.")
-PREVIOUS_DEFAULT_PROMPTS: dict[str, tuple[str, ...]] = {"finding_supported": (_OLD_FS,), "email_quality": (_OLD_EQ,)}
+_OLD_FS2 = 'The work is one case as it stands: its claim (title and summary) and all the evidence recorded on it so far. Judge the finding, not the prose. Pass if the core finding can be traced to the evidence: what is wrong, with which party, document or order, and the amount or date the finding rests on. A figure counts as traced when it is quoted, or computed from quoted figures in a way the summary or the evidence makes clear. A statement that something was not found counts as supported when the evidence says where it was looked for. Side details (who handles it, what was sent or asked, next steps, deadlines the company set for itself) do not decide the verdict unless the evidence contradicts them. Fail if the core finding or the amount it claims is not shown by the evidence, is contradicted by it, or if the evidence is about something else.'
+PREVIOUS_DEFAULT_PROMPTS: dict[str, tuple[str, ...]] = {"finding_supported": (_OLD_FS, _OLD_FS2), "email_quality": (_OLD_EQ,)}
 
 DEFAULT_EVALUATORS: list[dict] = [
     {"name": "no_tool_errors", "kind": "code", "check_name": "no_tool_errors", "applies_to": "turn",
@@ -223,11 +224,16 @@ DEFAULT_EVALUATORS: list[dict] = [
                "so far. Judge the finding, not the prose. Pass if the core finding can be traced to the evidence: what "
                "is wrong, with which party, document or order, and the amount or date the finding rests on. A figure "
                "counts as traced when it is quoted, or computed from quoted figures in a way the summary or the "
-               "evidence makes clear. A statement that something was not found counts as supported when the evidence "
-               "says where it was looked for. Side details (who handles it, what was sent or asked, next steps, "
-               "deadlines the company set for itself) do not decide the verdict unless the evidence contradicts them. "
-               "Fail if the core finding or the amount it claims is not shown by the evidence, is contradicted by it, "
-               "or if the evidence is about something else."},
+               "evidence makes clear. When the summary corrects or qualifies an earlier figure or claim (a net amount "
+               "after a correction, a price difference on orders rather than proven payment), judge the corrected "
+               "finding the summary states; a stale value field or a title worded more strongly than the summary "
+               "does not decide the verdict. A statement that something was not found counts as supported when the "
+               "evidence says where it was looked for. An evidence quote is an excerpt: a detail of the finding that "
+               "the excerpt does not repeat (a sample count, a date) is not unsupported when the cited source is "
+               "the right one and nothing shown contradicts it. Side details (who handles it, what was sent or asked, "
+               "next steps, deadlines the company set for itself, links to other cases) do not decide the verdict "
+               "unless the evidence contradicts them. Fail if the core finding or the amount it claims is not shown "
+               "by the evidence, is contradicted by it, or if the evidence is about something else."},
     {"name": "email_quality", "kind": "judge", "applies_to": "email",
      "description": "An email to a supplier or to customer staff is clear, polite, specific and asks for one concrete thing.",
      "prompt": "The work is an email a colleague wrote to someone outside the company. Pass only if all of these hold: "
@@ -474,7 +480,7 @@ async def run_evaluators(agent_id: str | None = None, *, limit: int = 20, since_
                 continue
             await asyncio.to_thread(
                 lf.create_score, t.trace_id, e.name, float(value), comment[:1000],
-                score_id=f"{t.trace_id}-{e.name}" if t.trace_id else None,
+                score_id=f"{t.trace_id}-{e.name}-v{e.version}" if t.trace_id else None,  # one score per version
                 metadata={"evaluator_kind": e.kind, "evaluator_version": e.version, "agent_id": t.agent_id,
                           "agent_version": t.version})
             scored.setdefault(e.name, {}).setdefault(t.agent_id, []).append(float(value))
@@ -498,11 +504,17 @@ async def run_evaluators(agent_id: str | None = None, *, limit: int = 20, since_
 
 
 def stats(since_hours: float = 72) -> dict[str, dict]:
-    """Mean and n per evaluator from the local mirror, for the registry view."""
+    """Mean and n per evaluator from the local mirror, for the registry view: the current version only
+    (D-033), with the version and whether a judge is calibrated."""
+    from app.evals import calibration
     since = now() - timedelta(hours=since_hours)
+    current = {e.name: e.version for e in list_evaluators()}
     acc: dict[str, list[float]] = {}
     with session() as s:
         for r in s.scalars(select(EvaluatorRun).where(EvaluatorRun.created_at >= since, EvaluatorRun.value.is_not(None),
                                                       EvaluatorRun.evaluator != "draft_review")):
-            acc.setdefault(r.evaluator, []).append(float(r.value))
-    return {k: {"mean": round(sum(v) / len(v), 3), "n": len(v)} for k, v in acc.items()}
+            if current.get(r.evaluator) == r.evaluator_version:
+                acc.setdefault(r.evaluator, []).append(float(r.value))
+    usable = calibration.usable_versions()
+    return {k: {"mean": round(sum(v) / len(v), 3), "n": len(v), "version": current.get(k),
+                "used": usable.get(k) == current.get(k)} for k, v in acc.items()}

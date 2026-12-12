@@ -113,10 +113,10 @@ async def test_runner_scores_new_turns_once(clean_db, use_langfuse, monkeypatch)
     assert out["scored"]["email_well_formed"][a.id] == {"mean": 1.0, "n": 1}  # only one turn wrote an email
     failed = next(f for f in out["failures"] if f.get("turn") == "t-bad")
     assert {x["evaluator"] for x in failed["failed"]} == {"evidence_cited", "no_tool_errors"}
-    # scores are in Langfuse under the evaluator's name, with a stable id
+    # scores are in Langfuse under the evaluator's name, with a stable id per evaluator version (D-033)
     written = {(c["trace_id"], c["name"]): c for c in fake.created_scores}
     assert written[("t-bad", "evidence_cited")]["value"] == 0.0
-    assert written[("t-bad", "evidence_cited")]["score_id"] == "t-bad-evidence_cited"
+    assert written[("t-bad", "evidence_cited")]["score_id"] == "t-bad-evidence_cited-v1"  # one score per version
     # the failure became a hard case in the agent's dataset
     items = fake.datasets[f"agent-turns/{a.id}"]
     assert items[0]["metadata"]["kind"] == "hard_case" and items[0]["input"]["input_text"] == "Chase the supplier."

@@ -50,10 +50,23 @@ def load_table_file(customer: Customer, rel: str) -> list[str]:
 IDENTIFIER_KINDS = ("orders", "order_lines", "parts", "delivery_notes", "lots", "contracts", "suppliers", "people",
                     "dates", "amounts")
 _lock = asyncio.Lock()
+_table_lock = asyncio.Lock()
 
 
 def batch_limit() -> int:
     return int(os.environ.get("INGEST_BATCH") or 40)
+
+
+def clerk() -> dict:
+    """Who does intake in the world view: a colleague with a name and a title, not a process.
+    INTAKE_NAME and INTAKE_TITLE; part of our company, not of any customer."""
+    return {"name": os.environ.get("INTAKE_NAME") or "Ida",
+            "title": os.environ.get("INTAKE_TITLE") or "Document Controller"}
+
+
+def concurrency() -> int:
+    """How many files are read at the same time (INGEST_CONCURRENCY, default 6)."""
+    return max(1, int(os.environ.get("INGEST_CONCURRENCY") or 6))
 
 
 def budget_usd() -> float:
@@ -175,7 +188,10 @@ async def ingest_file(customer: Customer, rel: str, sha: str) -> dict:
                                                     Document.current.is_(True))):
             old.current = False
 
-    loaded = await asyncio.to_thread(load_table_file, customer, rel) if path.suffix.lower() in LOADABLE else []
+    loaded = []
+    if path.suffix.lower() in LOADABLE:
+        async with _table_lock:  # one writer at a time into the customer's table database
+            loaded = await asyncio.to_thread(load_table_file, customer, rel)
     if path.suffix.lower() in TABLE_SUFFIXES:
         head, summary = await asyncio.to_thread(_table_summary, path)
         if loaded:
@@ -269,19 +285,31 @@ async def ingest_customer(customer_id: str, limit: int | None = None, budget: fl
         todo = pending(customer_id)
         done, failed, spent, touched = 0, 0, 0.0, set()
         stopped = ""
-        for rel, sha in todo[:limit]:
-            if spent >= budget:
-                stopped = f"stopped at the budget of {budget} USD"
-                break
-            r = await ingest_file(customer, rel, sha)
-            spent += r["cost_usd"]
+        # Files are independent: read several at once. Each file is one model call, so the wait for the
+        # model, not the machine, sets the pace.
+        gate = asyncio.Semaphore(concurrency())
+
+        async def one(rel: str, sha: str) -> dict | None:
+            nonlocal spent, stopped
+            async with gate:
+                if spent >= budget:
+                    stopped = f"stopped at the budget of {budget} USD"
+                    return None
+                r = await ingest_file(customer, rel, sha)
+                spent += r["cost_usd"]
+                return r
+
+        for r in await asyncio.gather(*(one(rel, sha) for rel, sha in todo[:limit])):
+            if r is None:
+                continue
             done += r["status"] == "indexed"
             failed += r["status"] == "failed"
             touched.add(r["doc_type"])
         tables_written = await asyncio.to_thread(materialise, customer_id) if done else {}
         model_run = None
         from app.knowledge import company_model
-        if touched & company_model.SOURCE_TYPES or (done and company_model.needs_run(customer_id)):
+        # once, when intake has caught up and the source documents changed (not after every batch)
+        if done and not pending(customer_id) and company_model.needs_run(customer_id):
             model_run = await company_model.extract(customer_id)
         detection = None
         # Detectors run only once intake has caught up: on half-read data they would open false cases

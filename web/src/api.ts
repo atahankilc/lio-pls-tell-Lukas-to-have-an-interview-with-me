@@ -67,6 +67,7 @@ export interface KnowledgeCoverage {
   failed: number;
   pending: number;
   cost_usd: number;
+  clerk?: { name: string; title: string };
   by_type: Record<string, { documents: number; failed: number; records: number; unverified: number; cost: number }>;
 }
 

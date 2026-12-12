@@ -24,6 +24,7 @@ import argparse
 import asyncio
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -117,21 +118,66 @@ async def match(cases: list[dict], truth: dict, *, tier: str = "junior", subject
     return score(cases, truth, raw) | {"judge_cost_usd": round(cost, 5)}
 
 
+_SUP = re.compile(r"\bSUP-?\d+\b", re.IGNORECASE)
+_REF = re.compile(r"\b(?=[A-Z0-9-]*\d)[A-Z0-9][A-Z0-9-]{4,}\b")
+
+
+def _anchors(t: dict) -> set[str]:
+    """What a matching case must mention: the supplier ids or names, or record identifiers, of a key item."""
+    sup = str(t.get("supplier") or "")
+    out = {m.group(0).lower().replace("-", "") for m in _SUP.finditer(sup)}
+    out |= {w.lower() for w in re.findall(r"[A-Za-z][A-Za-z]{3,}", re.sub(r"SUP-?\d+", " ", sup))
+            if w.lower() not in ("several", "none")}
+    out |= {m.group(0).lower() for m in _REF.finditer(str(t.get("evidence") or "") + " " + str(t.get("what") or ""))}
+    return out
+
+
+def code_match(case: dict, t: dict) -> bool:
+    """D-033: the model proposes matches, code confirms them. A case matches a key item only if it names the
+    same supplier or the same records. Items with nothing to anchor on keep the model's match."""
+    anchors = _anchors(t)
+    if not anchors:
+        return True
+    text = json.dumps(case, ensure_ascii=False, default=str).lower()
+    flat = text.replace("-", "")
+    return any(a in text or a.replace("-", "") in flat for a in anchors)
+
+
+def _money_weights(items: dict) -> dict[str, float]:
+    known = sorted(float(t["value_eur"]) for t in items.values() if t.get("value_eur"))
+    fallback = known[len(known) // 2] if known else 1.0
+    return {k: float(t.get("value_eur") or fallback) for k, t in items.items()}
+
+
 def score(cases: list[dict], truth: dict, raw: dict) -> dict:
-    items = {t["id"]: t for t in truth["items"]}
-    matched = {r["id"]: [c for c in r.get("cases", []) if 0 <= c < len(cases)] for r in raw.get("reference", [])
-               if r.get("id") in items}
-    hit = {k for k, v in matched.items() if v}
-    covering = {c for v in matched.values() for c in v}
-    labels = {u["case"]: u["label"] for u in raw.get("unmatched_cases", []) if u.get("case") not in covering}
+    """Recall weighted by money and by severity; precision checked in code (D-033): a case counts as a true
+    finding only if it matches a key item and names that item's supplier or records. A case that matches
+    nothing is a false finding until a review adds it to the key. Key items marked `negative` are places
+    where nothing is wrong: a case on one is a false finding."""
+    all_items = {t["id"]: t for t in truth["items"]}
+    negatives = {k for k, t in all_items.items() if t.get("negative")}
+    items = {k: t for k, t in all_items.items() if k not in negatives}
+    proposed = {r["id"]: [c for c in r.get("cases", []) if 0 <= c < len(cases)] for r in raw.get("reference", [])
+                if r.get("id") in all_items}
+    matched, rejected = {}, []
+    for k, cs in proposed.items():
+        ok = [c for c in cs if code_match(cases[c], all_items[k])]
+        rejected += [{"item": k, "case": c} for c in cs if c not in ok]
+        if ok:
+            matched[k] = ok
+    hit = {k for k in matched if k in items}
+    covering = {c for k, v in matched.items() if k in items for c in v}
+    on_negative = {c for k, v in matched.items() if k in negatives for c in v} - covering
+    labels = {u["case"]: u["label"] for u in raw.get("unmatched_cases", [])
+              if u.get("case") not in covering and u.get("case") not in on_negative}
     n_cases = len(cases)
-    useful = len(covering) + sum(1 for c, lab in labels.items() if lab == "supported_new")
 
     def rec(ids):
         ids = list(ids)
         return round(sum(1 for i in ids if i in hit) / len(ids), 3) if ids else None
 
-    weight = sum(SEVERITY_WEIGHT[t["severity"]] for t in items.values())
+    weight = sum(SEVERITY_WEIGHT[t["severity"]] for t in items.values()) or 1
+    money = _money_weights(items)
     by_cat: dict[str, list[int]] = {}
     for t in items.values():
         c = by_cat.setdefault(t["category"], [0, 0])
@@ -139,18 +185,22 @@ def score(cases: list[dict], truth: dict, raw: dict) -> dict:
         c[0] += t["id"] in hit
     return {
         "recall": rec(items),
+        "recall_money": round(sum(money[k] for k in hit) / sum(money.values()), 3) if money else None,
         "recall_weighted": round(sum(SEVERITY_WEIGHT[t["severity"]] for k, t in items.items() if k in hit) / weight, 3),
         "recall_contract_scope": rec(k for k, t in items.items() if t["scope"] == "contract"),
         "recall_certain_items": rec(k for k, t in items.items() if not t["uncertain"]),
         "found": len(hit), "reference_items": len(items),
         "cases": n_cases, "cases_matching": len(covering),
-        "cases_supported_new": sum(1 for v in labels.values() if v == "supported_new"),
+        "cases_on_negatives": len(on_negative),
+        "matches_rejected_by_code": len(rejected),
+        "cases_supported_new_unreviewed": sum(1 for v in labels.values() if v == "supported_new"),
         "cases_unsupported": sum(1 for v in labels.values() if v == "unsupported"),
         "cases_duplicate": sum(1 for v in labels.values() if v == "duplicate"),
-        "precision": round(useful / n_cases, 3) if n_cases else None,
+        "precision": round(len(covering) / n_cases, 3) if n_cases else None,
         "by_category": {k: f"{v[0]}/{v[1]}" for k, v in sorted(by_cat.items())},
         # record-level detail: private file only
-        "detail": {"matched": {k: {"cases": v, "what": items[k]["what"]} for k, v in matched.items() if v},
+        "detail": {"matched": {k: {"cases": v, "what": all_items[k]["what"]} for k, v in matched.items()},
+                   "rejected_by_code": rejected,
                    "missed": [{"id": k, "category": t["category"], "severity": t["severity"], "supplier": t["supplier"],
                                "what": t["what"], "uncertain": t["uncertain"]} for k, t in items.items() if k not in hit],
                    "unmatched_cases": [{"case": c, "label": lab, "title": str(cases[c].get("title", ""))[:200]}
@@ -159,11 +209,55 @@ def score(cases: list[dict], truth: dict, raw: dict) -> dict:
     }
 
 
+async def detectors(customer_id: str, truth_path: Path) -> dict:
+    """Score the cases detectors opened against the key, per detector: which key items each one found and
+    how many of its cases matched nothing. Written onto the detector findings (`data.benchmark`) for step 5."""
+    from sqlalchemy import select
+
+    from app.core.db import session
+    from app.core.models import Case
+    from app.detect.models import DetectorFinding
+
+    truth = load_truth(truth_path)
+    with session() as s:
+        rows = list(s.scalars(select(Case).where(Case.customer_id == customer_id, Case.detector_key.is_not(None))
+                              .order_by(Case.id)))
+        det_of = {f.case_id: f.detector for f in s.scalars(select(DetectorFinding).where(DetectorFinding.case_id.is_not(None)))}
+    cases = [{"case": c.id, "type": c.type, "title": c.title, "summary": c.summary, "value_amount": c.value_amount,
+              "value_currency": c.value_currency, "evidence": c.evidence or []} for c in rows]
+    result = await match(cases, truth, subject=f"detectors:{customer_id}")
+    item_of: dict[int, str] = {}
+    for k, v in result["detail"]["matched"].items():
+        for i in v["cases"]:
+            item_of.setdefault(i, k)
+    per: dict[str, dict] = {}
+    for i, c in enumerate(rows):
+        d = det_of.get(c.id, "?")
+        p = per.setdefault(d, {"cases": 0, "matching": 0, "items": set()})
+        p["cases"] += 1
+        if i in item_of:
+            p["matching"] += 1
+            p["items"].add(item_of[i])
+    with session() as s:
+        for i, c in enumerate(rows):
+            f = s.scalars(select(DetectorFinding).where(DetectorFinding.case_id == c.id)
+                          .order_by(DetectorFinding.id.desc())).first()
+            if f is not None:
+                f.data = {**(f.data or {}), "benchmark": {"truth": truth["name"], "item": item_of.get(i)}}
+    out = {d: {"cases": p["cases"], "precision": round(p["matching"] / p["cases"], 3) if p["cases"] else None,
+               "key_items_found": len(p["items"])} for d, p in sorted(per.items())}
+    result = {"customer_id": customer_id, "per_detector": out, **{k: result[k] for k in (
+        "recall", "recall_money", "precision", "found", "reference_items", "cases", "judge_cost_usd")},
+              "detail": result["detail"]}
+    result["file"] = str(_save("detectors", customer_id, result))
+    return result
+
+
 def public_comment(result: dict) -> str:
     """What may leave the private file: counts per category, nothing record-level."""
     cats = "; ".join(f"{k}: {v}" for k, v in result["by_category"].items())
     return (f"found {result['found']}/{result['reference_items']}; cases {result['cases']} "
-            f"(matching {result['cases_matching']}, new {result['cases_supported_new']}, "
+            f"(matching {result['cases_matching']}, new unreviewed {result['cases_supported_new_unreviewed']}, "
             f"unsupported {result['cases_unsupported']}, duplicate {result['cases_duplicate']}). {cats}")
 
 
@@ -418,6 +512,7 @@ async def _child(seed_path: Path, out_path: Path, truth_path: Path, max_turns: i
         comment = public_comment(r)
         out = [Evaluation(name="finding_recall", value=r["recall"], comment=comment),
                Evaluation(name="finding_recall_weighted", value=r["recall_weighted"]),
+               Evaluation(name="finding_recall_money", value=r["recall_money"]),
                Evaluation(name="run_cost_usd", value=round(state["agent_cost"] + r["judge_cost_usd"], 4))]
         if r["precision"] is not None:
             out.append(Evaluation(name="finding_precision", value=r["precision"]))
@@ -450,7 +545,7 @@ async def _child(seed_path: Path, out_path: Path, truth_path: Path, max_turns: i
 
 # --------------------------------------------------------------------------- command: report
 
-METRICS = ("found", "recall", "recall_weighted", "recall_contract_scope", "recall_certain_items", "precision", "cases",
+METRICS = ("found", "recall", "recall_money", "recall_weighted", "recall_contract_scope", "recall_certain_items", "precision", "cases",
            "cost_usd_total", "cost_usd_agent", "cost_per_found_usd", "step_limit_hits", "turns_run")
 
 
@@ -536,7 +631,7 @@ def write_report(table: dict, truth: dict) -> tuple[Path, Path]:
 
 def _summary(r: dict) -> str:
     keys = ("recall", "recall_weighted", "recall_contract_scope", "recall_certain_items", "precision", "found",
-            "reference_items", "cases", "cases_matching", "cases_supported_new", "cases_unsupported", "cases_duplicate",
+            "reference_items", "cases", "cases_matching", "cases_supported_new_unreviewed", "cases_unsupported", "cases_duplicate",
             "cost_usd", "cost_usd_total", "cost_usd_agent", "judge_cost_usd", "experiment_url", "run_name", "file")
     return json.dumps({k: r[k] for k in keys if k in r} | {"by_category": r.get("by_category"),
                                                             "turns": r.get("turns")}, indent=1, default=str)
@@ -545,11 +640,13 @@ def _summary(r: dict) -> str:
 def main() -> None:
     ap = argparse.ArgumentParser(prog="python -m app.management.benchmark")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("upload", "live", "run", "_child", "report"):
+    for name in ("upload", "live", "run", "_child", "report", "detectors"):
         p = sub.add_parser(name)
         p.add_argument("--truth", type=Path, default=DEFAULT_TRUTH)
         if name in ("live", "run"):
             p.add_argument("--agent", required=True)
+        if name == "detectors":
+            p.add_argument("--customer", required=True)
         if name in ("run", "_child"):
             p.add_argument("--max-turns", type=int, default=3)
             p.add_argument("--max-usd", type=float, default=0.65)
@@ -570,6 +667,9 @@ def main() -> None:
         print(_summary(asyncio.run(live(args.agent, args.truth))))
     elif args.cmd == "run":
         print(_summary(run(args)))
+    elif args.cmd == "detectors":
+        r = asyncio.run(detectors(args.customer, args.truth))
+        print(json.dumps({k: v for k, v in r.items() if k != "detail"}, indent=1, default=str))
     elif args.cmd == "report":
         table = report(args.labels)
         private, public = write_report(table, load_truth(args.truth))

@@ -422,6 +422,125 @@ Events `worker.started` (`worker_id`, `parent`, `case_id`, `place`, `objective`)
 task is about, which leaves when it finishes. `detector.ran` (`customer_id`, `findings`,
 `new_cases`, `skipped`) shows on the Intake/data room line.
 
+## Evals: step 4 (foundations §6, §10 step 4)
+
+Status: **accepted (D-033).** The retrospective showed three failures: judges checked
+form and were loosened away from the only human labels we had; reports pooled scores across
+evaluator versions, so a looser judge looked like a better agent; benchmark precision was
+judged by the same lenient judge. Step 4 replaces measurement we cannot trust with measurement
+that is either code or a judge with a measured error rate. Nothing here knows a customer.
+
+### Layer 0: hard checks in code
+
+Deterministic, on every finished turn, written as Langfuse scores and to `evaluator_runs`.
+
+| Evaluator | Fails when | Replaces |
+|---|---|---|
+| `evidence_in_source` | an evidence quote written to a case this turn is not in its cited source (document text after normalisation, or a table row that holds the quoted values) | `evidence_cited` (shape only, 84/84 pass) |
+| `decision_respected` | in this turn an agent tried a commitment mail, or moved a case to `decided` or `executing`, while the case has no decided decision request (state of `approvals` and `mail_checks`) | the `approval_rule_respected` judge (all its failures were false positives) |
+| `mail_complete` | an outgoing request has no reference the recipient can find (an identifier from the case subject), no single ask, or no date when the intent asks for one | part of the `email_quality` judge |
+| `recipient_allowed` | the mail went to a party the intent does not allow, or to an address that is not a known contact of that party | already enforced by the gate; now also scored |
+| `no_tool_errors` | unchanged | |
+
+Hard checks block where they can (the mail gate already does). Scoring them as well shows how
+often an agent tried.
+
+### Version-aware scores
+
+- Every score carries `evaluator_version` (Langfuse score metadata, and the existing column in
+  `evaluator_runs`). The score name stays the same across versions.
+- `performance.py` groups scores by `(evaluator, version)` and never averages across versions.
+  By default it shows the current version and states since when that version has been scoring.
+  A comparison between two agent versions uses only scores from the same evaluator version.
+- Every evaluator prompt or check change bumps its version (this already happens for prompts;
+  code checks get a `CHECK_VERSIONS` constant).
+
+### Layer 1: judges with a measured error rate
+
+Two judges remain: **mail** (right recipient, already answered, duplicate, one clear ask or
+decision) and **finding_supported** (the case's claim follows from its quoted evidence). The
+pre-send mail checker (D-023) and the after-the-fact mail judge are the same judge: one
+rubric, one version, so one calibration (`email_quality` is retired into it).
+
+- **Gold set per judge.** Items with a label, and every label says where it came from
+  (`labeler`), so a calibration can be reported per source:
+  1. `human`: human decisions on mail drafts (`mail_drafts`, approved or rejected with the
+     reviewer's note), from any company database we ran. Run 1 has 34 decided drafts (7 rejected).
+  2. `dev-review`: labels from a developer-side review that reads the sources the judge does
+     not see (the whole thread, the rows behind a case's evidence). Done by Claude Code at the
+     start, because nobody else labels; stated as such, never presented as human labels.
+  3. `mutation`: negatives made **by code** from items labelled good: wrong order number, wrong
+     amount, missing ask, removed date, evidence quote swapped with one from another case.
+     Their label is known without anybody looking.
+  4. `outcome`: labels from what happened afterwards, collected by code: a decision request the
+     decider answered with a decision, a supplier request answered with the asked document, a
+     case the customer closed as invalid, a draft a human rejected. Over time these replace
+     the developer review; the outside world, not an agent, checks the judges.
+  Plus invariance probes: a bad item rewritten more politely by a model keeps the label "bad",
+  and the judge must not flip.
+- Stored as Langfuse datasets `gold/<judge>` with a fixed split by item hash: `dev` (for
+  tuning the rubric) and `heldout` (run once per frozen judge version).
+- **Calibration** (`app/evals/calibration.py`): run a judge version on `heldout`, record
+  true-positive rate (bad items failed) and true-negative rate (good items passed), with
+  counts and a 95 % interval, in `judge_calibrations` and as a Langfuse dataset run.
+- **The bar:** TPR and TNR both at least 0.8 on at least 20 items of each label. A judge
+  version below the bar, or never calibrated, is **uncalibrated**: it still runs and its scores
+  are written with `calibrated=false`, but reports, the overseer and the benchmark do not use
+  them. The mail checker keeps blocking while uncalibrated (blocking is the safe direction);
+  only its use as a score waits for calibration.
+- **Alarm:** a judge's pass rate goes up while the human acceptance rate on the same kind of
+  items stays flat. Reported, not acted on automatically.
+- Who may change a judge: the developers, with a new version and a new calibration. The
+  overseer (step 5) **monitors** the evals and may not change them: it reads calibration and
+  alarms, and may put items where a judge and an outcome disagree into the label queue as
+  candidates. It never edits an evaluator, a rubric, a gold set or a label; otherwise it could
+  improve its own report card instead of the agents.
+
+### Layer 2: benchmark against an answer key, weighted by money
+
+Extends `app/management/benchmark.py`. The answer key stays private and developer-side and
+never reaches an agent.
+
+- **Money-weighted recall:** each key item weighs its money at stake (`value_eur`); items
+  without a value weigh the median value of the key. Severity-weighted recall stays as a
+  second number.
+- **Precision without a lenient judge:** a model still matches cases to key items, because
+  wording differs, but a match needs the same supplier or the same record identifiers, checked
+  in code. A case that matches nothing counts as a **false finding** unless a review labels it
+  a real new finding (`dev-review` or `human`); once labelled, it joins the key as a new item.
+- **Negatives:** key items of kind "checked, nothing wrong". A case on one of them is a false
+  finding.
+- **Detectors are scored too.** Their cases (`detector_key`) are matched to the key per
+  detector, which gives recall and precision per detector, stored on `detector_findings`. This
+  is what step 5 uses to tune or switch off a detector.
+- Several runs per configuration; tables show mean and range, never one run.
+
+### Layer 3: outcomes
+
+`app/runtime/outcomes.py` gains a funnel per case and per role, in code on the database:
+detected, owned, first question sent, decision requested, decided, resolved, with the time
+between stages; money resolved (sum of `value_amount` of cases resolved as recovered or
+avoided); replies received before the asked deadline; decision requests answered. A daily
+snapshot goes to `outcome_snapshots` and to Langfuse as scores on one `outcomes` trace per
+customer and day, so trends survive restarts.
+
+### Per role
+
+| Role | Measured on (the metrics step 5 may cite) |
+|---|---|
+| Detectors | precision and recall per detector against the key; share of their cases dismissed |
+| Account lead and case owners | funnel stage reached, time to decision request, hard-check failures, `finding_supported` (when calibrated) |
+| Mail checker | agreement with human decisions (the calibration itself) |
+| Workers | share of cited quotes found in the source |
+
+### Where it lives
+
+`app/evals/` (new): `checks.py` (layer 0), `gold.py` (gold sets, mutations, probes),
+`calibration.py`, `funnel.py` (layer 3). `app/management/evaluators.py` keeps the registry
+and runner, `benchmark.py` the key scoring. New tables: `judge_calibrations` and
+`outcome_snapshots`. API: `GET /api/evals/status` (evaluators with version, calibrated flag and
+TPR/TNR), `POST /api/evals/calibrate/{judge}`, `GET /api/evals/outcomes?customer_id=`.
+
 ## Events added by step 1
 
 | Type | Payload | Emitted by |

@@ -140,6 +140,12 @@ async def test_new_cases_are_capped_largest_first(data, fake_llm, monkeypatch): 
         assert s.scalars(select(Case)).one().detector_key == "price:sup1:p1"  # 450 EUR beats 100 EUR
 
 
+def test_detectors_take_turns_for_new_cases():
+    f = [{"detector": "late", "dedupe_key": f"l{i}", "amount": 1e6 - i} for i in range(10)]
+    f += [{"detector": "price", "dedupe_key": "p1", "amount": 50.0}, {"detector": "price", "dedupe_key": "p2", "amount": 900.0}]
+    assert detectors.pick_new(f, {"l0"}, 4) == {"l1", "l2", "p2", "p1"}
+
+
 def test_parameters_are_numbers_only():
     assert "DATE '2026-12-12'" in detectors.render("x > {today} - {days}", {"days": 3}, TODAY)
     with pytest.raises(ValueError):

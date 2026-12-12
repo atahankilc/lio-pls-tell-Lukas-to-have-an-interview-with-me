@@ -208,6 +208,18 @@ def _cost_details(provider: str, cost: dict[str, float]) -> dict[str, float]:
     return out
 
 
+def _record(provider: str, model: str, name: str, agent_id: str | None, cost_usd: float) -> None:
+    """Write the call to the money ledger (llm_calls). Never fails the call."""
+    try:
+        from app.core.db import session
+        from app.runtime.models import LLMCall
+        with session() as s:
+            s.add(LLMCall(provider=provider, model=model[:100], name=(name or "")[:100], agent_id=agent_id,
+                          cost_usd=cost_usd))
+    except Exception:  # noqa: BLE001  accounting must not break the work
+        log.warning("could not record the cost of %s", name, exc_info=True)
+
+
 async def call(
     *,
     model: str,  # a tier ("senior" | "mid" | "junior") or an explicit "provider:model"
@@ -291,6 +303,7 @@ async def call(
         )
         cost_usd = cost["total"] if cost else 0.0
         _spend[provider] = _spend.get(provider, 0.0) + cost_usd
+        _record(provider, used_model, name, agent_id, cost_usd)
 
         assistant_message = {"role": "assistant", "content": resp.content}
         if resp.provider_state:

@@ -26,6 +26,27 @@ COLUMNS = ("dedupe_key", "title", "summary", "supplier", "order_no", "part", "am
 GONE_NOTE = "condition no longer in the data"
 
 
+def pick_new(findings: list[dict], known: set[str], limit: int) -> set[str]:
+    """Which new findings become cases this run. Amounts mean different things per detector (money
+    overpaid, value of a late order), so they are compared only within a detector: each detector's
+    findings are ranked by amount, then detectors take turns, so one noisy check cannot use the whole
+    allowance."""
+    per: dict[str, list[dict]] = {}
+    seen: set[str] = set()
+    for f in findings:
+        if f["dedupe_key"] in known or f["dedupe_key"] in seen:
+            continue
+        seen.add(f["dedupe_key"])
+        per.setdefault(f["detector"], []).append(f)
+    queues = [sorted(v, key=lambda f: -abs(f.get("amount") or 0)) for v in per.values()]
+    out: list[str] = []
+    while len(out) < limit and any(queues):
+        for q in queues:
+            if q and len(out) < limit:
+                out.append(q.pop(0)["dedupe_key"])
+    return set(out)
+
+
 def max_new() -> int:
     return int(os.environ.get("DETECT_MAX_NEW") or 15)
 
@@ -159,7 +180,7 @@ async def run(customer_id: str, today: date | None = None) -> dict:
         by_key = {c.detector_key: c for c in s.scalars(select(Case).where(
             Case.customer_id == customer_id, Case.detector_key.is_not(None)).order_by(Case.id))}
     seen = set()
-    new = sorted((f for f in findings if f["dedupe_key"] not in by_key), key=lambda f: -(abs(f.get("amount") or 0)))
+    new_keys = pick_new(findings, set(by_key), max_new())
     opened, updated, deferred = [], 0, 0
     records = []
     for f in findings:
@@ -169,7 +190,7 @@ async def run(customer_id: str, today: date | None = None) -> dict:
         c = by_key.get(f["dedupe_key"])
         outcome, case_id = "unchanged", c.id if c else None
         if c is None:
-            if owner and len(opened) < max_new() and f in new:
+            if owner and f["dedupe_key"] in new_keys:
                 case_id = await asyncio.to_thread(_open, customer_id, owner, f, run_id)
                 opened.append(case_id)
                 outcome = "opened"

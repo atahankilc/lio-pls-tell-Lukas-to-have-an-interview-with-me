@@ -13,7 +13,8 @@ async def run_ingest(customer_id: str, limit: int | None = None, budget_usd: flo
 
 @router.get("/{customer_id}/coverage")
 def coverage(customer_id: str) -> dict:
-    return tools.coverage(customer_id)
+    from app.knowledge.ingest import clerk
+    return tools.coverage(customer_id) | {"clerk": clerk()}
 
 
 @router.get("/{customer_id}/search")

@@ -98,6 +98,32 @@ account lead closed the 3 that duplicated its own cases with proof. Mail: the li
 (registered in the portal), daily cap 80 sent+received; old AgentMail threads still poll and answer.
 Detection gate for the daily loop is live with this restart.
 
+**Sat 12 Dec, foundations step 4 (evals) built, D-033.** Contract in `docs/architecture.md`
+("Evals: step 4"). `app/evals/`: four hard checks in code (`evidence_in_source`, `decision_respected`,
+`mail_complete`, `recipient_allowed`) replace `evidence_cited` and the approval and email judges (retired,
+kept for history); scores carry the evaluator version and reports use the current version only (score ids
+per version); gold sets in `gold_items` with the label's source (`human` from run-1 draft decisions,
+`dev-review` by Claude Code reading the sources, `mutation` made by code, `outcome` from what happened);
+calibration per judge version (`judge_calibrations`, bar TPR and TNR 0.8 on 20+ per label, per-source
+numbers, Langfuse experiment on dataset `gold-<judge>`); judges count only when calibrated; mail checker
+split into `checker_input`/`judge_mail` and stores its input; benchmark recall by money, matches confirmed
+in code, unreviewed new cases count as false; `benchmark detectors` scores detector cases per detector;
+outcome funnel with daily snapshot (`outcome_snapshots`, Langfuse `outcomes` trace). Also today: intake
+reads 6 files at once and is called Ida (Document Controller) in the world; `llm_calls` ledger counts
+every model call (spend by kind on hover); our own 80-mail cap removed (Resend's quota guard stays);
+detectors take turns for new cases (one noisy check cannot use the allowance). First detector score
+against the key: recall 0.30, money-weighted 0.26; `confirmation_later_than_requested` opened 21 cases
+with 1 key match, the first tuning target for step 5. Tests: 264 green.
+First calibration (held-out half, dev-review labels by Claude Code subagents reading the sources, plus run-1
+human decisions, mutations, outcomes): neither judge passes the bar, both are too strict. `finding_supported`
+v1: catches 98% of bad cases, passes 57% of good ones (n 61/28). Mail checker checker-v3: catches 93% of bad
+mails, passes 39% of good ones (n 135/71; on run-1 human approvals 1 of 11). So judge scores stay out of
+reports, the checker keeps blocking (D-033), and tuning both on the dev half is the next eval step.
+First tuning round done (D-034): checker-v4 passes 70% of good mails (was 41%) but catches fewer real bad
+ones (repeat questions, stacked asks); finding_supported v2 passes 75% of good cases (was 57%). Still not
+calibrated. Next: catch repeat questions again without blocking good follow-ups.
+Caveat: case inputs show the case as it is now, not when it was written; mail inputs are cut at check time.
+
 Earlier notes (before the retrospective):
 
 **The user's direction (Sat 00:30): the app is far from done; improve the product before any

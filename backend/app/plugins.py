@@ -16,5 +16,6 @@ MODULES = [
     "app.detect",       # common data model, detectors, short-lived workers (D-032)
     "app.mail",         # email in and out
     "app.management",   # CEO loop: reviews, hiring, retuning, evals
+    "app.evals",        # hard checks, gold sets, calibrated judges, outcome funnel (D-033)
     "app.dev.mock_world",  # dev only, active when MOCK_WORLD=1
 ]

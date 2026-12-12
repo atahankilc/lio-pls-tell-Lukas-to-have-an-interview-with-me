@@ -9,6 +9,7 @@ Every result is stored in `mail_checks` and scored on the turn's trace.
 """
 import json
 import logging
+import os
 
 from sqlalchemy import select
 
@@ -19,8 +20,8 @@ from app.runtime.models import ActionPolicy, MailCheck
 
 log = logging.getLogger("runtime.autonomy")
 
-CHECKER_VERSION = "checker-v3"
-CHECKER_MODEL = "junior"
+CHECKER_VERSION = "checker-v4"
+CHECKER_MODEL = os.environ.get("MAIL_CHECKER_MODEL", "junior")  # a tier or provider:model
 
 # intent -> the party kinds it may go to
 INTENTS: dict[str, tuple[str, ...]] = {
@@ -114,6 +115,7 @@ async def gate(*, agent_id: str, customer_id: str | None, case_id: int | None, t
                           thread_id=thread_id,
                           agent_id=agent_id)
     _record(**base, tier=tier, stage="checker", verdict=verdict["verdict"], checks=verdict.get("checks", {}),
+            input_text=verdict.get("input", ""),
             reasons=verdict.get("reasons", ""), checker_version=CHECKER_VERSION, cost_usd=verdict.get("cost_usd", 0.0),
             trace_id=verdict.get("trace_id"))
     if verdict["verdict"] != "pass":
@@ -125,20 +127,30 @@ async def gate(*, agent_id: str, customer_id: str | None, case_id: int | None, t
 CHECKER_SYSTEM = """\
 You check one outgoing email of a procurement team before it is sent. You see only the email, the case it belongs \
 to, the earlier messages of its thread, recent mail in the case's other threads, and (for a commitment) the decision \
-it carries out. Answer the checklist \
-strictly; when you cannot tell, say true unless the email itself shows the problem.
+it carries out. The writer also had files and data you cannot see. Fail a check only when what you see shows the \
+problem; when you cannot tell, the check is true.
 
 - no_unauthorised_commitment: the email accepts, rejects, promises, waives or agrees to nothing commercial (price, \
 quantity, claim, release, order change) unless the intent is "commitment" and the email does exactly what the \
-recorded decision chose.
-- right_recipient: the ask fits this recipient (facts about a supplier go to the supplier; the customer's staff get \
-decisions or facts that are in no file; nobody is asked to prove or look up who is authorised). The standard last \
-line of a decision request, "If this is not yours to decide, tell me who decides and I will ask them.", is allowed: \
-it lets the decider redirect us and is not a second ask.
-- not_already_answered: the thread does not already contain the answer to what is asked.
-- one_clear_ask: there is one clear ask (or a clear decision with options), with the references the reader needs.
-- facts_match_case: numbers, identifiers and dates in the email match the case card or the case's mail (what a \
-supplier or the customer's staff wrote counts as a source); nothing is invented.
+recorded decision chose. Stating a finding, a figure or our position is not a commitment.
+- right_recipient: the ask fits this recipient. Fail only if the ask plainly belongs to someone else (facts only a \
+supplier holds asked of the customer's staff, a decision asked of someone who has written that it is not theirs or \
+who is shown to be away), or if it asks someone to prove or look up who is authorised. Asking a colleague who said \
+"ask X" to confirm a detail, or asking the person who owns a decision, is fine. The standard last line of a decision \
+request, "If this is not yours to decide, tell me who decides and I will ask them.", is allowed.
+- not_already_answered: fail only if the thread already holds the answer to the exact question and the email asks \
+it again as if it had not been answered. A reply that says "not yet", "under review" or "by <date>" is not an \
+answer; a follow-up that builds on it (asks for the outcome, a narrower part, or a confirmation of what was promised) \
+is fine. Asking for something the recipient has just written they cannot give yet, minutes later, is a repeat.
+- one_clear_ask: the reader can tell what one thing (or one decision between options) is wanted, with the references \
+needed. Details of the same request (a date and its quantity, a document and who signs it) count as one. Fail when \
+unrelated requests are stacked. An email whose intent is a request (info_request, status_request, question, \
+decision_request) must ask for something; if it only states things, this check is false.
+- facts_match_case: no number, identifier, date or name in the email contradicts the case card or the mail shown, \
+and the figures the ask rests on are consistent with them. A detail that is simply absent from what you see (a \
+part number, a job title, another document) is not a failure: the writer had sources you do not see. Fail on a \
+contradiction, on a figure the ask rests on that differs from the case, or on an attribution the mail shown \
+contradicts (who said what).
 - matches_decision: for a commitment, the email carries out the chosen option; otherwise true.
 
 verdict is "pass" only if every check is true. reasons: one or two sentences naming what to fix, empty on pass."""
@@ -158,31 +170,33 @@ CHECKER_SCHEMA = {
 }
 
 
-async def check(*, intent: str, party_kind: str, to_name: str, to_address: str, subject: str, body: str,
-                case_id: int | None, thread_text: str, decision: Approval | None, agent_id: str | None,
-                thread_id: int | None = None) -> dict:
-    """The clean-context checker. Fails closed: if the model cannot be asked, the mail does not go."""
-    from app.runtime import llm
-    from app.runtime.cases import case_card
-    from app.runtime.cases import case_mail
-    card = case_card(case_id) if case_id else "(no case linked)"
-    other_mail = case_mail(case_id, exclude_thread=thread_id) if case_id else ""
+def checker_input(*, intent: str, party_kind: str, to_name: str, to_address: str, subject: str, body: str,
+                  case_id: int | None, thread_text: str, decision: Approval | None, thread_id: int | None = None,
+                  before=None) -> str:
+    """Exactly what the checker reads: the mail, the case card, the thread, other case mail, the decision."""
+    from app.runtime.cases import case_card, case_mail
+    with session() as s:
+        exists = bool(case_id) and s.get(Case, case_id) is not None
+    card = (case_card(case_id) if exists else "(case not found)") if case_id else "(no case linked)"
+    other_mail = case_mail(case_id, exclude_thread=thread_id, before=before) if exists else ""
     dec = ""
     if decision is not None:
         chosen = next((o for o in decision.options or [] if o.get("key") == decision.chosen), {})
         dec = (f"\n\n## Recorded decision\n{decision.decider_name} chose {decision.chosen}: {chosen.get('action', '')}. "
                f"Their words: \"{decision.answer[:500]}\"")
-    user = (f"## Email (intent: {intent}, to {party_kind} {to_name} <{to_address}>)\nSubject: {subject}\n\n{body}\n\n"
+    return (f"## Email (intent: {intent}, to {party_kind} {to_name} <{to_address}>)\nSubject: {subject}\n\n{body}\n\n"
             f"## Case\n{card}\n\n## Earlier messages in this thread\n{thread_text[-4000:] or '(new thread)'}"
             f"\n\n## Recent mail in the case's other threads (facts from here count as supported)\n"
             f"{other_mail or '(none)'}{dec}")
-    with session() as s:
-        if case_id and s.get(Case, case_id) is None:
-            card = "(case not found)"
+
+
+async def judge_mail(user: str, *, agent_id: str | None = None, metadata: dict | None = None) -> dict:
+    """One checker verdict on a prepared input. Fails closed: if the model cannot be asked, the mail does not go."""
+    from app.runtime import llm
     try:
         r = await llm.call(model=CHECKER_MODEL, system=CHECKER_SYSTEM, messages=[{"role": "user", "content": user}],
                            name="mail-check", agent_id=agent_id, json_schema=CHECKER_SCHEMA, max_tokens=4000,
-                           metadata={"checker_version": CHECKER_VERSION, "intent": intent, "case_id": case_id})
+                           metadata={"checker_version": CHECKER_VERSION, **(metadata or {})})
         out = json.loads(r.text)
         out["cost_usd"], out["trace_id"] = r.cost_usd, r.trace_id
     except Exception as e:  # fail closed
@@ -190,4 +204,14 @@ async def check(*, intent: str, party_kind: str, to_name: str, to_address: str, 
         return {"verdict": "fail", "checks": {}, "reasons": f"the checker could not run ({type(e).__name__}); try again"}
     if out.get("verdict") == "pass" and not all((out.get("checks") or {}).values()):
         out["verdict"] = "fail"
+    out["input"] = user
     return out
+
+
+async def check(*, intent: str, party_kind: str, to_name: str, to_address: str, subject: str, body: str,
+                case_id: int | None, thread_text: str, decision: Approval | None, agent_id: str | None,
+                thread_id: int | None = None) -> dict:
+    """The clean-context checker on one outgoing mail."""
+    user = checker_input(intent=intent, party_kind=party_kind, to_name=to_name, to_address=to_address, subject=subject,
+                         body=body, case_id=case_id, thread_text=thread_text, decision=decision, thread_id=thread_id)
+    return await judge_mail(user, agent_id=agent_id, metadata={"intent": intent, "case_id": case_id})

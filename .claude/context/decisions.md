@@ -282,3 +282,34 @@ before use; detectors are data (one SQL each over `cv_*` and `doc_*`, parameters
 cases for the account lead after ingestion, mapping refresh and daily, at most 15 new per run;
 `spawn_workers` runs one to five read-only workers in parallel inside the caller's turn, capped in
 steps and USD, with cited quotes checked in code; workers are not agents.
+
+## D-033: Evals, step 4 (Sat 12 Dec)
+
+Accepted the step-4 contract in `docs/architecture.md` ("Evals: step 4"): hard checks in code,
+scores never pooled across evaluator versions, two judges (mail, finding_supported) used only
+once calibrated (TPR and TNR at least 0.8 on at least 20 items per label), money-weighted
+benchmark with precision checked in code, detectors scored against the answer key, an outcome
+funnel. Labels: the user chose not to label by hand. The 34 human draft decisions from run 1
+stay `human`; Claude Code labels the rest as `dev-review`, reading the sources the judge does
+not see; code makes `mutation` negatives; `outcome` labels from what happened afterwards take
+over with time. In the demo this is said as it is, never as human labelling. The overseer
+(step 5) monitors evals and raises alarms but may not change evaluators, rubrics, gold sets or
+labels (user: "evet, öyle güncelle ve koda geç").
+
+
+## D-034: First judge tuning round: checker-v4 and finding_supported v2 go live (Sat 12 Dec; user asked to tune, then commit)
+Tuned on the dev half only, measured once on the held-out half (199 mail items, 89 case items; dev-review labels
+by Claude Code subagents, run-1 human decisions, code mutations, outcomes). Mail mutations now change only a figure
+that also appears in the case or thread (one the checker can see), so checker-v3 was re-measured on the same set.
+
+| Judge | catches bad (TPR) | passes good (TNR) |
+|---|---|---|
+| mail checker v3 → v4 | 0.92 → 0.83 | 0.41 → 0.70 |
+| finding_supported v1 → v2 | 0.98 → 0.92 | 0.57 → 0.75 |
+
+Neither reaches the bar (0.8 on the lower bound), so per D-033 judge scores stay out of reports and the checker
+keeps blocking. v4 is taken because it blocks far fewer good mails, which costs the team real time. Known cost:
+on review-labelled bad mails (n 11, mostly repeat questions and stacked asks) v4 catches 3, v3 caught 9; those are
+exactly the mails that annoy Acme's staff, so they are the next tuning target. The `mid` model tier was tried for
+the checker on dev: same accuracy at ten times the cost, so the checker stays on `junior`
+(`MAIL_CHECKER_MODEL` overrides it).

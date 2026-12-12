@@ -108,6 +108,7 @@ export interface IntakeState {
   unverified: number;
   cost: number;
   last: { path: string; docType: string; via: string; at: string } | null;
+  clerk: { name: string; title: string };
 }
 
 export interface WorldState {
@@ -129,6 +130,7 @@ export interface WorldState {
   threadOwner: Record<string, string>; // mail thread id -> the agent who writes on it
   spent: Record<string, number> | null; // per provider, from budget.updated
   limit: Record<string, number> | null;
+  spentByKind: Record<string, number> | null; // agents, intake, detection, workers, mail checks, evals
   turnSpend: number; // sum of turn costs, used until a budget event arrives
   feed: FeedItem[];
   lastId: number;
@@ -160,6 +162,7 @@ export function emptyState(): WorldState {
     threadOwner: {},
     spent: null,
     limit: null,
+    spentByKind: null,
     turnSpend: 0,
     feed: [],
     lastId: 0,
@@ -560,6 +563,7 @@ export function reduce(s: WorldState, e: WorldEvent): WorldState {
         ...s,
         spent: p.spent_usd && typeof p.spent_usd === "object" ? p.spent_usd : s.spent,
         limit: p.limit_usd && typeof p.limit_usd === "object" ? p.limit_usd : s.limit,
+        spentByKind: p.by_kind && typeof p.by_kind === "object" ? p.by_kind : s.spentByKind,
       };
     case "company.resumed":
       return feed({ ...s, running: true }, e, "Clock", "The company is at work", "quiet");
@@ -574,7 +578,8 @@ export function reduce(s: WorldState, e: WorldEvent): WorldState {
     }
     case "document.indexed": {
       const cid = e.customer_id ?? "";
-      const cur = s.intake[cid] ?? { indexed: 0, failed: 0, pending: 0, records: 0, unverified: 0, cost: 0, last: null };
+      const cur = s.intake[cid] ?? { indexed: 0, failed: 0, pending: 0, records: 0, unverified: 0, cost: 0, last: null,
+        clerk: { name: "Intake", title: "Document Controller" } };
       const unverified = Number(p.unverified) || 0;
       const next: IntakeState = {
         ...cur,
@@ -654,7 +659,7 @@ export function seedIntake(s: WorldState, cid: string, c: KnowledgeCoverage): Wo
   const last = s.intake[cid]?.last ?? null;
   const intake: IntakeState = {
     indexed: c.indexed, failed: c.failed, pending: c.pending, records: sum("records"), unverified: sum("unverified"),
-    cost: c.cost_usd, last,
+    cost: c.cost_usd, last, clerk: c.clerk ?? s.intake[cid]?.clerk ?? { name: "Intake", title: "Document Controller" },
   };
   const seeded = { ...s, intake: { ...s.intake, [cid]: intake } };
   return intake.indexed + intake.pending > 0 ? withPlace(seeded, "archive") : seeded;

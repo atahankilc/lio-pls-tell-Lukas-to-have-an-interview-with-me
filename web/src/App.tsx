@@ -101,6 +101,16 @@ export function App() {
 }
 
 /* The waybill: what the company is, in four fields. */
+/** Where the money went: agents, intake, detection, workers, mail checks, evals. */
+function spendBreakdown(s: WorldState): string {
+  const k = s.spentByKind;
+  if (!k) return "Every model call, whoever made it";
+  return Object.entries(k)
+    .sort((a, b) => b[1] - a[1])
+    .map(([kind, v]) => `${kind}: ${usd(v)}`)
+    .join("\n");
+}
+
 function Waybill({ s }: { s: WorldState }) {
   const agents = Object.keys(s.agents).length;
   const open = Object.values(s.cases).filter(isOpen).length;
@@ -128,7 +138,7 @@ function Waybill({ s }: { s: WorldState }) {
             ))}
           </dd>
         </div>
-        <div className="field">
+        <div className="field" title={spendBreakdown(s)}>
           <dt>Spent</dt>
           <dd>
             {usd(spent)}

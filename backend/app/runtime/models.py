@@ -121,9 +121,26 @@ class MailCheck(Base):
     body: Mapped[str] = mapped_column(Text, default="")
     stage: Mapped[str] = mapped_column(String(16))  # hard | checker
     verdict: Mapped[str] = mapped_column(String(8))  # pass | fail
+    input_text: Mapped[str] = mapped_column(Text, default="")  # what the checker read (D-033: replayable for calibration)
     checks: Mapped[dict] = mapped_column(Json, default=dict)
     reasons: Mapped[str] = mapped_column(Text, default="")
     checker_version: Mapped[str] = mapped_column(String(32), default="")
     trace_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class LLMCall(Base):
+    """Every paid model call, whoever made it: agent turns, intake, mapping, workers, checkers, judges.
+
+    The money ledger. Turns keep their own cost too; spend totals come from here, so work done
+    outside agent turns (intake reading files, the mail checker, judges) is not missed."""
+
+    __tablename__ = "llm_calls"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, index=True)
+    provider: Mapped[str] = mapped_column(String(32), default="")
+    model: Mapped[str] = mapped_column(String(100), default="")
+    name: Mapped[str] = mapped_column(String(100), default="", index=True)  # the generation name, e.g. ingest-document
+    agent_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    cost_usd: Mapped[float] = mapped_column(Float, default=0.0)

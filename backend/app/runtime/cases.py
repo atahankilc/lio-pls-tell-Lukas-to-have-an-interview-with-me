@@ -261,8 +261,10 @@ def case_card(case_id: int) -> str:
     return "\n".join(lines)
 
 
-def case_mail(case_id: int, per_thread: int = 3, max_chars: int = 9000, exclude_thread: int | None = None) -> str:
-    """The latest messages of every mail thread linked to a case (directly or as a decision request's thread)."""
+def case_mail(case_id: int, per_thread: int = 3, max_chars: int = 9000, exclude_thread: int | None = None,
+              before=None) -> str:
+    """The latest messages of every mail thread linked to a case (directly or as a decision request's thread).
+    `before`: only messages written before that time (to rebuild what someone saw then)."""
     from app.mail.models import MailMessage, MailThread
     with session() as s:
         linked = [a.mail_thread_id for a in s.scalars(select(Approval).where(Approval.case_id == case_id))
@@ -274,8 +276,12 @@ def case_mail(case_id: int, per_thread: int = 3, max_chars: int = 9000, exclude_
         for t in threads:
             if t.id == exclude_thread:
                 continue
-            msgs = list(s.scalars(select(MailMessage).where(MailMessage.thread_id == t.id)
-                                  .order_by(MailMessage.id.desc()).limit(per_thread)))
+            mq = select(MailMessage).where(MailMessage.thread_id == t.id)
+            if before is not None:
+                mq = mq.where(MailMessage.at < before)
+            msgs = list(s.scalars(mq.order_by(MailMessage.id.desc()).limit(per_thread)))
+            if not msgs and before is not None:
+                continue
             body = "\n".join(f"[{'we' if m.direction == 'out' else 'they'} wrote, {m.at.isoformat(timespec='minutes')}] "
                              f"{m.text[:1200]}" for m in reversed(msgs))
             parts.append(f"### Thread #{t.id} with {t.counterpart_name or t.counterpart_address} ({t.kind}): "

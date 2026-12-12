@@ -493,7 +493,8 @@ export class World {
 
   /* ---------- intake (D-031): reading the customer's files, shown as its own ball in the data room ---------- */
 
-  /** Not an agent: a stand-in built from the ingestion progress, for drawing only. */
+  /** Not an agent: a stand-in built from the ingestion progress, for drawing only. A colleague with a
+   *  name and a title (from the backend); when there is nothing to read they wander off (D-031). */
   private intakeOf(state: WorldState): AgentState | null {
     const all = Object.values(state.intake).filter((i) => i.indexed + i.pending + i.failed > 0);
     if (!all.length) return null;
@@ -502,15 +503,52 @@ export class World {
     const total = read + pending + all.reduce((n, i) => n + i.failed, 0);
     const last = all.map((i) => i.last).filter(Boolean).sort((a, b) => (a!.at < b!.at ? 1 : -1))[0];
     const file = last?.path.split("/").pop() ?? "";
+    const who = all[0].clerk ?? { name: "Intake", title: "Document Controller" };
+    const idle = pending === 0 ? this.intakeIdle : null;
     return {
-      id: INTAKE_ID, name: "Intake", title: `reads every file once · ${read}/${total}`, role: "intake", tier: "junior",
-      model: null, managerId: null, accessory: "visor", color: "#7d8a99", version: 1, location: "archive",
-      activity: pending ? (file ? `Reading ${file}` : "Reading the customer's files") : "",
+      id: INTAKE_ID, name: who.name, title: `${who.title} · ${read}/${total} files read`, role: "intake", tier: "junior",
+      model: null, managerId: null, accessory: "visor", color: "#7d8a99", version: 1,
+      location: idle?.place ?? "archive",
+      activity: pending ? (file ? `Reading ${file}` : "Reading the customer's files") : (idle?.activity ?? "All files read"),
       thinking: pending > 0, tool: pending ? "read_document" : null, hiredBy: "", costUsd: 0, turns: 0, traceUrl: null,
     };
   }
 
+  private intakeIdle: { place: string; activity: string } | null = null;
+  private intakeStrolling = false;
+  private lastState: WorldState | null = null;
+
+  /** Somewhere to be while there is nothing to read: coffee at HQ, a look at a supplier or the plant. */
+  private intakeStroll() {
+    const state = this.lastState;
+    if (!state) return (this.intakeStrolling = false);
+    const pending = Object.values(state.intake).reduce((n, i) => n + i.pending, 0);
+    if (pending > 0 || !this.chars.has(INTAKE_ID)) {
+      this.intakeStrolling = false;
+      return;
+    }
+    const places = Object.values(state.places);
+    const pick = <T,>(xs: T[]): T | undefined => xs[Math.floor(Math.random() * xs.length)];
+    const supplier = pick(places.filter((p) => p.kind === "supplier"));
+    const customer = pick(places.filter((p) => p.kind === "customer"));
+    const options: { place: string; activity: string }[] = [
+      { place: "hq", activity: "Getting a coffee" },
+      { place: "hq", activity: "Chatting with whoever is around" },
+      { place: "archive", activity: "Tidying the shelves" },
+      { place: "archive", activity: "Leafing through old files" },
+    ];
+    if (supplier) options.push({ place: supplier.id, activity: `Watching the trucks at ${supplier.name}` });
+    if (customer) options.push({ place: customer.id, activity: `Walking around ${customer.name}'s plant` });
+    const next = pick(options.filter((o) => o.activity !== this.intakeIdle?.activity)) ?? options[0];
+    this.intakeIdle = next;
+    this.send(INTAKE_ID, next.place);
+    const a = this.intakeOf(state);
+    if (a) this.syncTag(a, state);
+    this.after(35 + Math.random() * 40, () => this.intakeStroll());
+  }
+
   private syncIntake(state: WorldState) {
+    this.lastState = state;
     const a = this.intakeOf(state);
     if (!a) {
       if (this.chars.has(INTAKE_ID)) this.removeChar(INTAKE_ID, "fade");
@@ -518,6 +556,16 @@ export class World {
     }
     if (!this.chars.has(INTAKE_ID)) this.addChar(a, state).appear(true);
     else this.syncTag(a, state);
+    const pending = Object.values(state.intake).reduce((n, i) => n + i.pending, 0);
+    if (pending > 0 && this.intakeIdle) {
+      // new files: back to the archive
+      this.intakeIdle = null;
+      this.send(INTAKE_ID, "archive");
+      this.syncTag(this.intakeOf(state)!, state);
+    } else if (pending === 0 && !this.intakeStrolling) {
+      this.intakeStrolling = true;
+      this.after(20 + Math.random() * 20, () => this.intakeStroll());
+    }
   }
 
   private removeChar(id: string, how: "now" | "fade") {
@@ -692,6 +740,10 @@ export class World {
       case "document.indexed": {
         const ch = this.chars.get(INTAKE_ID);
         if (!ch) break;
+        if (this.intakeIdle) {
+          this.intakeIdle = null;
+          this.send(INTAKE_ID, "archive");
+        }
         ch.talk(0.5);
         if (Number(p.unverified) > 0) this.stamp(INTAKE_ID, `${p.unverified} record${Number(p.unverified) > 1 ? "s" : ""} not in the source`, "signal", 3.2);
         else if (p.via === "vision") this.stamp(INTAKE_ID, "Scan read", "plain", 2.2);
