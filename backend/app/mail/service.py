@@ -787,7 +787,7 @@ async def decide_draft(draft_id: int, *, approve: bool, by: str = "human", note:
     if approve:
         if d.op == "reply":
             t, m = await reply_email(agent_id=d.agent_id, thread_id=d.thread_id, body=new_body,
-                                     intent=d.intent or "reply", approved=not recheck)
+                                     intent=d.intent or "reply", case_id=d.case_id, approved=not recheck)
         else:
             t, m = await send_email(agent_id=d.agent_id, customer_id=d.customer_id, to=d.to_address, subject=new_subject,
                                     body=new_body, to_name=d.to_name, party_kind=d.party_kind, party_key=d.party_key,
