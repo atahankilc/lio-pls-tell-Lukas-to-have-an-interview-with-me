@@ -29,7 +29,7 @@ log = logging.getLogger("runtime.delegation")
 
 AUTO = os.environ.get("DELEGATION_AUTO", "1") != "0"  # tests turn the model call off
 MODEL = os.environ.get("DELEGATION_MODEL", "junior")
-VERSION = "standing-v1"
+VERSION = "standing-v2"
 
 SYSTEM = """You read one reply a manager at our customer wrote to a decision request from their procurement team.
 
@@ -111,7 +111,12 @@ def after_reply_recorded(approval_id: int) -> None:
 
     async def run() -> None:
         try:
-            await learn_from_reply(approval_id)
+            got = await learn_from_reply(approval_id)
+            if got:
+                with session() as s:
+                    a = s.get(Approval, approval_id)
+                    customer_id, address = a.customer_id, a.decided_by or a.decider_address
+                await consolidate(customer_id, address)
         except Exception:
             log.exception("could not read standing instructions from request %s", approval_id)
     try:
@@ -154,3 +159,79 @@ def describe(customer_id: str, address: str) -> str:
         lines.append("  What they told us about being asked (act within it; ask them only for what it leaves to them):")
         lines += [f"  - {c.statement} [claim #{c.id}, {c.source}]" for c in rules[:12]]
     return "\n".join(lines)
+
+
+# ---------- keeping it short ----------
+
+KEEP = int(os.environ.get("DELEGATION_KEEP", "8"))  # how many instructions per person a decision request can carry
+
+MERGE_SYSTEM = """You get everything a manager at our customer has told our procurement team about how to handle
+requests to them, one instruction per line, each with their own words in quotes and an id.
+
+Our team uses this to decide, before writing to them, whether to ask them at all, whom else to ask, and what to put
+in front of them. Merge the lines into at most {keep} short instructions, in this order of importance:
+1. What may be done without asking them (it commits nothing), and which questions belong to someone else (name the
+   person or role they named).
+2. What must come back to them before anyone acts (money, dates, terms, notices, settlements).
+3. What they want in a request when it does come to them.
+Each instruction is one concrete sentence a colleague can act on, as specific as their words; never fold a
+permission or a named owner into a general sentence. Keep one or two of their quotes, copied exactly from the lines
+you were given, and list the ids of every line it covers. Combine lines that say the same thing; the newer line wins
+when two conflict. A line that only concerned one case may be listed as dropped. Every id must be covered once."""
+
+MERGE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "merged": {"type": "array", "items": {"type": "object", "properties": {
+            "rule": {"type": "string"}, "quotes": {"type": "array", "items": {"type": "string"}},
+            "ids": {"type": "array", "items": {"type": "integer"}}}, "required": ["rule", "quotes", "ids"]}},
+        "dropped": {"type": "array", "items": {"type": "integer"}},
+    },
+    "required": ["merged", "dropped"],
+}
+
+
+async def consolidate(customer_id: str, address: str) -> dict | None:
+    """Merge a person's instructions into a short set once they pile up. Old ones are superseded, not deleted; a
+    merged instruction whose quotes are not in the lines it covers is not stored, and its lines stay."""
+    from app.knowledge.ingest import norm
+    from app.knowledge.models import Claim
+    from app.knowledge.store import CRITICALITY
+    from app.runtime import llm
+    have = known(customer_id, address)
+    if len(have) <= KEEP:
+        return None
+    by_id = {c.id: c for c in have}
+    user = "\n".join(f"#{c.id} [{c.recorded_at:%d %b %H:%M}] {c.statement}" for c in sorted(have, key=lambda c: c.id))
+    r = await llm.call(model=MODEL, system=MERGE_SYSTEM.format(keep=KEEP),
+                       messages=[{"role": "user", "content": user}], name="standing-instructions-merge",
+                       json_schema=MERGE_SCHEMA, max_tokens=12000,
+                       metadata={"version": VERSION, "person": person_key(address), "n": len(have)})
+    out = json.loads(r.text)
+    merged, retired = [], {}
+    for m in out.get("merged") or []:
+        ids = [i for i in m.get("ids") or [] if i in by_id]
+        quotes = [" ".join(q.split()) for q in m.get("quotes") or [] if q.strip()]
+        covered = norm(" ".join(by_id[i].statement for i in ids))
+        if not ids or not quotes or not all(norm(q) in covered for q in quotes):
+            continue  # a merged rule must carry their words from the lines it replaces
+        merged.append((" ".join((m.get("rule") or "").split()), quotes, ids))
+    with session() as s:
+        for rule, quotes, ids in merged:
+            sources = " | ".join(dict.fromkeys(by_id[i].source for i in ids))
+            c = Claim(customer_id=customer_id, subject_kind="person", subject_key=person_key(address), kind="guidance",
+                      statement=f'{rule} (' + "; ".join(f'"{q}"' for q in quotes) + ")", criticality=CRITICALITY["guidance"],
+                      trust="customer_staff", confidence=1.0, source_kind="mail", source=sources[:500],
+                      recorded_by=f"delegation:{VERSION}:merge")
+            s.add(c)
+            s.flush()
+            for i in ids:
+                retired[i] = c.id
+        for i in [i for i in out.get("dropped") or [] if i in by_id and i not in retired]:
+            retired[i] = None
+        for i, new in retired.items():
+            old = s.get(Claim, i)
+            old.status, old.superseded_by, old.valid_to = "superseded", new, now()
+    events.emit("knowledge.updated", customer_id=customer_id, what="standing_instructions_merged",
+                person=person_key(address), before=len(have), after=len(have) - len(retired) + len(merged))
+    return {"before": len(have), "merged": len(merged), "retired": len(retired)}

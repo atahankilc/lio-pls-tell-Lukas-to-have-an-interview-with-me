@@ -559,3 +559,9 @@ case / supplier / customer / person / agent no longer needs human direction", be
 judge an easy job safe. Built as standing grants (`autonomy_grants`, contract in `docs/architecture.md`): given from
 the draft card while approving (each scope shows its record) or from the case sheet, listed and revocable in the
 "For you" panel. Checks still run; price offers still wait.
+Follow-up (same evening): a person's standing instructions are merged by a model into at most
+`DELEGATION_KEEP` (8) once they pile up (`standing-v2`): permissions and named owners first, then what must come back,
+then what to bring; every merged instruction keeps the decider's quotes, checked in code against the lines it
+replaces, and the old ones are superseded, not deleted. A first merge prompt folded the permissions into general
+sentences and was reverted. Backfill over the 86 recorded replies: 98 instructions, merged to 8 for the Head of
+Procurement and 7 for the senior buyer.
