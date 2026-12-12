@@ -21,7 +21,8 @@ from app.runtime.models import ActionPolicy, MailCheck
 
 log = logging.getLogger("runtime.autonomy")
 
-CHECKER_VERSION = "checker-v6"  # v6: also checks the rules the customer's people set by correcting mail (D-054)
+CHECKER_VERSION = "checker-v7"  # v6: also checks the rules the customer's people set by correcting mail (D-054)
+# v7: each rule names who set it; a person's remark on who approves does not outrank the written policy
 CHECKER_MODEL = os.environ.get("MAIL_CHECKER_MODEL", "junior")  # a tier or provider:model
 
 # intent -> the party kinds it may go to
@@ -340,9 +341,12 @@ part number, a job title, another document) is not a failure: the writer had sou
 contradiction, on a figure the ask rests on that differs from the case, or on an attribution the mail shown \
 contradicts (who said what).
 - matches_decision: for a commitment, the email carries out the chosen option; otherwise true.
-- follows_buyer_rules: the email breaks none of the rules under "Rules from the customer's people" (rules they set \
-by correcting earlier mail). A rule about another kind of mail or recipient does not apply. True when there are no \
-rules.
+- follows_buyer_rules: the email breaks none of the rules under "Rules from the customer's people". Each rule says \
+who set it: a correction of our mail by the person reviewing it, or one named person's own words. A rule about another \
+kind of mail or recipient does not apply. A person's remark about who approves or owns something does not outrank the \
+customer's written policy (an approval policy in the case or its evidence) or a decision recorded on the case by the \
+person that policy names: when they conflict and the email follows the policy and the recorded decision, this check \
+passes. True when there are no rules.
 
 verdict is "pass" only if every check is true. reasons: one or two sentences naming what to fix, empty on pass."""
 
@@ -389,27 +393,51 @@ def checker_input(*, intent: str, party_kind: str, to_name: str, to_address: str
 
 
 def buyer_rules(customer_id: str | None, before=None) -> list[str]:
-    """The guidance a person at the customer set by correcting our mail (D-054), oldest first."""
+    """The guidance the customer's people set, oldest first, each with who set it (D-054, D-056): a correction
+    of our mail, or one person's own words."""
     if not customer_id:
         return []
     from app.knowledge.models import Claim
+    from app.mail.models import MailThread
     with session() as s:
         q = select(Claim).where(Claim.customer_id == customer_id, Claim.kind == "guidance", Claim.status == "active")
         if before is not None:
             q = q.where(Claim.recorded_at < before)
-        return [c.statement for c in s.scalars(q.order_by(Claim.id))]
+        rows = [(c.statement, c.subject_kind, c.subject_key) for c in s.scalars(q.order_by(Claim.id))]
+        keys = {k for _, kind, k in rows if kind == "person" and k}
+        names = dict(s.execute(select(MailThread.counterpart_address, MailThread.counterpart_name)
+                               .where(MailThread.counterpart_address.in_(keys), MailThread.counterpart_name != ""))
+                     .all()) if keys else {}
+    out = []
+    for text_, kind, key in rows:
+        if kind == "person" and key:
+            who = names.get(key) or key.split("@")[0].replace(".", " ").title()
+            out.append(f"[{who}, in their own words] {text_}")
+        else:
+            out.append(f"[a reviewer's correction of our mail] {text_}")
+    return out
 
 
 async def judge_mail(user: str, *, agent_id: str | None = None, metadata: dict | None = None) -> dict:
     """One checker verdict on a prepared input. Fails closed: if the model cannot be asked, the mail does not go."""
     from app.runtime import llm
     try:
-        r = await llm.call(model=CHECKER_MODEL, system=CHECKER_SYSTEM, messages=[{"role": "user", "content": user}],
-                           name="calibration-mail-check" if (metadata or {}).get("calibration") else "mail-check",
-                           agent_id=agent_id, json_schema=CHECKER_SCHEMA, max_tokens=4000,
-                           metadata={"checker_version": CHECKER_VERSION, **(metadata or {})})
-        out = json.loads(r.text)
-        out["cost_usd"], out["trace_id"] = r.cost_usd, r.trace_id
+        cost = 0.0
+        for attempt in range(2):  # one retry when the model's answer is not valid JSON, then fail closed
+            r = await llm.call(model=CHECKER_MODEL, system=CHECKER_SYSTEM, messages=[{"role": "user", "content": user}],
+                               name="calibration-mail-check" if (metadata or {}).get("calibration") else "mail-check",
+                               agent_id=agent_id, json_schema=CHECKER_SCHEMA, max_tokens=4000,
+                               metadata={"checker_version": CHECKER_VERSION, "attempt": attempt + 1,
+                                         **(metadata or {})})
+            cost += r.cost_usd or 0.0
+            try:
+                out = json.loads(r.text)
+                break
+            except json.JSONDecodeError:
+                if attempt:
+                    raise
+                log.warning("mail checker returned invalid JSON (%s chars); asking again", len(r.text or ""))
+        out["cost_usd"], out["trace_id"] = cost, r.trace_id
     except Exception as e:  # fail closed
         log.warning("mail checker failed: %s", e)
         return {"verdict": "fail", "checks": {}, "reasons": f"the checker could not run ({type(e).__name__}); try again"}

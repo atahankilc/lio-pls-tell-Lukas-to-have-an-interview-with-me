@@ -799,6 +799,10 @@ DEFAULT false`); an offer is never covered. In `decisions._request` a grant on t
 address, the asking agent or the customer short-cuts the request: an `Approval` with `channel = 'auto'` is decided on
 the recommendation by `decide_by_human(..., by="grant:<id>")` (no `decision_agreement` score), and the agent gets the
 carry-out instruction as the tool result. Decision items in needs-you carry `trust` like drafts.
+**checker-v7.** `buyer_rules` labels each rule with who set it ("[Name, in their own words]" for a person's
+`guidance` claim, "[a reviewer's correction of our mail]" for a lesson); the checker is told that a person's remark on
+who approves does not outrank the written policy or a decision recorded by the person the policy names. `judge_mail`
+asks once more when the model's answer is not valid JSON before it fails closed.
 When a request is decided (panel, grant or recorded reply), `decisions.stale_drafts` withdraws held drafts on its
 thread or to its decider on the same case (`status = 'withdrawn'`, `decided_by = 'system'`): a chaser must not be
 approved after the answer came.

@@ -8,7 +8,7 @@ case panel. Each of those is a label we did not have to ask for:
      only when the person sent it unchanged or only polished it);
   3. the mail goes into the `mail_check` gold set with a `human` label, as the checker read it;
   4. an edit or a rejection with a substantive reason is turned into one general rule by a small model, stored as a
-     `guidance` claim (trust customer_staff, source human): every agent's briefing shows it, and checker-v6 checks
+     `guidance` claim (trust customer_staff, source human): every agent's briefing shows it, and the checker checks
      mail against it. A person can remove a rule in the panel.
   5. a decision decided in the panel scores the asking turn with `decision_agreement` (chose the recommendation).
 """

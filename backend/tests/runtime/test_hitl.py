@@ -92,10 +92,10 @@ async def test_an_edit_goes_out_and_teaches(hitl, monkeypatch):
     got = await feedback.learn_from_draft(d.id)
     assert got and got["rule"].startswith("In first requests")
     assert "deduct" in seen["messages"][0]["content"] and edited in seen["messages"][0]["content"]
-    assert autonomy.buyer_rules("testco") == [got["rule"]]
+    assert autonomy.buyer_rules("testco") == [f"[a reviewer's correction of our mail] {got['rule']}"]
     view = autonomy.checker_input(intent="info_request", party_kind="supplier", to_name="Sam", to_address=SUPPLIER,
                                   subject="s", body="b", case_id=cid, thread_text="", decision=None)
-    assert got["rule"] in view  # checker-v6 checks mail against it
+    assert got["rule"] in view  # the checker checks mail against it
     from app.knowledge import briefing
     assert got["rule"] in briefing.customer_card("testco")[0]  # every agent sees it
     assert feedback.lessons("testco")[0]["rule"] == got["rule"]
@@ -258,3 +258,28 @@ async def test_a_decided_request_withdraws_held_mail_that_still_asks_about_it(hi
     with session() as s:
         assert [d.status for d in s.scalars(select(MailDraft).where(MailDraft.case_id == cid))] == ["withdrawn"]
     assert inbox.needs_you(case_id=cid) == []
+
+
+def test_rules_name_who_set_them(hitl):
+    from app.knowledge import store
+    store.add_claim("testco", "person", "raj@example.test", "guidance", "Raj approves transport bookings.",
+                    source="email:1", trust="customer_staff", source_kind="human")
+    store.add_claim("testco", "customer", "testco", "guidance", "Name the policy clause.", source="mail_draft:1",
+                    trust="customer_staff", source_kind="human")
+    rules = autonomy.buyer_rules("testco")
+    assert "[Raj, in their own words] Raj approves transport bookings." in rules
+    assert "[a reviewer's correction of our mail] Name the policy clause." in rules
+
+
+@pytest.mark.real_checker
+async def test_the_checker_asks_again_once_on_broken_json(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.runtime import llm
+    answers = iter(["{not json", json.dumps({"verdict": "pass", "checks": {"a": True}, "reasons": ""})])
+
+    async def fake(**kw):
+        return SimpleNamespace(text=next(answers), cost_usd=0.01, trace_id="t")
+    monkeypatch.setattr(llm, "call", fake)
+    out = await autonomy.judge_mail("x")
+    assert out["verdict"] == "pass" and abs(out["cost_usd"] - 0.02) < 1e-9
