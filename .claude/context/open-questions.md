@@ -62,6 +62,9 @@ Schäfer, on site Sat about 10:00 to 12:00), or **docs**.
 | ID | Question | Ask |
 |---|---|---|
 | Q-050 | **Superseded by D-029 (Resend).** The mail provider (AgentMail) caps a new account at 10 distinct recipients in its first 24 hours, 25 in its first week; the cap rises to 25 at 19:28 UTC on 12 Dec. Suppliers not yet written to cannot be reached until then. Wait, ask the provider for a raise, or add a second sending account? | user |
+| Q-051 | When a person grants "stop asking me" for a scope (D-055), should drafts in that scope that are already waiting go out at once? Now they stay held until approved one by one. | user |
+| Q-052 | The user's "kendin yap" idea: may agents also take easy decisions themselves (no decision request) in a trusted scope, and what makes a decision "easy" (amount, case type, reversibility)? Now grants cover mail only; decisions still go to the decider. | user |
+| Q-053 | Turn decision requests back to the in-app channel (`DECISION_CHANNEL=app`, D-054) later? The user kept mail "for now". | user |
 
 ## Answered
 

@@ -1,6 +1,6 @@
 # Project state
 
-_Last updated: Sat 12 Dec 2026, ~17:30 CET. Update this file whenever the state changes._
+_Last updated: Sat 12 Dec 2026, 18:30 CET. Update this file whenever the state changes._
 
 ## Phase
 
@@ -9,7 +9,20 @@ built, tested (202 tests) and pushed to GitHub (`main`). The user decided to kee
 Spend so far (OpenAI): about USD 11 by the company (turns table) plus about USD 7 in
 benchmark runs (separate databases, not in the turns table; C's reports).
 
-## Now (Sat 12 Dec, ~17:30 CET): read this first
+## Now (Sat 12 Dec, 18:30 CET): read this first
+
+- Human in the loop is live (D-054, D-055; Lio's feedback): mail that passed every check waits for a person by
+  intent (info_request, question, commitment, offers; `decision_request` was set to send by the user), edited, sent
+  or stopped in the case sheet with a reason; each verdict scores Langfuse (`human_review`,
+  `checker_agrees_with_human`), lands in the `mail_check` gold set as a human label, and a real correction becomes a
+  `guidance` rule all agents and checker-v6 follow. Decision requests still go by mail (`DECISION_CHANNEL=mail`, user:
+  "şimdilik"); pending ones show in the panel and can be decided there. "Stop asking me" grants per case, supplier,
+  person, agent or customer; "For you" panel lists what waits by case, the policy table, grants and lessons.
+  Watch: drafts piling up while nobody approves (cases do not move on held mail), first lessons, checker-v6 on live
+  mail (not calibrated; v6 adds `follows_buyer_rules`).
+- Live API restarted 18:20 CET with HEAD 9362fb9; env now also `OVERSEER_REVIEW_HOURS=1 CASE_MAX_WAIT_MINUTES=30
+  DECISION_CHANNEL=mail`; log and pid in the session scratchpad (`live-api.log`, `live-api.pid`). New columns were
+  added to `company_v2` by hand (see the D-054 schema note in `docs/architecture.md`).
 
 - Live company: DB `company_v2`, API on :8000 started by the main session with
   `MAIL_PROVIDER=resend MAIL_DAILY_CAP=100000 MAIL_PROVIDER_DAILY_QUOTA=1500 MAIL_DRY_RUN=0 MAIL_REQUIRE_APPROVAL=0
