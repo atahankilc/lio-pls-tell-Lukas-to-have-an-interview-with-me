@@ -110,11 +110,12 @@ appear: 12 bought parts · 6 suppliers · 5 countries. Then the replies from Acm
 | Acme, Starter plan | per year |
 |---|---|
 | Spend on bought parts | €18M |
-| Leakage stopped (0.5 % of spend) | €90k |
+| Leakage stopped (0.5 % of spend): recovered as cash | €45k |
+| Leakage stopped (0.5 % of spend): avoided going forward | €45k |
 | Buyer time back (30 % of a 3-person team) | €92k |
 | **Value** | **€182k** |
 | Fee (€2,000 a month) | €24k |
-| Success share (15 % of the €45k recovered as cash) | €7k |
+| Success share (15 % of the cash recovered) | €7k |
 | **Acme pays** | **€31k** |
 | **Return** | **about 6 : 1, payback about 2 months** |
 
