@@ -105,7 +105,10 @@ def task_context(customer_id: str, case_ids: list[int]) -> tuple[str, list[int],
     if not case_ids:
         return "", [], []
     keys, paths = _case_keys(case_ids)
+    from app.runtime import learning
     claims = [c for c in store.active_claims(customer_id) if c.subject_key in keys] if keys else []
+    if not learning.SHOWN.get():
+        claims = [c for c in claims if not learning.is_experience(c)]
     with session() as s:
         docs = list(s.scalars(select(Document).where(Document.customer_id == customer_id, Document.current.is_(True),
                                                      Document.status == "indexed", Document.path.in_(paths)))) \

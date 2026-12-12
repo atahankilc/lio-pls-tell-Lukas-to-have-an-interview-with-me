@@ -21,6 +21,7 @@ import asyncio
 import json
 import logging
 import os
+from contextvars import ContextVar
 from datetime import timedelta
 from statistics import median
 
@@ -40,6 +41,12 @@ DIGEST_EVERY = timedelta(minutes=float(os.environ.get("LEARNING_DIGEST_MINUTES",
 MIN_MAILS = 3  # fewer of their mails than this is not experience yet
 MIN_NEW = 2  # a new digest only after this many new mails of theirs
 LAST = 15  # how many of their latest mails a digest reads
+# Experiments switch the learned patterns off for one arm (evals/experience_ab.py); live turns always see them.
+SHOWN: ContextVar[bool] = ContextVar("experience_shown", default=True)
+
+
+def is_experience(claim) -> bool:
+    return (getattr(claim, "recorded_by", "") or "").startswith("experience:")
 
 
 # ---------- 1. people's words ----------

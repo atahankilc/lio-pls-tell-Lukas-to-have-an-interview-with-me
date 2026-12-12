@@ -680,3 +680,9 @@ owns that" in an ordinary thread was lost. And agents recorded single events abo
   the case briefing (supplier and the person written to) and who_decides.
 - Progress lives in the event log (`learning.read`, `learning.digested`); Langfuse generations
   `standing-instructions` and `experience-digest`. Nothing names a customer, person or supplier.
+
+D-062 follow-up (21:45): the case code let supplier-dated waits sleep, but the agents still picked 30 minutes,
+because the charter's Pace section said "your next look is at most 30 minutes away... their date is no reason to
+sit". At 21:40, 17 of 18 case turns since the restart sent nothing. The charter now says a supplier's date is when
+you look next; move the case before that only if you can another way; short waits stay for people at the
+customer and for waits without a date.

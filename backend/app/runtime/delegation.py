@@ -189,8 +189,9 @@ def describe(customer_id: str, address: str) -> str:
     for r in ld["redirected"]:
         lines.append(f"  They redirected a request before: \"{r}\"")
     from app.knowledge import store
+    from app.runtime import learning
     seen = [c for c in store.active_claims(customer_id, "person", person_key(address))
-            if c.kind == "behaviour" and (c.recorded_by or "").startswith("experience:")]
+            if c.kind == "behaviour" and learning.is_experience(c)] if learning.SHOWN.get() else []
     if seen:
         lines.append("  How they have dealt with us so far (learned from their mails, D-064):")
         lines += [f"  - {c.statement} [claim #{c.id}]" for c in seen[:5]]
