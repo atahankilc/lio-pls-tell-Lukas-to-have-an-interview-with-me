@@ -12,6 +12,8 @@ os.environ.setdefault("MAIL_DRY_RUN", "1")
 # Background ingestion and detection stay off; tests call them directly.
 os.environ.setdefault("INGEST_AUTO", "0")
 os.environ.setdefault("DETECT_AUTO", "0")
+# Decision requests go out at once unless a test turns the list (D-038) on.
+os.environ.setdefault("DECISION_BATCH_MINUTES", "0")
 # Tests never send traces to the real Langfuse project (the live evaluators would score them).
 os.environ["LANGFUSE_PUBLIC_KEY"] = ""
 os.environ["LANGFUSE_SECRET_KEY"] = ""

@@ -173,6 +173,50 @@ async def test_decision_request_goes_out_in_the_format_and_closes_by_mail(world)
     assert case(cid).closing_proof["option"] == "A"
 
 
+async def test_decisions_to_one_person_go_out_as_one_list(world, monkeypatch):
+    from app.runtime import decisions
+    monkeypatch.setenv("DECISION_BATCH_MINUTES", "30")
+    agent, fake = world
+    first = await open_case(agent)
+    second = await open_case(agent, title="Order 8 above contract", summary="Price 5.10 vs contract 4.80.")
+    out = await call("request_decision", ctx(agent), case_id=first, due_at=in_hours(48), **DECISION)
+    assert "waits up to 30 minutes" in out
+    await call("request_decision", ctx(agent), case_id=second, due_at=in_hours(48), **{**DECISION, "topic": "Order 8 price"})
+    assert fake.sent == [] and case(first).stage == "awaiting"
+    assert await decisions.flush() == []  # the window is not over
+    with session() as s:
+        for a in s.scalars(select(Approval)):
+            a.queued_at = a.queued_at - timedelta(minutes=31)
+    [thread] = await decisions.flush()
+    assert len(fake.sent) == 1
+    sent = fake.sent[0]
+    assert sent["subject"].startswith("DECISIONS (2) by ") and "Order 7 price; Order 8 price" in sent["subject"]
+    assert '"1 A, 2 A"' in sent["text"] and "\n1. Order 7 price" in sent["text"] and "\n2. Order 8 price" in sent["text"]
+    assert sent["text"].count("If this is not yours") == 0 and "If one of these is not yours" in sent["text"]
+    with session() as s:
+        items = list(s.scalars(select(Approval).order_by(Approval.id)))
+    assert [(a.mail_thread_id, a.batch_item, a.queued_at) for a in items] == [(thread, 1, None), (thread, 2, None)]
+
+    fake.deliver(STAFF, "Re: " + sent["subject"], "1 A, 2 B\nBea", thread_id=sent["thread_id"], from_name="Bea Buyer")
+    assert await service.poll_once() == 1
+    wake = messaging.unread(agent.id)[-1]
+    assert "list of decisions" in wake.body and f"item 2: decision request #{items[1].id}" in wake.body
+    with session() as s:
+        email = s.scalars(select(MailMessage).where(MailMessage.direction == "in")).one()
+    await call("record_decision", ctx(agent), approval_id=items[0].id, option="A", email_id=email.id, quote="1 A")
+    await call("record_decision", ctx(agent), approval_id=items[1].id, option="B", email_id=email.id, quote="2 B")
+    assert (case(first).stage, case(second).stage) == ("decided", "decided")
+
+
+async def test_an_urgent_decision_does_not_wait(world, monkeypatch):
+    monkeypatch.setenv("DECISION_BATCH_MINUTES", "30")
+    agent, fake = world
+    cid = await open_case(agent)
+    out = await call("request_decision", ctx(agent), case_id=cid, due_at=in_hours(2), **DECISION)
+    assert "sent to Bea Buyer now" in out
+    assert len(fake.sent) == 1 and fake.sent[0]["subject"].startswith("DECISION by ")
+
+
 async def test_redirect_and_a_new_request(world):
     agent, fake = world
     cid = await open_case(agent)

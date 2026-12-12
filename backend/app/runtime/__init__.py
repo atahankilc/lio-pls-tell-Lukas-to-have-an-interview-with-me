@@ -17,7 +17,6 @@ from app.runtime import (  # noqa: F401
 from app.runtime.api import router  # noqa: F401
 
 
-
 def startup() -> None:
     """Seed the registries (case types, autonomy tiers), staff every customer with an account lead, start the clock."""
     import logging
@@ -32,6 +31,14 @@ def startup() -> None:
         roles.ensure_account_leads()
         roles.sync_account_leads()
     scheduler.startup()
+    if not settings.mock_world:
+        import asyncio
+
+        from app.runtime import decisions
+        try:
+            asyncio.get_running_loop().create_task(decisions.batch_loop())
+        except RuntimeError:
+            pass
 
 
 shutdown = scheduler.shutdown

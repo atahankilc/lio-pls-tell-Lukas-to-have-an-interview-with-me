@@ -352,3 +352,10 @@ stalled cases (24 h), eval alarms, idle owners and a 6-hourly review. It staffs 
 (template-only hire, cases and threads move with it), releases with `release_owner`, and changes agents'
 configs only after an experiment of exactly that change. No agent may create, change or run evaluators
 (D-033 enforced in code). Contract: `docs/architecture.md`, "Overseer: step 5".
+
+## D-038: Decision requests to one person go out as one numbered list (Sat 12 Dec; user)
+With case owners per supplier, one decider got 10 decision requests from 5 agents in 40 minutes. Now each
+request is checked alone, then waits up to `DECISION_BATCH_MINUTES` (30) for others to the same person
+and goes out as one mail: numbered items, each with its own options, answered as "1 A, 2 B". A request
+due within `DECISION_URGENT_HOURS` (4) or a full list (5) goes at once. Every owner with an item is woken
+by the reply and records only its own item. Off when real sends need the founder's approval.

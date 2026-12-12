@@ -158,6 +158,9 @@ class Approval(Base):
     evidence: Mapped[list] = mapped_column(Json, default=list)
     due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     mail_thread_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    # D-038: decision requests to one person wait briefly and go out together as one numbered list
+    queued_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    batch_item: Mapped[int | None] = mapped_column(Integer, nullable=True)  # its number in that list
     status: Mapped[str] = mapped_column(String(16), default="pending")  # pending | decided | redirected | withdrawn
     chosen: Mapped[str] = mapped_column(String(16), default="")
     decided_by: Mapped[str] = mapped_column(String(200), default="")

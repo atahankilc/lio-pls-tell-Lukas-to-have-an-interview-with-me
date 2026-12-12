@@ -5,6 +5,9 @@ format (bottom line first, options we can carry out, readable on a phone). The r
 mail and the case owner records it with `record`; the hard checks here make sure the recorded
 decision really is in that person's mail.
 """
+import asyncio
+import logging
+import os
 import re
 from datetime import timedelta
 
@@ -17,6 +20,27 @@ from app.core.tools import ToolError
 from app.runtime import cases
 
 FOLLOW_UP = timedelta(minutes=60)
+log = logging.getLogger("runtime.decisions")
+MAX_BATCH = 5  # most decisions in one mail
+
+
+def batch_window() -> timedelta | None:
+    """D-038: how long a decision request waits for others to the same person (None: send at once)."""
+    from app.mail import service
+    try:
+        minutes = float(os.environ.get("DECISION_BATCH_MINUTES", "30"))
+    except ValueError:
+        minutes = 30.0
+    if minutes <= 0 or service.needs_approval():  # mail held for the founder goes one by one, as before
+        return None
+    return timedelta(minutes=minutes)
+
+
+def urgent_within() -> timedelta:
+    try:
+        return timedelta(hours=float(os.environ.get("DECISION_URGENT_HOURS", "4")))
+    except ValueError:
+        return timedelta(hours=4)
 # The standard last line of every decision request: the decider may redirect us. The checker knows it.
 REDIRECT_LINE = "If this is not yours to decide, tell me who decides and I will ask them."
 KEYS = "ABCD"
@@ -78,6 +102,12 @@ async def request(*, agent_id: str, case_id: int, decider_name: str, decider_add
         raise ToolError(f"recommended must be one of {[o['key'] for o in opts]}")
     subject, body = render(topic=topic.strip(), due=due, options=opts, recommended=recommended, why_now=why_now.strip(),
                            after_reply=after_reply.strip(), evidence=evidence, basis=basis.strip())
+    window = batch_window()
+    if window is not None:
+        return await _queue(agent_id=agent_id, c=c, decider_name=decider_name, decider_address=decider_address,
+                            basis=basis, topic=topic, opts=opts, recommended=recommended, why_now=why_now,
+                            after_reply=after_reply, evidence=evidence, due=due, subject=subject, body=body,
+                            window=window)
     with session() as s:
         a = Approval(case_id=case_id, customer_id=c.customer_id, requested_by=agent_id, approver=decider_name.strip(),
                      decider_name=decider_name.strip(), decider_address=decider_address.strip().lower(),
@@ -116,6 +146,124 @@ async def request(*, agent_id: str, case_id: int, decider_name: str, decider_add
         return f"decision request #{aid} stored; the mail is held for the founder (draft #{res.id})."
     return (f"decision request #{aid} sent to {decider_name} as email thread #{thread_id}. Their reply wakes you; "
             f"case #{case_id} is awaiting the decision, follow-up due {follow.astimezone().strftime('%H:%M')}.")
+
+
+async def _queue(*, agent_id, c, decider_name, decider_address, basis, topic, opts, recommended, why_now, after_reply,
+                 evidence, due, subject, body, window) -> str:
+    """Check the request as it would go alone, then let it wait for others to the same person (D-038)."""
+    from app.mail import service
+    addr = service.norm_address(decider_address)
+    try:
+        service.check_recipient(addr, c.customer_id)
+        await service._gate(agent_id=agent_id, customer_id=c.customer_id, case_id=c.id, thread_id=None,
+                            intent="decision_request", party_kind="customer", to_address=addr,
+                            to_name=decider_name.strip(), subject=subject, body=body, via_decision_request=True)
+    except service.MailRefused as e:
+        raise ToolError(str(e)) from e
+    with session() as s:
+        a = Approval(case_id=c.id, customer_id=c.customer_id, requested_by=agent_id, approver=decider_name.strip(),
+                     decider_name=decider_name.strip(), decider_address=addr, basis=basis.strip(), topic=topic.strip(),
+                     question=f"{subject}\n\n{body}", options=opts, recommended=recommended, why_now=why_now.strip(),
+                     after_reply=after_reply.strip(), evidence=evidence, due_at=due, queued_at=now())
+        s.add(a)
+        s.flush()
+        aid = a.id
+        case = s.get(Case, c.id)
+        case.stage, case.waiting_on = "awaiting", "decision"
+        case.next_action = f"Decision request #{aid} to {decider_name}: goes out with other decisions for them, then " \
+                           "follow up in its thread if no answer"
+        case.next_action_at, case.wait_reason, case.idle_wakes = now() + window + FOLLOW_UP, "", 0
+        case.status = cases.derive_status(case.stage, case.waiting_on, case.resolution)
+    events.emit("approval.requested", agent_id=agent_id, customer_id=c.customer_id, approval_id=aid, case_id=c.id,
+                approver=decider_name, question=subject, options=opts, recommended=recommended,
+                due_at=due.isoformat(), thread_id=None, queued=True)
+    emit_case(c.id, agent_id)
+    sent = await flush(only=(c.customer_id, addr))
+    if sent:
+        return f"decision request #{aid} sent to {decider_name} now (urgent or a full list); their reply wakes you."
+    return (f"decision request #{aid} passed the check and waits up to {int(window.total_seconds() // 60)} minutes for "
+            f"other decisions to {decider_name}; then all go out as one numbered list. You will be told the thread.")
+
+
+def render_batch(items: list[Approval]) -> tuple[str, str]:
+    """One mail with several decisions for one person: numbered, each with its own options."""
+    due = min(a.due_at for a in items)
+    topics = "; ".join(a.topic for a in items)
+    subject = f"DECISIONS ({len(items)}) by {due.astimezone().strftime('%a %d %b')}: {topics}"[:300]
+    example = ", ".join(f"{i} {a.recommended}" for i, a in enumerate(items, 1))
+    lines = [(f"{len(items)} decisions for you, each with my recommendation. Reply with number and letter, e.g. "
+              f"\"{example}\"."), ""]
+    for i, a in enumerate(items, 1):
+        body = a.question.split("\n\n", 1)[1] if "\n\n" in a.question else a.question
+        body = body.replace(f" {REDIRECT_LINE}", "").replace(REDIRECT_LINE, "")
+        lines += [f"{i}. {a.topic} (by {a.due_at.astimezone().strftime('%a %d %b %H:%M')})", body.strip(), ""]
+    lines += ["If one of these is not yours to decide, tell me who decides and I will ask them."]
+    return subject, "\n".join(lines)
+
+
+async def flush(only: tuple[str, str] | None = None) -> list[int]:
+    """Send the queued decision requests that are due: per customer and person, once the oldest has waited the
+    window, or one is urgent, or the list is full. Returns the thread ids sent."""
+    from app.mail import service
+    window = batch_window() or timedelta(0)
+    with session() as s:
+        q = select(Approval).where(Approval.queued_at.is_not(None), Approval.status == "pending")
+        if only:
+            q = q.where(Approval.customer_id == only[0], Approval.decider_address == only[1])
+        queued = list(s.scalars(q.order_by(Approval.id)))
+    groups: dict[tuple, list[Approval]] = {}
+    for a in queued:
+        groups.setdefault((a.customer_id, a.decider_address), []).append(a)
+    t, sent = now(), []
+    for (customer_id, addr), items in groups.items():
+        ready = (min(a.queued_at for a in items) <= t - window or len(items) >= MAX_BATCH
+                 or any(a.due_at and a.due_at <= t + urgent_within() for a in items))
+        if not ready:
+            continue
+        items = items[:MAX_BATCH]
+        if len(items) == 1:
+            subject, body = items[0].question.split("\n\n", 1)
+        else:
+            subject, body = render_batch(items)
+        first = items[0]
+        try:
+            res = await service.send_email(agent_id=first.requested_by, customer_id=customer_id, to=addr,
+                                           subject=subject, body=body, to_name=first.decider_name,
+                                           party_kind="customer", party_key=customer_id,
+                                           case_id=first.case_id if len(items) == 1 else None,
+                                           intent="decision_request", via_decision_request=True, prechecked=True)
+        except service.MailRefused as e:
+            log.info("decision list to %s waits: %s", addr, e)
+            continue
+        thread = res[0].id
+        sent.append(thread)
+        follow = now() + FOLLOW_UP
+        with session() as s:
+            for i, a in enumerate(items, 1):
+                row = s.get(Approval, a.id)
+                row.mail_thread_id, row.queued_at, row.batch_item = thread, None, (i if len(items) > 1 else None)
+                c = s.get(Case, a.case_id)
+                if c is not None and c.stage != "closed":
+                    c.next_action = f"Decision request #{a.id} to {a.decider_name} is in thread #{thread}" + (
+                        f" as item {i}" if len(items) > 1 else "") + ": if no answer, follow up there"
+                    c.next_action_at = min(a.due_at, follow) if a.due_at else follow
+        from app.runtime import messaging
+        for i, a in enumerate(items, 1):
+            item = f" as item {i} of {len(items)}" if len(items) > 1 else ""
+            messaging.send_message("system", a.requested_by, (
+                f"Your decision request #{a.id} (case #{a.case_id}) went to {a.decider_name} in email thread #{thread}"
+                f"{item}. Their reply wakes you; record only your item."), kind="chat")
+            emit_case(a.case_id, a.requested_by)
+    return sent
+
+
+async def batch_loop() -> None:
+    while True:
+        try:
+            await flush()
+        except Exception:  # the next tick tries again
+            log.warning("decision batch flush failed", exc_info=True)
+        await asyncio.sleep(60)
 
 
 def link_draft_thread(case_id: int | None, thread_id: int) -> None:

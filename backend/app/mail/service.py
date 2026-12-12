@@ -477,7 +477,7 @@ def check_provider_quota(provider: MailProvider) -> None:
 async def send_email(*, agent_id: str, customer_id: str | None, to: str, subject: str, body: str, to_name: str,
                      party_kind: str, party_key: str, case_id: int | None = None,
                      signature_text: str | None = None, intent: str = "info_request",
-                     via_decision_request: bool = False,
+                     via_decision_request: bool = False, prechecked: bool = False,
                      approved: bool = False) -> tuple[MailThread, MailMessage] | MailDraft:
     """Start a thread. Raises MailRefused when a guard rail says no.
 
@@ -499,7 +499,7 @@ async def send_email(*, agent_id: str, customer_id: str | None, to: str, subject
     customer, agent = _customer_and_agent(customer_id, agent_id)
     text = compose(body, agent, customer, signature_text)
     subject = " ".join(subject.split())[:300]
-    if not approved:
+    if not approved and not prechecked:  # prechecked: a decision list whose items each passed the check (D-038)
         await _gate(agent_id=agent_id, customer_id=customer_id, case_id=case_id, thread_id=None, intent=intent,
                     party_kind=party_kind, to_address=addr, to_name=to_name, subject=subject, body=body,
                     via_decision_request=via_decision_request)
@@ -773,7 +773,15 @@ def _decision_note(thread_id: int, email_id: int) -> str:
     """For a reply on a decision request's thread: the options next to the reply, and what to do."""
     from app.core.models import Approval
     with session() as s:
-        a = s.scalars(select(Approval).where(Approval.mail_thread_id == thread_id, Approval.status == "pending")).first()
+        items = list(s.scalars(select(Approval).where(Approval.mail_thread_id == thread_id, Approval.status == "pending")
+                               .order_by(Approval.batch_item, Approval.id)))
+    if len(items) > 1:  # a decision list (D-038)
+        lines = [f"item {a.batch_item}: decision request #{a.id} on case #{a.case_id}, requested by {a.requested_by} "
+                 f"(options {'/'.join(o.get('key', '') for o in a.options or [])})" for a in items]
+        return ("This thread carries a list of decisions: " + "; ".join(lines) + ". Record only the items you requested: "
+                f"record_decision(approval_id=<yours>, option=<the letter they gave for its number>, email_id={email_id}, "
+                "quote=<their words for that item>). An item they did not answer stays pending.")
+    a = items[0] if items else None
     if a is None:
         return ""
     opts = "; ".join(f"{o.get('key')}) {o.get('action')}" for o in a.options or [])
@@ -936,7 +944,18 @@ def ingest(msg: InboundMessage, inbox: MailInbox | None = None) -> MailMessage |
         ])
         messaging.send_message("system", owner, body, kind="wake", thread_id=f"mail-{t.id}",
                                meta={"thread": t.id, "email_id": m.id, "case_id": t.case_id})
+        for other in _other_deciders_owners(t.id, owner):  # a decision list: every owner with an item hears it
+            messaging.send_message("system", other, body, kind="wake", thread_id=f"mail-{t.id}",
+                                   meta={"thread": t.id, "email_id": m.id})
     return m
+
+
+def _other_deciders_owners(thread_id: int, notified: str) -> list[str]:
+    from app.core.models import Approval
+    with session() as s:
+        owners = {a.requested_by for a in s.scalars(select(Approval).where(Approval.mail_thread_id == thread_id,
+                                                                           Approval.status == "pending"))}
+    return sorted(o for o in owners if o and o != notified and _active(o))
 
 
 async def poll_once() -> int:
