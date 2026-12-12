@@ -23,7 +23,15 @@ WAITING_ON = ("", "supplier", "decision", "customer", "data")
 GENERIC_RESOLUTIONS = [
     {"code": "invalid", "label": "The finding was wrong", "proof": "evidence"},
     {"code": "duplicate", "label": "Duplicate of another case", "proof": "case"},
+    # D-048: the decider chose "Do nothing". A decided outcome, but no money moved and nothing was enforced.
+    {"code": "no_action", "label": "The decider chose to do nothing", "proof": "decision"},
 ]
+NO_ACTION = "no_action"
+
+
+def is_no_action(option: dict) -> bool:
+    """The "Do nothing" option of a decision request (older requests carry no resolution on it)."""
+    return option.get("resolution") == NO_ACTION or (option.get("action") or "").strip().lower() == "do nothing"
 # Our own next look at a case is never far away (D-045): a counterpart's later date is context, not a reason to sit.
 MAX_WAIT = timedelta(minutes=float(os.environ.get("CASE_MAX_WAIT_MINUTES", 30)))
 IDLE_PUSH = timedelta(minutes=30)
@@ -225,6 +233,11 @@ def check_proof(case: Case, resolution: str, proof: dict) -> dict:
     if need == "decision" and decision is None:
         raise ToolError(f"{resolution!r} closes by a recorded decision; this case has none. Send request_decision "
                         "and record the reply with record_decision first.")
+    if resolution == NO_ACTION:
+        chosen = next((o for o in (decision.options or []) if o.get("key") == decision.chosen), {})
+        if not is_no_action(chosen):
+            raise ToolError(f"no_action closes only when the decider chose 'Do nothing'; on request #{decision.id} they "
+                            f"chose {decision.chosen}. Carry that option out and close with its resolution.")
     if need == "evidence" and not ok_items:
         raise ToolError("this resolution needs evidence that resolves to something real: kind 'file' (a workspace "
                         "path that exists), 'mail' (an inbound email id on a thread of this case) or 'row' "
@@ -292,7 +305,10 @@ def case_card(case_id: int) -> str:
     last = next((a for a in reversed(aps) if a.status == "decided"), None)
     if last is not None and c.stage != "closed":
         chosen = next((o for o in (last.options or []) if o.get("key") == last.chosen), {})
-        if not chosen.get("resolution"):
+        if is_no_action(chosen):
+            lines.append(f"Decision request #{last.id}: the decider chose 'Do nothing'. Close the case now with "
+                         "resolution no_action; no mail is needed.")
+        elif not chosen.get("resolution"):
             lines.append(f"Decision request #{last.id} chose an option that names no resolution (it approved more "
                          "waiting or checking). Do not wait on it: close the case now with the resolution the evidence "
                          "supports, or send a new request_decision whose options each name a resolution of this type.")

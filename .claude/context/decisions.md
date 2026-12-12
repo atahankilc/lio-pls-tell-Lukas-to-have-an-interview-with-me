@@ -463,3 +463,11 @@ with the notice id added to their proof.
 Same session: the detector no longer reopens a case the owner closed with a corrected amount (it compares with its
 own last reported amount; #57 had been reopened four times), and the overseer clock no longer counts unread
 reports as pending wakes (it had stopped waking).
+
+## D-048: "Do nothing" is an outcome: no_action (Sat 12 Dec; user)
+Every decision request adds "Do nothing" as the last option, but it named no resolution, so a decider who chose it
+left the case in `executing` with nothing to close it (the account lead and the overseer both reported it). Now
+"Do nothing" carries the generic resolution `no_action` (proof: the recorded decision), valid for every type.
+`close_case` accepts `no_action` only when the decider's chosen option was "Do nothing" (older requests are matched
+by the action text); `record_decision` tells the owner to close at once without mail; the case card says the same
+for older decisions. `no_action` counts as resolved but adds nothing to money closed.

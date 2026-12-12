@@ -116,7 +116,8 @@ async def request(*, agent_id: str, case_id: int, decider_name: str, decider_add
     opts = [{"key": KEYS[i], "action": o["action"].strip(), "effect": o["effect"].strip(),
              **({"resolution": o["resolution"].strip()} if o.get("resolution") else {}),
              **({"price_ceiling": o["price_ceiling"]} if o.get("price_ceiling") else {})} for i, o in enumerate(options)]
-    opts.append({"key": KEYS[len(opts)], "action": "Do nothing", "effect": do_nothing_effect.strip()})
+    opts.append({"key": KEYS[len(opts)], "action": "Do nothing", "effect": do_nothing_effect.strip(),
+                 "resolution": cases.NO_ACTION})
     recommended = recommended.strip().upper()
     if recommended not in [o["key"] for o in opts]:
         raise ToolError(f"recommended must be one of {[o['key'] for o in opts]}")
@@ -397,6 +398,9 @@ def record(*, agent_id: str, approval_id: int, option: str, email_id: int, quote
     if status == "redirected":
         return f"recorded: request #{approval_id} redirected. Send a new request_decision to the person they named."
     act = next((o for o in a.options if o["key"] == chosen), {})
+    if cases.is_no_action(act):
+        return (f"recorded: {a.decider_name} chose {chosen} (do nothing). Close case #{case_id} now with resolution "
+                "no_action; no mail is needed.")
     if act.get("resolution"):
         return (f"recorded: {a.decider_name} chose {chosen}. Case #{case_id} is decided: carry it out now, in this "
                 f"turn (for a supplier, the mail with intent commitment), then close_case with resolution "

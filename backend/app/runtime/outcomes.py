@@ -110,7 +110,7 @@ def report(customer_id: str | None = None, since: str | None = None) -> dict:
             # per currency: amounts in different currencies are never added (they were before)
             "money_at_stake_open": _by_currency(c for c in cs if c.stage != "closed"),
             "money_closed": _by_currency(c for c in cs if c.stage == "closed"
-                                         and c.resolution not in ("invalid", "duplicate")),
+                                         and c.resolution not in ("invalid", "duplicate", "no_action")),
             "negotiation_saving_per_year": _savings(cs),
         },
         "decision_requests": {

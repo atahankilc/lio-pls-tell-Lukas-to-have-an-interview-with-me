@@ -510,7 +510,7 @@ async def test_a_decision_option_is_an_outcome_not_a_later_look(world):
     await call("request_decision", ctx(agent), case_id=cid, due_at=in_hours(24), **DECISION)
     with session() as s:
         a = s.scalars(select(Approval)).one()
-    assert a.options[0]["resolution"] == "contract_price_enforced" and "resolution" not in a.options[-1]
+    assert a.options[0]["resolution"] == "contract_price_enforced" and a.options[-1]["resolution"] == "no_action"
 
 
 async def test_card_flags_a_decision_without_outcome(world):
@@ -523,3 +523,21 @@ async def test_card_flags_a_decision_without_outcome(world):
                        status="decided", chosen="A"))
         s.get(Case, cid).stage = "executing"
     assert "names no resolution" in cases.case_card(cid)
+
+
+async def test_do_nothing_closes_as_no_action_and_only_then(world):
+    """D-048: 'Do nothing' is an outcome (no_action), not a dead end; it cannot stand in for another choice."""
+    agent, _ = world
+    nothing, other = await open_case(agent), await open_case(agent)
+    with session() as s:
+        for cid, chosen in ((nothing, "B"), (other, "A")):
+            s.add(Approval(case_id=cid, customer_id="testco", requested_by=agent.id, approver="X", decider_name="X",
+                           decider_address="x@example.com", question="q", status="decided", chosen=chosen,
+                           options=[{"key": "A", "action": "Hold", "resolution": "contract_price_enforced"},
+                                    {"key": "B", "action": "Do nothing"}]))  # an older request: no resolution on B
+            s.get(Case, cid).stage = "executing"
+    assert "no_action" in cases.case_card(nothing)
+    await call("close_case", ctx(agent), case_id=nothing, resolution="no_action", summary="The decider chose to wait.")
+    assert (case(nothing).status, case(nothing).resolution) == ("resolved", "no_action")
+    with pytest.raises(ToolError, match="Do nothing"):
+        await call("close_case", ctx(agent), case_id=other, resolution="no_action", summary="Nothing to do.")

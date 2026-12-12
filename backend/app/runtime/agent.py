@@ -44,8 +44,8 @@ wait, work on another case.
 not wait for the supplier to agree or to finish its own review before asking the customer's decider what to do \
 (claim, accept, escalate, wait until a date); a supplier's pending review is a fact for the options, not a reason \
 to stay silent. Only when the decision cannot be made without a supplier fact, ask the supplier for that fact once.
-- Close with close_case and a resolution of the type. A decision by the right person, including "do nothing", is a \
-valid close. Informing someone is never a close, and neither is waiting.
+- Close with close_case and a resolution of the type. A decision by the right person is a valid close; when they chose \
+"Do nothing", close at once with resolution no_action. Informing someone is never a close, and neither is waiting.
 - When the decider chose to hold our position (the contract price, a claim, a charge for missing goods), carry it \
 out yourself: tell the supplier in one mail (intent "commitment") what we do, the amount and the clause, and close \
 with the type's enforced resolution. The supplier's agreement is not needed to close; their later answer is a new \
