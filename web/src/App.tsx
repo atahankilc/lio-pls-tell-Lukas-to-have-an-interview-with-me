@@ -28,6 +28,8 @@ export function App() {
   const world = useRef<World | null>(null);
   const [people, setPeople] = useState<PersonRow[]>([]);
   const [threads, setThreads] = useState<MailThread[]>([]);
+  // the bottom: the timeline, or the waiting chart (taller: one row per waiting case)
+  const [bottomTab, setBottomTab] = useState<"timeline" | "waiting">("timeline");
   const [panel, setPanel] = useState<PanelState | null>(() => {
     // /?story=<case id> opens straight into that case's story
     const story = Number(new URLSearchParams(location.search).get("story"));
@@ -156,13 +158,13 @@ export function App() {
   const needsYou = useNeedsYou();
 
   return (
-    <div className={`app${panel ? " with-panel" : ""}`} style={{ "--inset": `${inset}px`, "--dock-w": `${DOCK_W}px`, "--panel-w": `${PANEL_W}px`, "--story-w": `${storyW}px` } as CSSProperties}>
+    <div className={`app${panel ? " with-panel" : ""}`} style={{ "--inset": `${inset}px`, "--dock-w": `${DOCK_W}px`, "--panel-w": `${PANEL_W}px`, "--story-w": `${storyW}px`, ...(bottomTab === "waiting" ? { "--tl-h": "min(380px, 46vh)" } : {}) } as CSSProperties}>
       <div className="world" ref={host} />
       <Waybill s={snap.state} />
       {panel?.kind === "story" && <CaseFlowView key={panel.caseId} caseId={panel.caseId} state={snap.state} onOpen={setPanel} onClose={close} />}
       {snap.ready && panel?.kind !== "story" && <NewsBar state={snap.state} onOpen={openTarget} />}
       <Dock snap={snap} auto={auto} panel={panel} onPanel={setPanel} onRecenter={() => world.current?.recenter()} waiting={needsYou?.total ?? 0} />
-      <Bottom snap={snap} people={people} threads={threads} onOpen={openTarget} />
+      <Bottom snap={snap} people={people} threads={threads} onOpen={openTarget} tab={bottomTab} setTab={setBottomTab} />
       <Quiet snap={snap} />
       <Opening ready={snap.settled} lost={snap.link === "lost"} />
       {panel?.kind === "agent" && <Inspector key={panel.id} id={panel.id} state={snap.state} live={live} onClose={close} onOpen={setPanel} />}
@@ -293,8 +295,7 @@ function Dock({ snap, auto, panel, onPanel, onRecenter, waiting }: { snap: Snaps
 }
 
 /* The bottom of the screen: the timeline, or what the open cases are waiting for. */
-function Bottom({ snap, people, threads, onOpen }: { snap: Snapshot; people: PersonRow[]; threads: MailThread[]; onOpen: (t: WorldTarget) => void }) {
-  const [tab, setTab] = useState<"timeline" | "waiting">("timeline");
+function Bottom({ snap, people, threads, onOpen, tab, setTab }: { snap: Snapshot; people: PersonRow[]; threads: MailThread[]; onOpen: (t: WorldTarget) => void; tab: "timeline" | "waiting"; setTab: (t: "timeline" | "waiting") => void }) {
   const n = waits(snap.state, people, threads).length;
   const now = snap.replay && snap.state.lastTs ? Date.parse(snap.state.lastTs) : Date.now();
   return (

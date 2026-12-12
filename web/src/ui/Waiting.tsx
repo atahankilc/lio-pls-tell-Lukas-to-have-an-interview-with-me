@@ -107,48 +107,97 @@ function span(ms: number) {
   return `${Math.round(h / 24)} days`;
 }
 
+/** Tick marks for a span: every 1, 3 or 6 hours within a day or two, then days, then weeks. */
+function ticks(a: number, b: number): { t: number; text: string }[] {
+  const H = 3_600_000, D = 24 * H, len = b - a;
+  const step = len <= 8 * H ? H : len <= 30 * H ? 3 * H : len <= 3 * D ? 6 * H : len <= 16 * D ? D : 7 * D;
+  const d = new Date(a);
+  if (step < D) {
+    d.setMinutes(0, 0, 0);
+    const k = step / H;
+    d.setHours(Math.ceil((d.getHours() + (d.getTime() < a ? 1 : 0)) / k) * k);
+  } else d.setHours(24, 0, 0, 0);
+  const out: { t: number; text: string }[] = [];
+  for (; d.getTime() < b && out.length < 40; d.setTime(d.getTime() + step)) {
+    const midnight = d.getHours() === 0;
+    out.push({
+      t: d.getTime(),
+      text: step < D && !midnight ? `${String(d.getHours()).padStart(2, "0")}:00` : d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }),
+    });
+  }
+  return out;
+}
+
+/** Each waiting case as a bar on the clock: from when it started waiting to now (solid), then on to the owner's
+ *  next look (light). A next look already past is marked late. Longest waiting first. */
 export function WaitingStrip({ state, people, threads, now, onOpen }: { state: WorldState; people: PersonRow[]; threads: MailThread[]; now: number; onOpen: (t: WorldTarget) => void }) {
-  const list = waits(state, people, threads);
+  const list = waits(state, people, threads).sort((a, b) => (a.since ?? now) - (b.since ?? now));
   if (!list.length) return <div className="wait-empty">No open case is waiting on anyone right now.</div>;
+  // the window is about the past: from the oldest wait to now, and a little of what comes next. A next look
+  // further out than that points off the right edge with its date, so one far date does not squash the rest.
+  const lo = Math.min(now, ...list.map((w) => w.since ?? now));
+  const past = Math.max(2 * 3_600_000, now - lo);
+  const a = lo - past * 0.03, b = now + Math.max(3 * 3_600_000, past * 0.3);
+  const pct = (t: number) => `${(((t - a) / (b - a)) * 100).toFixed(3)}%`;
   return (
-    <ol
-      className="waits"
-      onWheel={(e) => {
-        const el = e.currentTarget;
-        el.scrollLeft += Math.abs(e.deltaY) > Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
-      }}
-    >
-      {list.map((w) => {
-        const late = w.until != null && w.until < now - 2 * 60_000; // a look a minute late is not news
-        const k = w.since != null && w.until != null && w.until > w.since ? Math.max(0, Math.min(1, (now - w.since) / (w.until - w.since))) : null;
-        return (
-          <li key={w.c.id} className={`wait on-${w.on}${late ? " late" : ""}`}>
-            <button className="wait-title" onClick={() => onOpen({ kind: "story", caseId: w.c.id })} title={w.c.title}>
-              <b>#{w.c.id}</b> {w.c.title}
-            </button>
-            <div className="wait-who">
-              Waiting on <strong>{w.who}</strong>
-              {w.away && (
-                <span className="wait-away" title={w.away}>
-                  {w.away}
+    <div className="gantt">
+      <div className="gantt-head">
+        <div className="gantt-label">
+          {list.length} case{list.length === 1 ? "" : "s"} waiting · longest first
+        </div>
+        <div className="gantt-axis">
+          {ticks(a, b).map((x) => (
+            <span key={x.t} style={{ left: pct(x.t) }}>
+              {x.text}
+            </span>
+          ))}
+          <span className="gantt-now-tag" style={{ left: pct(now) }}>
+            Now
+          </span>
+        </div>
+      </div>
+      <ol className="gantt-rows">
+        {list.map((w) => {
+          const late = w.until != null && w.until < now - 2 * 60_000; // a look a minute late is not news
+          const since = w.since ?? now;
+          const tip = [
+            `#${w.c.id} ${w.c.title}`,
+            `Waiting on ${w.who}${w.away ? ` (${w.away})` : ""}`,
+            w.since != null ? `Since ${day(w.since)}: ${span(now - w.since)}` : "Since: not known",
+            w.until != null ? (late ? `Next look was due ${day(w.until)}, ${span(now - w.until)} ago` : `Next look ${day(w.until)}, in ${span(w.until - now)}`) : "No next look set",
+            w.why ? `Why: ${w.why}` : "",
+          ]
+            .filter(Boolean)
+            .join("\n");
+          return (
+            <li key={w.c.id} className={`gantt-row on-${w.on}${late ? " late" : ""}`}>
+              <button className="gantt-label" onClick={() => onOpen({ kind: "story", caseId: w.c.id })} title={tip}>
+                <span className="g-title">
+                  <b>#{w.c.id}</b> {w.c.title}
                 </span>
-              )}
-            </div>
-            {w.why && (
-              <p className="wait-why" title={w.why}>
-                {w.why}
-              </p>
-            )}
-            <div className="wait-time">
-              <span>{w.since != null ? `since ${day(w.since)}` : "since ?"}</span>
-              <i className="wait-bar" aria-hidden="true">
-                {k != null && <i style={{ width: `${(late ? 1 : k) * 100}%` }} />}
-              </i>
-              <span>{w.until != null ? (late ? `next look was due ${span(now - w.until)} ago` : `next look ${day(w.until)} · in ${span(w.until - now)}`) : "no date set"}</span>
-            </div>
-          </li>
-        );
-      })}
-    </ol>
+                <span className="g-who">
+                  {w.who}
+                  {w.away && <em>{w.away}</em>}
+                </span>
+              </button>
+              <div className="gantt-lane" title={tip}>
+                <i className="g-wait" style={{ left: pct(since), width: `calc(${pct(now)} - ${pct(since)})` }}>
+                  <span>{w.since != null ? span(now - since) : "?"}</span>
+                </i>
+                {w.until != null && !late && <i className="g-next" style={{ left: pct(now), width: `calc(${pct(Math.min(w.until, b))} - ${pct(now)})` }} />}
+                {w.until != null && w.until <= b && (
+                  <i className={`g-look${late ? " late" : ""}`} style={{ left: pct(w.until) }}>
+                    <span>{late ? `due ${span(now - w.until)} ago` : `next look ${day(w.until)}`}</span>
+                  </i>
+                )}
+                {w.until != null && w.until > b && <span className="g-far">next look {day(w.until)} →</span>}
+                {w.why && <span className="g-why">{w.why}</span>}
+              </div>
+            </li>
+          );
+        })}
+      </ol>
+      <i className="gantt-now" style={{ left: `calc(var(--g-label) + (100% - var(--g-label)) * ${(now - a) / (b - a)})` }} aria-hidden="true" />
+    </div>
   );
 }

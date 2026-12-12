@@ -34,6 +34,7 @@
   --signal-wash: #fff0ea;
   --pen-wash: #e6ecfa;
   --pill: 999px;
+  --customer: #ef6f5c;
   --tl-h: 124px;
   --news-h: 44px; /* the news bar on the timeline */ /* the timeline under the world */
   color-scheme: light;
@@ -3172,105 +3173,214 @@ a.chipbtn {
   user-select: none;
 }
 
-/* what the open cases wait for: one card each, soonest first, scrolling sideways */
-.waits {
+/* what the open cases wait for: a chart like the timeline, one row per case, longest waiting first */
+.gantt {
+  --g-label: 320px;
+  position: relative;
   flex: 1;
   min-width: 0;
   display: flex;
-  gap: 10px;
-  margin: 0;
-  padding: 10px 16px;
-  list-style: none;
-  overflow-x: auto;
-  scrollbar-width: thin;
-}
-.wait {
-  flex: none;
-  width: 340px;
-  display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 10px 12px 8px;
-  border-radius: 10px;
-  background: var(--paper-2);
-  box-shadow: inset 0 0 0 1px var(--line);
 }
-.wait.late { background: var(--signal-wash); }
-.wait-title {
-  overflow: hidden;
-  padding: 0;
-  border: 0;
-  background: none;
-  font: 700 13px/1.25 var(--text);
-  color: var(--ink);
-  text-align: left;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  cursor: pointer;
+.gantt-head {
+  flex: none;
+  display: flex;
+  height: 30px;
+  box-shadow: 0 1px 0 var(--line);
 }
-.wait-title b { font-family: var(--cond); color: var(--ink-3); }
-.wait-title:hover { text-decoration: underline; text-underline-offset: 3px; }
-.wait-title:focus-visible { outline: 2px solid var(--pen); outline-offset: 2px; }
-.wait-who {
+.gantt-head .gantt-label {
   display: flex;
   align-items: center;
-  gap: 8px;
-  font: 500 13px/1.2 var(--text);
-  color: var(--ink-2);
-  white-space: nowrap;
-  overflow: hidden;
+  padding-left: 16px;
+  font: 800 12px/1 var(--cond);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-3);
 }
-.wait-who strong { color: var(--ink); font-weight: 700; overflow: hidden; text-overflow: ellipsis; }
-.wait-away {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  padding: 2px 6px 1px;
-  border-radius: 4px;
-  background: var(--gold-wash);
-  color: var(--gold-ink);
-  font: 800 12px/1.1 var(--cond);
-  letter-spacing: 0.04em;
+.gantt-label {
+  flex: none;
+  width: var(--g-label);
 }
-.wait-why {
-  margin: 0;
-  overflow: hidden;
-  font: 400 12px/1.3 var(--text);
-  color: var(--ink-2);
-  white-space: nowrap;
-  text-overflow: ellipsis;
+.gantt-axis {
+  position: relative;
+  flex: 1;
+  margin-right: 16px;
 }
-.wait-time {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: auto;
+.gantt-axis span {
+  position: absolute;
+  top: 10px;
+  transform: translateX(-50%);
   font: 700 12px/1 var(--cond);
-  letter-spacing: 0.02em;
-  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.03em;
   color: var(--ink-3);
   white-space: nowrap;
 }
-.wait.late .wait-time span:last-child { color: var(--signal-ink); }
-.wait-bar {
+.gantt-axis .gantt-now-tag {
+  top: 6px;
+  padding: 3px 6px 2px;
+  border-radius: 4px;
+  background: var(--ink);
+  color: #fff;
+}
+.gantt-rows {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 0 0 8px;
+  list-style: none;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.gantt-row {
+  display: flex;
+  align-items: stretch;
+  height: 40px;
+  box-shadow: 0 1px 0 var(--line);
+}
+.gantt-row:hover { background: var(--paper-2); }
+.gantt-row .gantt-label {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
+  min-width: 0;
+  padding: 0 12px 0 16px;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+.gantt-row .gantt-label:focus-visible { outline: 2px solid var(--pen); outline-offset: -2px; }
+.g-title {
+  overflow: hidden;
+  font: 700 13px/1.15 var(--text);
+  color: var(--ink);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.g-title b { font-family: var(--cond); color: var(--ink-3); }
+.gantt-row .gantt-label:hover .g-title { text-decoration: underline; text-underline-offset: 3px; }
+.g-who {
+  display: flex;
+  gap: 6px;
+  overflow: hidden;
+  font: 500 12px/1.1 var(--text);
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+/* the colour of whom we wait on, the same as its bar */
+.g-who::before {
+  content: "";
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-top: 2px;
+  border-radius: 4px;
+  background: var(--g-c, var(--ink-3));
+}
+.gantt-row.on-supplier { --g-c: var(--pen); }
+.gantt-row.on-customer { --g-c: var(--customer); }
+.gantt-row.on-decision, .gantt-row.on-approval { --g-c: var(--gold); }
+.gantt-row.on-watch { --g-c: var(--good); }
+.g-who em {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--gold-wash);
+  color: var(--gold-ink);
+  font: 800 12px/1.2 var(--cond);
+  font-style: normal;
+  text-overflow: ellipsis;
+}
+.gantt-lane {
   position: relative;
   flex: 1;
-  min-width: 30px;
-  height: 4px;
-  border-radius: 4px;
-  background: var(--line-2);
-  overflow: hidden;
+  margin-right: 16px;
 }
-.wait-bar i {
+.gantt-lane > i {
+  position: absolute;
+  top: 50%;
+  height: 16px;
+  margin-top: -8px;
+  border-radius: 4px;
+}
+.g-wait {
+  min-width: 2px;
+  background: var(--g-c, var(--ink-3));
+}
+.g-wait span {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  font: 800 12px/1 var(--cond);
+  color: #fff;
+  white-space: nowrap;
+}
+.g-next {
+  background: repeating-linear-gradient(90deg, var(--line-2) 0 6px, transparent 6px 10px);
+  height: 4px !important;
+  margin-top: -2px !important;
+}
+.g-look {
+  width: 10px;
+  height: 10px !important;
+  margin: -5px 0 0 -5px;
+  border-radius: 50% !important;
+  background: var(--paper);
+  box-shadow: inset 0 0 0 2px var(--ink-2);
+}
+.g-look span {
+  position: absolute;
+  left: 14px;
+  top: 50%;
+  transform: translateY(-50%);
+  font: 700 12px/1 var(--cond);
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+.g-look.late { background: var(--signal); box-shadow: none; }
+.g-look.late span { color: var(--signal-ink); }
+.gantt-row.late .gantt-label .g-title b { color: var(--signal-ink); }
+.g-far {
+  position: absolute;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  padding: 2px 6px 1px;
+  border-radius: 4px;
+  background: var(--paper-2);
+  font: 700 12px/1 var(--cond);
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+.g-why {
   position: absolute;
   left: 0;
-  top: 0;
-  bottom: 0;
-  border-radius: 4px;
-  background: var(--ink-3);
+  right: 0;
+  bottom: 1px;
+  overflow: hidden;
+  font: 400 12px/1 var(--text);
+  color: var(--ink-3);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  opacity: 0;
+  pointer-events: none;
 }
-.wait.late .wait-bar i { background: var(--signal); }
+.gantt-row:hover .g-why { opacity: 1; }
+.gantt-now {
+  position: absolute;
+  top: 30px;
+  bottom: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--ink);
+  opacity: 0.6;
+  pointer-events: none;
+}
 .wait-empty {
   flex: 1;
   display: grid;
@@ -3591,3 +3701,5 @@ a.chipbtn {
 @media (prefers-reduced-motion: reduce) {
   .news-item.fresh { animation: none; }
 }
+.gantt-row.on-decision .g-wait span,
+.gantt-row.on-approval .g-wait span { color: var(--ink); }
