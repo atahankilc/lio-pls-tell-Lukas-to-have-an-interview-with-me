@@ -52,12 +52,22 @@ Hold for a beat on the full world.
 
 ## 3. One case, with a human in the loop (1:30–2:20)
 
-**On screen:** Switch to **Cases**. Open one case with a clear arc (pick on the day; a price above contract or a
-late confirmation). Show "What happened" with the Mail and Decisions filters: the finding with its quoted source,
-the mail to the supplier, the supplier's reply minutes later. Then **Your move**: a draft "Mail waiting for your
-OK". Edit one line, choose a reason, type a line in "A line for the team", **Send my version**. Then a
-"Decision for you" card: options, "Recommended by …", evidence. Hover the **Stop asking me** chips. Last: back on
-the map, click an agent, type in the chat "What are you waiting on?" and let the answer come.
+**On screen:** Switch to **Cases** (top centre). In the list, filter **Your move** and pick a case with a clear arc
+(a price above contract or a late confirmation, closed or worked without a founder hint). The case opens as a
+flow chart: lanes **Data & detection**, **Our team**, **Checks**, **Customer**, **Suppliers**; time runs left to
+right.
+1. Press **← Start**, then follow the cards to the right: **Problem found** → **Case opened** → **Worked on it**
+   → **Mail sent** to the supplier → **Reply received** minutes later. Click the **Problem found** card: the
+   **Picked step** tab on the right shows the full text with the quoted source.
+2. Click the supplier's name in the lane column: the chart shows only what involves them (click again to undo).
+3. Right column, **Your move** tab (pulsing): the draft "Mail waiting for your OK". Edit one line, pick the reason
+   under "What did you change?", type in "A line for the team", **Send my version**. The chart gains a
+   **Draft review** card and a **Mail sent** card.
+4. In the same tab, a "Decision for you" card: options, "Recommended by …", evidence. Hover the "After this one,
+   stop asking me for" chips (case, supplier, person, agent, customer); the **The case** tab has
+   **Stop asking me on this case**.
+5. Back on the **Map**, click an agent; in the Inspector's chat type "What are you waiting on?" and let the answer
+   come (live mode only).
 
 **Voice:**
 > Zoom into one case. The owner quotes its source, writes to the supplier from Atem's own inbox and chases until
