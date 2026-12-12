@@ -1,0 +1,174 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-12T20:31:49.150457Z",
+  "title": "Design System: The company (web/)",
+  "extensions": {
+    "colorMeta": {
+      "sky": {
+        "role": "neutral",
+        "displayName": "Model Table"
+      },
+      "paper": {
+        "role": "neutral",
+        "displayName": "Card White"
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Drafting Ink"
+      },
+      "signal": {
+        "role": "primary",
+        "displayName": "Needs-You Orange"
+      },
+      "ours-violet": {
+        "role": "secondary",
+        "displayName": "Our Violet"
+      },
+      "customer-coral": {
+        "role": "tertiary",
+        "displayName": "Customer Coral"
+      },
+      "overseer-stone": {
+        "role": "neutral",
+        "displayName": "Overseer Stone"
+      },
+      "brass": {
+        "role": "tertiary",
+        "displayName": "Brass"
+      }
+    },
+    "typographyMeta": {
+      "label": {
+        "displayName": "Label",
+        "purpose": "Names, verbs, buttons, counts."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Sentences in panels and bubbles."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Panel titles."
+      },
+      "figure": {
+        "displayName": "Figure",
+        "purpose": "Amounts and counts, always with a currency code."
+      }
+    },
+    "shadows": [
+      {
+        "name": "label-shadow",
+        "value": "0 1px 0 rgba(28,27,24,.08), 0 6px 18px -6px rgba(28,27,24,.28)",
+        "purpose": "World labels and the waybill."
+      },
+      {
+        "name": "panel-shadow",
+        "value": "1px 0 0 rgba(28,27,24,.09), 18px 0 40px -24px rgba(28,27,24,.4)",
+        "purpose": "Dock and full-height panels."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease",
+        "value": "cubic-bezier(0.16, 1, 0.3, 1)",
+        "purpose": "Panels sliding in, camera inset, hovers."
+      }
+    ],
+    "breakpoints": []
+  },
+  "components": [
+    {
+      "name": "Button",
+      "kind": "button",
+      "refersTo": "button",
+      "description": "Default action: white with a hairline.",
+      "html": "<button class=\"ds-btn\">Replay</button>",
+      "css": ".ds-btn{height:32px;padding:0 13px;border:0;border-radius:8px;background:#fff;box-shadow:inset 0 0 0 1px rgba(28,27,24,.16);font:700 13px/1 'Sofia Sans Condensed Variable','Arial Narrow',sans-serif;letter-spacing:.07em;text-transform:uppercase;color:#1c1b18;cursor:pointer;transition:background .12s}.ds-btn:hover{background:#f4f3ef}.ds-btn:focus-visible{outline:2px solid #2148b8;outline-offset:2px}"
+    },
+    {
+      "name": "Solid Button",
+      "kind": "button",
+      "refersTo": "button-solid",
+      "description": "The one main action in a panel.",
+      "html": "<button class=\"ds-btn-solid\">Approve</button>",
+      "css": ".ds-btn-solid{height:32px;padding:0 13px;border:0;border-radius:8px;background:#1c1b18;color:#fff;font:700 13px/1 'Sofia Sans Condensed Variable','Arial Narrow',sans-serif;letter-spacing:.07em;text-transform:uppercase;cursor:pointer}.ds-btn-solid:hover{background:#000}.ds-btn-solid:focus-visible{outline:2px solid #2148b8;outline-offset:2px}"
+    },
+    {
+      "name": "Dock",
+      "kind": "nav",
+      "refersTo": "dock-item",
+      "description": "Left-edge navigation; For you in signal wash.",
+      "html": "<nav class=\"ds-dock\"><button class=\"ds-di ds-for\">For you</button><button class=\"ds-di ds-on\">Now</button><button class=\"ds-di\">Cases</button><button class=\"ds-di\">Mail</button></nav>",
+      "css": ".ds-dock{display:flex;flex-direction:column;gap:4px;width:84px;padding:14px 8px;background:#fff;box-shadow:1px 0 0 rgba(28,27,24,.09)}.ds-di{width:68px;padding:11px 4px 9px;border:0;border-radius:12px;background:none;color:#514d44;font:800 12px/1 'Sofia Sans Condensed Variable','Arial Narrow',sans-serif;letter-spacing:.06em;text-transform:uppercase;cursor:pointer}.ds-di:hover{background:#f4f3ef;color:#1c1b18}.ds-on{background:#1c1b18;color:#fff}.ds-for{background:#fff0ea;color:#b93512}.ds-di:focus-visible{outline:2px solid #2148b8}"
+    },
+    {
+      "name": "World Label",
+      "kind": "card",
+      "refersTo": "world-label",
+      "description": "A place or person's card in the 3D world.",
+      "html": "<div class=\"ds-wl\"><div class=\"ds-wl-name\"><i></i>Post office</div><div class=\"ds-wl-sub\">No draft waits for you<br>Decision box empty</div></div>",
+      "css": ".ds-wl{display:inline-flex;flex-direction:column;align-items:center;gap:2px}.ds-wl-name{display:flex;align-items:center;gap:6px;padding:3px 8px 2px;background:#fff;border-radius:4px;font:800 12.5px/1.15 'Sofia Sans Condensed Variable','Arial Narrow',sans-serif;letter-spacing:.06em;text-transform:uppercase;color:#1c1b18;box-shadow:0 1px 0 rgba(28,27,24,.08),0 6px 18px -6px rgba(28,27,24,.28)}.ds-wl-name i{width:9px;height:9px;border-radius:2px;background:#e4572e}.ds-wl-sub{padding:4px 8px 3px;background:rgba(255,255,255,.9);border-radius:4px;font:600 11.5px/1.3 'Sofia Sans Condensed Variable','Arial Narrow',sans-serif;color:#514d44;text-align:left}"
+    },
+    {
+      "name": "Stamp",
+      "kind": "chip",
+      "refersTo": "stamp",
+      "description": "A verb shown briefly above a label.",
+      "html": "<span class=\"ds-stamp\">Passed</span> <span class=\"ds-stamp ds-sig\">Sent back</span>",
+      "css": ".ds-stamp{display:inline-flex;padding:3px 8px 2px;background:#fff;border-radius:4px;font:800 11.5px/1.15 'Sofia Sans Condensed Variable','Arial Narrow',sans-serif;letter-spacing:.06em;text-transform:uppercase;color:#14734c;transform:rotate(-2deg);box-shadow:0 1px 0 rgba(28,27,24,.08),0 4px 12px -4px rgba(28,27,24,.28)}.ds-sig{color:#b93512;transform:rotate(1.5deg)}"
+    },
+    {
+      "name": "Narrator",
+      "kind": "custom",
+      "refersTo": "narrator",
+      "description": "Subtitle of what just happened; the only dark HUD surface.",
+      "html": "<div class=\"ds-nar\">Nora sent a decision request to Felix</div>",
+      "css": ".ds-nar{display:inline-block;padding:8px 16px;background:rgba(28,27,24,.88);color:#fff;border-radius:12px;font:500 13px/1.4 'Sofia Sans Variable',system-ui,sans-serif}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Architect's Model",
+    "overview": "The company is a clean white architectural model on a pale table, lit softly from above, and alive: small round characters walk between open-topped rooms, carry envelopes, stamp mail and sit at desks. Every building is white with one strip of its own colour along the top edge, so the eye reads who is who before reading any word. The overseer's office is the one dark room: black stone, brass and a red rug, because that is where decisions are made.\n\nThe HUD is restraint. A narrow white dock on the left edge, panels that open beside it at full height, a single waybill card top right. The world keeps the stage; the HUD never floats over its middle. Labels in the world are white cards in the same family as the HUD, so the two read as one material.\n\nThe system rejects the dark dashboard with a 3D widget in a card, and the craft-prop look it replaced (cardboard, masking tape, cutting mat). Nothing is shown that the event stream did not say.",
+    "keyCharacteristics": [
+      "Warm off-white everywhere; colour only marks identity (a building) or state (waiting, good, money).",
+      "One signal orange for anything waiting on a person.",
+      "Condensed caps for names and verbs, plain sans for sentences.",
+      "Background work is shown by objects (post office, vault, rulebooks, ships, lamp), not by more labels.",
+      "Money is shown per currency, never summed or converted."
+    ],
+    "rules": [
+      {
+        "name": "The One Loud Colour Rule",
+        "body": "Signal orange is the only saturated colour in the HUD. If something is orange, a person is needed or something went wrong.",
+        "section": "colors"
+      },
+      {
+        "name": "The Identity Strip Rule",
+        "body": "A building's colour appears once on the building (its top strip) and once on its label (the small square). It is not used as a fill for HUD surfaces.",
+        "section": "colors"
+      },
+      {
+        "name": "The 12px Floor Rule",
+        "body": "Outside the 3D world's labels no text is smaller than 12px. World labels may go to 10.5px for a secondary line only.",
+        "section": "typography"
+      },
+      {
+        "name": "The Figures Rule",
+        "body": "Amounts and counts use tabular figures in the condensed face, each followed by its currency code; different currencies sit side by side, separated by a middle dot.",
+        "section": "typography"
+      }
+    ],
+    "dos": [
+      "Do show a new kind of background work as an object in the world before adding another label.",
+      "Do keep an empty state visible (an empty vault compartment, \"No draft waits for you\").",
+      "Do keep every label in the white card family."
+    ],
+    "donts": [
+      "Don't add side-tab stripes, eyebrow kickers above titles, gradient fills or glass.",
+      "Don't sum or convert money across currencies, or rank currencies by stack height.",
+      "Don't give a HUD surface a building's colour.",
+      "Don't show an email address anywhere; people are shown by name.",
+      "Don't invent anything the event stream or API did not say."
+    ]
+  }
+}
