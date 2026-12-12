@@ -29,7 +29,7 @@ log = logging.getLogger("runtime.delegation")
 
 AUTO = os.environ.get("DELEGATION_AUTO", "1") != "0"  # tests turn the model call off
 MODEL = os.environ.get("DELEGATION_MODEL", "junior")
-VERSION = "standing-v3"
+VERSION = "standing-v4"
 
 HOW_WE_WORK = """How our team works, so you can read their words right: we write to suppliers and to the customer's
 people from our own procurement inbox, never in a customer employee's name. A mail that commits the customer waits
@@ -37,7 +37,9 @@ until a person on the customer's side has approved it. So "I want to see message
 the supplier conversation" is met by that approval step: record it as what that person wants to review or own, never
 as a rule that stops us from writing to a supplier or that sends our mail through them. Write it as "<person> owns
 <the topic>; they review our mail on it in the approval step", never as "route/send messages to <person>" or
-"<person> handles supplier messages". An instruction limits what
+"<person> handles supplier messages". Likewise "get Y to approve it, then send me the request" means "Y approves
+<the thing>; <person> does not": write who approves what, never a condition on writing to someone ("before you send
+<person> ..."). An instruction limits what
 we may agree to, accept, spend or claim; it does not forbid asking, checking or chasing."""
 
 SYSTEM = """You read one reply a manager at our customer wrote to a decision request from their procurement team.
