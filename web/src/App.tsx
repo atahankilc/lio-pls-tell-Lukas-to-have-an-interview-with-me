@@ -100,6 +100,8 @@ export function App() {
     void fonts.then(() => {
       if (dead || !host.current) return;
       w = new World(host.current, { onSelect: setSelected, onAuto: setAuto, onOpen: (t) => openRef.current(t), onBeat: (i) => beatRef.current?.(i) });
+      
+      w.setReplay(!!director.getSnapshot().replay);
       world.current = w;
       w.setInset(insetRef.current); // the Now panel is open from the start
       director.attach(w);
@@ -184,6 +186,8 @@ export function App() {
 
   const close = useCallback(() => setPanel(null), []);
   const live = !snap.replay;
+  // a replay shows the moment replayed: live-only figures (the vault, the counts on the right card) are hidden
+  useEffect(() => world.current?.setReplay(!live), [live]);
   const needsYou = useNeedsYou();
   const jury = useJury();
   const [lessons, setLessons] = useLessons();
@@ -219,8 +223,8 @@ export function App() {
           open={right.open}
           onChange={(tab, open) => setRight({ tab, open })}
           tabs={[
-            { key: "for", label: "For you", icon: "inbox", count: needsYou?.total ?? 0, hot: true, title: "Decisions, held mail and stuck cases that wait for you, case by case" },
-            { key: "learned", label: "Learned from you", icon: "memory", count: lessons?.length ?? 0, title: "The rules the team took from your edits; every agent follows them" },
+            { key: "for", label: "For you", icon: "inbox", count: live ? needsYou?.total ?? 0 : 0, hot: true, title: "Decisions, held mail and stuck cases that wait for you, case by case" },
+            { key: "learned", label: "Learned from you", icon: "memory", count: live ? lessons?.length ?? 0 : 0, title: "The rules the team took from your edits; every agent follows them" },
           ]}
         >
           {right.tab === "for" ? <ForYouBody data={needsYou} onOpen={setPanel} /> : <LearnedBody lessons={lessons} setLessons={setLessons} />}

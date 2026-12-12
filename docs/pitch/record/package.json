@@ -1,0 +1,6 @@
+{
+  "name": "atem-record",
+  "private": true,
+  "description": "Records the product parts of the pitch film from the running app",
+  "dependencies": { "puppeteer": "^24" }
+}

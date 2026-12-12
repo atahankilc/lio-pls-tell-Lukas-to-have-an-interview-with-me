@@ -1895,6 +1895,7 @@ export class World {
   private ships = new Map<number, Ship>();
   private fixtureTags = new Map<string, SiteTag>();
   private vaultMoney: MoneyByState | null = null;
+  private replaying = false;
   private lastState: WorldState | null = null;
 
   private buildFixtures() {
@@ -2157,9 +2158,10 @@ export class World {
       }
 
     // the vault: what the outcomes say, per currency (fed by setVault)
-    this.vault.setMoney(this.vaultMoney, now);
+    this.vault.setMoney(this.replaying ? null : this.vaultMoney, now);
     const vt = this.fixtureTags.get("vault");
-    if (vt) {
+    if (vt && this.replaying) this.fixtureLines(vt, [["Live figures", "Back to live to see what is at risk, claimed and recovered"]]);
+    else if (vt) {
       const m = this.vaultMoney;
       const line = (label: string, k: "at_risk" | "claimed" | "recovered", why: string, cls: string): [string, string, string] => {
         const amounts = Object.entries(m?.[k] ?? {}).filter(([, v]) => v > 0).map(([cur, v]) => money(v, cur));
@@ -2207,6 +2209,13 @@ export class World {
         this.ships.delete(id);
       }
     }
+  }
+
+  /** A replay shows the moment replayed, so the vault's live figures are hidden until we are back to live. */
+  setReplay(on: boolean) {
+    if (this.replaying === on) return;
+    this.replaying = on;
+    if (this.lastState) this.syncFixtures(this.lastState, false);
   }
 
   /** The outcomes' money for a customer (live only): at risk, claimed and recovered, per currency. */
