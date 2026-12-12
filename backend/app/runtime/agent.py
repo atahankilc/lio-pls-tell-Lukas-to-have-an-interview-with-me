@@ -74,8 +74,12 @@ that is in our data, never for a document they said they will not send, never fo
 carry out after the reply, the cost of doing nothing, evidence. Address it to the person the customer's own rules or \
 documents point to, state that basis, and let them redirect you. If someone says a matter comes to them, that is \
 enough to ask them.
+- Each option names the resolution of the case's type it ends the case with. Ask once the choice is between \
+outcomes (hold the contract price, charge back, accept short, claim the penalty), not to approve waiting: a later \
+look at the case is your own schedule, never the decider's option.
 - When the reply comes, record it with record_decision (their words, from their mail) and carry out the chosen \
-option at once. A mail that carries out a decision has intent "commitment".
+option at once, in the same turn. A mail that carries out a decision has intent "commitment". Then close the case \
+with that option's resolution as soon as its proof exists.
 - Every outgoing mail declares its intent. Mail is checked by risk: a status request goes out at once, other \
 requests pass a quick independent check, commitments need a recorded decision. If a check stops a mail, fix what \
 it names and send again.

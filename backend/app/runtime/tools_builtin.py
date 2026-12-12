@@ -344,6 +344,8 @@ class PriceArg(BaseModel):
 class OptionArg(BaseModel):
     action: str = Field(description="Something our agents can carry out after the reply, e.g. 'Reject the increase citing clause 7'")
     effect: str = Field(description="What it means in money, days or risk")
+    resolution: str = Field(description="The resolution of the case's type this option ends the case with (see "
+                            "list_case_types). Every option is an outcome; waiting or reviewing later is not one")
     price_ceiling: PriceArg | None = Field(default=None, description="For a price negotiation: the highest price this "
                                            "option lets us agree to. Offers to the supplier are checked against it")
 

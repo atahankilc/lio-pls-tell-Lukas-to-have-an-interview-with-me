@@ -105,7 +105,16 @@ async def request(*, agent_id: str, case_id: int, decider_name: str, decider_add
     due = cases.parse_when(due_at)
     if due is None or due <= now():
         raise ToolError("due_at must be a future date or time")
+    ends = outcomes_of(c)
+    for o in options:  # an option is an outcome the decider can choose, not a later look at the case
+        if ends is not None and (o.get("resolution") or "").strip() not in ends:
+            raise ToolError(
+                f"option '{o['action'][:80]}' must name the resolution it ends the case with, one of "
+                f"{sorted(ends)}. Waiting, collecting more evidence or reviewing again later is not an option for the "
+                "decider: schedule it yourself (next_action_at), and ask for a decision once the choice is between "
+                "outcomes.")
     opts = [{"key": KEYS[i], "action": o["action"].strip(), "effect": o["effect"].strip(),
+             **({"resolution": o["resolution"].strip()} if o.get("resolution") else {}),
              **({"price_ceiling": o["price_ceiling"]} if o.get("price_ceiling") else {})} for i, o in enumerate(options)]
     opts.append({"key": KEYS[len(opts)], "action": "Do nothing", "effect": do_nothing_effect.strip()})
     recommended = recommended.strip().upper()
@@ -303,6 +312,14 @@ def _norm(t: str) -> str:
     return re.sub(r"\s+", " ", t or "").strip().lower()
 
 
+def outcomes_of(c: Case) -> dict[str, str] | None:
+    """The resolutions a decision option may lead to on this case, code -> proof kind (None: unknown type, no check)."""
+    t = cases.get_type(c.type, c.customer_id)
+    if t is None:
+        return None
+    return {r["code"]: r["proof"] for r in t.resolutions}
+
+
 def price_figures(v) -> set[str]:
     """The ways a price can be written in a mail: 2.4, 2.40, 2,40 (D-043)."""
     try:
@@ -366,7 +383,8 @@ def record(*, agent_id: str, approval_id: int, option: str, email_id: int, quote
         if status == "decided":
             act = next(o for o in a.options if o["key"] == chosen)
             c.stage, c.waiting_on = "decided", ""
-            c.next_action = f"Carry out option {chosen}: {act['action']} ({a.after_reply})"
+            ends = f" Then close the case as {act['resolution']}." if act.get("resolution") else ""
+            c.next_action = f"Carry out option {chosen} now: {act['action']} ({a.after_reply}).{ends}"
         else:
             c.stage, c.waiting_on = "routed", ""
             c.next_action = "Send the decision request to the person the decider named"
@@ -378,6 +396,11 @@ def record(*, agent_id: str, approval_id: int, option: str, email_id: int, quote
     emit_case(case_id, agent_id)
     if status == "redirected":
         return f"recorded: request #{approval_id} redirected. Send a new request_decision to the person they named."
+    act = next((o for o in a.options if o["key"] == chosen), {})
+    if act.get("resolution"):
+        return (f"recorded: {a.decider_name} chose {chosen}. Case #{case_id} is decided: carry it out now, in this "
+                f"turn (for a supplier, the mail with intent commitment), then close_case with resolution "
+                f"{act['resolution']} and its proof. If the proof needs the supplier's answer, close as soon as it comes.")
     return f"recorded: {a.decider_name} chose {chosen}. Case #{case_id} is decided; carry it out now."
 
 

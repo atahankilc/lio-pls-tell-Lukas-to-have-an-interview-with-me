@@ -35,8 +35,10 @@ def case(cid) -> Case:
 
 DECISION = dict(decider_name="Bea Buyer", decider_address=STAFF, basis="the purchasing policy routes price deviations to "
                 "the category lead", topic="Order 7 price", options=[
-                    {"action": "Reject the price and ask for a corrected confirmation", "effect": "saves 450 EUR"},
-                    {"action": "Accept for this order only", "effect": "pays 450 EUR more once"}],
+                    {"action": "Reject the price and ask for a corrected confirmation", "effect": "saves 450 EUR",
+                     "resolution": "contract_price_enforced"},
+                    {"action": "Accept for this order only", "effect": "pays 450 EUR more once",
+                     "resolution": "accepted_once"}],
                 do_nothing_effect="the order is invoiced at 4.65", recommended="A", why_now="invoice runs Friday",
                 after_reply="I write to the supplier with your decision", evidence=[
                     {"source": "people/list.csv", "quote": "4.65 confirmed vs 4.20 contract"}])
@@ -492,3 +494,16 @@ async def test_checker_sees_the_case_mail_of_other_threads(world, monkeypatch):
     monkeypatch.setattr(llm, "call", fake_llm)
     await call("request_decision", ctx(agent), case_id=cid, due_at=in_hours(24), **DECISION)
     assert "credit note of 450 EUR" in seen[0] and "other threads" in seen[0]
+
+
+async def test_a_decision_option_is_an_outcome_not_a_later_look(world):
+    agent, _ = world
+    cid = await open_case(agent)
+    waiting = {**DECISION, "options": [{"action": "Keep collecting evidence and review again on Monday",
+                                        "effect": "nothing changes yet", "resolution": "review_later"}]}
+    with pytest.raises(ToolError, match="must name the resolution"):
+        await call("request_decision", ctx(agent), case_id=cid, due_at=in_hours(24), **waiting)
+    await call("request_decision", ctx(agent), case_id=cid, due_at=in_hours(24), **DECISION)
+    with session() as s:
+        a = s.scalars(select(Approval)).one()
+    assert a.options[0]["resolution"] == "contract_price_enforced" and "resolution" not in a.options[-1]

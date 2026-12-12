@@ -18,8 +18,9 @@ from tests.runtime.test_operating_model import case, in_hours, open_case
 
 MANDATE = dict(decider_name="Bea Buyer", decider_address=STAFF, basis="the purchasing policy routes price increases to "
                "the category lead", topic="PART-A price increase", options=[
-                   {"action": "Hold the contract price of 2.10", "effect": "saves 3,000 EUR a year"},
-                   {"action": "Agree to at most 2.25", "effect": "saves 1,500 EUR a year",
+                   {"action": "Hold the contract price of 2.10", "effect": "saves 3,000 EUR a year",
+                    "resolution": "rejected_contract_held"},
+                   {"action": "Agree to at most 2.25", "effect": "saves 1,500 EUR a year", "resolution": "negotiated",
                     "price_ceiling": {"part": "PART-A", "unit_price": 2.25, "currency": "EUR"}}],
                do_nothing_effect="2.40 applies from 1 January", recommended="B", why_now="the notice applies 1 January",
                after_reply="I answer the supplier within your figure", evidence=[
