@@ -146,3 +146,19 @@ class LLMCall(Base):
     name: Mapped[str] = mapped_column(String(100), default="", index=True)  # the generation name, e.g. ingest-document
     agent_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
+
+
+class AutonomyGrant(Base):
+    """A person says mail in this scope no longer waits for them (D-055): a case, a supplier, a person we write to,
+    an agent, or a whole customer. Hard checks and the checker still run; price offers still wait."""
+
+    __tablename__ = "autonomy_grants"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    customer_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    scope: Mapped[str] = mapped_column(String(16))  # case | supplier | person | agent | customer
+    key: Mapped[str] = mapped_column(String(320))  # case id, supplier key, address, agent id, customer id
+    label: Mapped[str] = mapped_column(String(300), default="")
+    granted_by: Mapped[str] = mapped_column(String(64), default="human")
+    reason: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

@@ -49,9 +49,41 @@ def _checks(d) -> list[dict]:
     return out
 
 
+def _record(**where) -> dict:
+    """How a person decided earlier held mail of this agent, or to this recipient (D-055)."""
+    from app.mail.models import MailDraft
+    from app.runtime.feedback import outcome_of
+    out = {"approved": 0, "edited": 0, "rejected": 0}
+    with session() as s:
+        q = select(MailDraft).where(MailDraft.status.in_(("approved", "rejected")))
+        for k, v in where.items():
+            q = q.where(getattr(MailDraft, k) == v)
+        for d in s.scalars(q):
+            out[outcome_of(d)] += 1
+    out["reviewed"] = sum(out.values())
+    return out
+
+
+def trust_options(d, agents: dict[str, Agent], case: Case | None) -> list[dict]:
+    """The scopes a person can stop being asked for, from this mail (D-055)."""
+    author = agents.get(d.agent_id)
+    opts = []
+    if d.case_id:
+        opts.append({"scope": "case", "key": str(d.case_id), "label": f"mail on this case (#{d.case_id})"})
+    if d.party_kind == "supplier" and d.party_key:
+        opts.append({"scope": "supplier", "key": d.party_key.lower(), "label": f"mail to supplier {d.party_key}"})
+    opts.append({"scope": "person", "key": d.to_address.lower(), "label": f"mail to {d.to_name or d.to_address}",
+                 "record": _record(to_address=d.to_address)})
+    opts.append({"scope": "agent", "key": d.agent_id, "label": f"{author.name if author else d.agent_id}'s mail",
+                 "record": _record(agent_id=d.agent_id)})
+    if d.customer_id:
+        opts.append({"scope": "customer", "key": d.customer_id, "label": "all mail for this customer"})
+    return opts
+
+
 def draft_item(d, agents: dict[str, Agent], case: Case | None) -> dict:
     from app.mail import service
-    return {"kind": "draft", "key": f"draft:{d.id}", "id": d.id, "case_id": d.case_id,
+    return {"customer_id": d.customer_id, "trust": trust_options(d, agents, case),"kind": "draft", "key": f"draft:{d.id}", "id": d.id, "case_id": d.case_id,
             "case_title": case.title if case else "", "created_at": d.created_at.isoformat(), "due_at": None,
             "author": _agent(agents, d.agent_id), "to_name": d.to_name, "to": d.to_address, "to_kind": d.party_kind,
             "intent": d.intent, "op": d.op, "subject": d.subject, "body": d.body, "text": service.text_for(d),

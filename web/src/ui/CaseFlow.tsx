@@ -9,7 +9,7 @@ import { money, type WorldState } from "../state";
 import { gap } from "./caseStory";
 import { Icon } from "./Icon";
 import { useLive, type Open } from "./Panels";
-import { NEEDS_YOU_EVENTS, TurnCard, itemKind, itemTitle } from "./YourTurn";
+import { CaseTrust, NEEDS_YOU_EVENTS, TurnCard, itemKind, itemTitle } from "./YourTurn";
 
 const LANES: FlowLane[] = ["data", "team", "checks", "customer", "supplier"];
 const LANE_LABEL: Record<FlowLane, string> = {
@@ -270,6 +270,7 @@ export function CaseFlowView({ caseId, state, onClose }: { caseId: number; state
               ) : (
                 <span className="cf-hint">Time runs left to right. Click a name to follow one person, a card for the full text.</span>
               )}
+              {!isClosed(c.status) && <CaseTrust caseId={c.id} customerId={c.customer_id} />}
               <button className="btn" onClick={() => scroller.current?.scrollTo({ left: 0, behavior: "smooth" })}>
                 Start
               </button>

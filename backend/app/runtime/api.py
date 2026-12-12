@@ -203,3 +203,51 @@ def drop_lesson(claim_id: int):
     if not feedback.drop_lesson(claim_id):
         raise HTTPException(404, "no such active lesson")
     return {"ok": True}
+
+
+# ---------- standing "no need to ask me" (D-055) ----------
+
+def grant_dict(g) -> dict:
+    return {"id": g.id, "customer_id": g.customer_id, "scope": g.scope, "key": g.key, "label": g.label,
+            "granted_by": g.granted_by, "reason": g.reason, "created_at": g.created_at.isoformat()}
+
+
+@router.get("/autonomy/grants")
+def grants(customer_id: str | None = None, case_id: int | None = None):
+    """Scopes whose mail goes out after the checks without asking a person."""
+    from sqlalchemy import select as _select
+
+    from app.runtime.models import AutonomyGrant
+    with session() as s:
+        q = _select(AutonomyGrant).where(AutonomyGrant.revoked_at.is_(None)).order_by(AutonomyGrant.id.desc())
+        if customer_id:
+            q = q.where(AutonomyGrant.customer_id == customer_id)
+        if case_id is not None:
+            q = q.where(AutonomyGrant.scope == "case", AutonomyGrant.key == str(case_id))
+        return [grant_dict(g) for g in s.scalars(q)]
+
+
+class GrantBody(BaseModel):
+    scope: str
+    key: str
+    customer_id: str | None = None
+    label: str = ""
+    reason: str = ""
+
+
+@router.post("/autonomy/grants")
+def add_grant(body: GrantBody):
+    from app.runtime import autonomy
+    try:
+        g = autonomy.grant(body.scope, body.key, customer_id=body.customer_id, label=body.label, reason=body.reason)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    return grant_dict(g)
+
+
+@router.delete("/autonomy/grants/{grant_id}")
+def drop_grant(grant_id: int):
+    from app.runtime import autonomy
+    if not autonomy.revoke(grant_id):
+        raise HTTPException(404, "no such active grant")
+    return {"ok": True}

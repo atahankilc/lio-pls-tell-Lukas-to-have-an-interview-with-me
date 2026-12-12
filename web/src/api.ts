@@ -385,8 +385,33 @@ export interface NeedsYouBase {
   due_at: string | null;
   author: { id: string | null; name: string; title: string };
 }
+export interface TrustRecord {
+  approved: number;
+  edited: number;
+  rejected: number;
+  reviewed: number;
+}
+export type TrustScope = "case" | "supplier" | "person" | "agent" | "customer";
+export interface TrustOption {
+  scope: TrustScope;
+  key: string;
+  label: string;
+  record?: TrustRecord;
+}
+export interface AutonomyGrant {
+  id: number;
+  customer_id: string | null;
+  scope: TrustScope;
+  key: string;
+  label: string;
+  granted_by: string;
+  reason: string;
+  created_at: string;
+}
 export interface NeedsYouDraft extends NeedsYouBase {
   kind: "draft";
+  customer_id: string | null;
+  trust: TrustOption[];
   to_name: string;
   to: string;
   to_kind: string;
@@ -458,7 +483,7 @@ export type EditReason = "wrong_facts" | "wrong_person" | "commits_too_much" | "
 
 export interface CaseFlow {
   case: {
-    id: number; title: string; type: string; type_label: string; status: string; stage: string;
+    id: number; customer_id: string; title: string; type: string; type_label: string; status: string; stage: string;
     owner: string | null; owner_name: string; value_amount: number | null; value_currency: string | null;
     summary: string; subject: Record<string, unknown>; evidence: { source: string; quote: string }[];
     next_action: string; next_action_at: string | null; waiting_on: string; wait_reason: string;
@@ -533,6 +558,11 @@ export const api = {
   hintCase: (caseId: number, text: string) => post<{ message_id: number }>(`/api/runtime/cases/${caseId}/hint`, { text }),
   autonomy: (signal?: AbortSignal) => get<AutonomyPolicy[]>("/api/runtime/autonomy", signal),
   setAutonomy: (intent: string, hold: boolean) => post<{ intent: string; hold: boolean }>(`/api/runtime/autonomy/${encodeURIComponent(intent)}`, { hold }, "PUT"),
+  grants: (signal?: AbortSignal, caseId?: number) =>
+    get<AutonomyGrant[]>(`/api/runtime/autonomy/grants${caseId != null ? `?case_id=${caseId}` : ""}`, signal),
+  grant: (g: { scope: TrustScope; key: string; customer_id?: string | null; label?: string; reason?: string }) =>
+    post<AutonomyGrant>("/api/runtime/autonomy/grants", g),
+  revokeGrant: (id: number) => post<{ ok: boolean }>(`/api/runtime/autonomy/grants/${id}`, undefined, "DELETE"),
   lessons: (signal?: AbortSignal) => get<Lesson[]>("/api/runtime/lessons", signal),
   dropLesson: (id: number) => post<{ ok: boolean }>(`/api/runtime/lessons/${id}`, undefined, "DELETE"),
   performance: (agentId: string, signal?: AbortSignal) =>

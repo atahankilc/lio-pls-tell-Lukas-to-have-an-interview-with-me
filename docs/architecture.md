@@ -782,6 +782,15 @@ with resolutions, recommendation, basis, evidence). `GET /api/runtime/cases/{id}
 `needs_you`. UI: `web/src/ui/YourTurn.tsx` (cards, the "For you" panel with the policy table and lessons, the list on
 the world); the case sheet shows a "Your turn" strip and opens the card in its drawer next to the flow.
 
+**Stop asking me (D-055).** A person can say mail in a scope no longer waits for them: `autonomy_grants` (scope
+`case | supplier | person | agent | customer`, key = case id, supplier key, recipient address, agent id, customer id;
+`revoked_at` takes it back). `autonomy.hold_for` lets a mail go when any active grant covers its case, supplier,
+recipient, author or customer; the hard checks and the checker still run and price offers still wait. Grants come from
+the draft card ("after this one, stop asking me for ...", each option with that scope's record of approvals) and the
+case sheet ("stop asking me on this case"); the "For you" panel lists them with "ask me again".
+API: `GET/POST /api/runtime/autonomy/grants`, `DELETE /api/runtime/autonomy/grants/{id}`; draft items in needs-you carry
+`trust` (the scopes and their records). Events `autonomy.granted`, `autonomy.revoked`. Table created on startup.
+
 Events: `policy.updated`, `feedback.recorded`, `approval.forwarded`, `case.hinted`; `email.draft_decided` carries
 `edited`, `reason`, `case_id`; `approval.requested` carries `channel`.
 

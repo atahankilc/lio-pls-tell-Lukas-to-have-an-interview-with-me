@@ -7,7 +7,9 @@
 import { useCallback, useState } from "react";
 import {
   api,
+  type AutonomyGrant,
   type AutonomyPolicy,
+  type TrustOption,
   type EditReason,
   type Lesson,
   type NeedsYouDecision,
@@ -87,6 +89,7 @@ function DraftCard({ d, onDone }: { d: NeedsYouDraft; onDone?: (msg: string) => 
   const [reason, setReason] = useState<EditReason | "">("");
   const [note, setNote] = useState("");
   const [stopping, setStopping] = useState(false);
+  const [trust, setTrust] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const edited = body.trim() !== d.body.trim() || (d.op !== "reply" && subject.trim() !== d.subject.trim());
@@ -102,6 +105,12 @@ function DraftCard({ d, onDone }: { d: NeedsYouDraft; onDone?: (msg: string) => 
     setErr("");
     try {
       await api.decideDraft(d.id, approve ? "approved" : "rejected", note, approve && edited ? { subject, body, reason } : { reason });
+      const granted = approve ? d.trust.filter((o) => trust.has(`${o.scope}:${o.key}`)) : [];
+      for (const o of granted) await api.grant({ scope: o.scope, key: o.key, customer_id: d.customer_id, label: o.label, reason: `after draft #${d.id}` });
+      if (granted.length) {
+        onDone?.(`Sent. From now on, ${granted.map((o) => o.label).join(", ")}: out after the checks, without asking you.`);
+        return;
+      }
       onDone?.(
         approve
           ? edited
@@ -166,6 +175,38 @@ function DraftCard({ d, onDone }: { d: NeedsYouDraft; onDone?: (msg: string) => 
           <input placeholder="A line for the team (optional): what should they do next time?" value={note} onChange={(e) => setNote(e.target.value)} disabled={busy} />
         </fieldset>
       )}
+      {!stopping && d.trust.length > 0 && (
+        <fieldset className="yt-trust">
+          <legend>After this one, stop asking me for</legend>
+          <div>
+            {d.trust.map((o) => {
+              const k = `${o.scope}:${o.key}`;
+              const on = trust.has(k);
+              return (
+                <button
+                  key={k}
+                  type="button"
+                  className={on ? "on" : ""}
+                  aria-pressed={on}
+                  title={trustTitle(o)}
+                  onClick={() =>
+                    setTrust((s) => {
+                      const n = new Set(s);
+                      if (on) n.delete(k);
+                      else n.add(k);
+                      return n;
+                    })
+                  }
+                >
+                  {o.label}
+                  {o.record && o.record.reviewed > 0 && <small> · {o.record.approved}/{o.record.reviewed} unchanged</small>}
+                </button>
+              );
+            })}
+          </div>
+          <p>The checks still run, price offers still wait, and you can take it back in “For you”.</p>
+        </fieldset>
+      )}
       {err && <p className="err">{err}</p>}
       <div className="row yt-actions">
         {!stopping ? (
@@ -196,6 +237,42 @@ function DraftCard({ d, onDone }: { d: NeedsYouDraft; onDone?: (msg: string) => 
         )}
       </div>
     </article>
+  );
+}
+
+function trustTitle(o: TrustOption): string {
+  const r = o.record;
+  const rec = r && r.reviewed ? ` So far: ${r.approved} sent unchanged, ${r.edited} edited, ${r.rejected} stopped.` : "";
+  return `From now on, ${o.label} goes out after the checks without waiting for you.${rec}`;
+}
+
+const SCOPE_LABEL: Record<string, string> = { case: "Case", supplier: "Supplier", person: "Person", agent: "Agent", customer: "Customer" };
+
+/** On the case sheet: let the agents send on this case without asking, or take it back (D-055). */
+export function CaseTrust({ caseId, customerId }: { caseId: number; customerId?: string | null }) {
+  const [grant, setGrant] = useState<AutonomyGrant | null | undefined>(undefined);
+  const load = useCallback(
+    (signal: AbortSignal) => {
+      api.grants(signal, caseId).then((g) => !signal.aborted && setGrant(g[0] ?? null), () => {});
+    },
+    [caseId],
+  );
+  useLive(load, (t) => t.startsWith("autonomy."));
+  if (grant === undefined) return null;
+  return grant ? (
+    <button className="btn" onClick={() => api.revokeGrant(grant.id).then(() => setGrant(null))} title="Mail on this case goes out after the checks without asking you. Click to be asked again.">
+      <Icon name="check" />
+      Sends without asking · ask me again
+    </button>
+  ) : (
+    <button
+      className="btn"
+      onClick={() => api.grant({ scope: "case", key: String(caseId), customer_id: customerId, label: `case #${caseId}` }).then(setGrant)}
+      title="Let the agents send mail on this case after the checks, without waiting for you. Price offers still wait."
+    >
+      <Icon name="manage" />
+      Stop asking me on this case
+    </button>
   );
 }
 
@@ -378,12 +455,14 @@ export function NeedsYouPanel({ onOpen, onClose }: { onOpen: Open; onClose: () =
   const data = useNeedsYou();
   const [policies, setPolicies] = useState<AutonomyPolicy[] | null>(null);
   const [lessons, setLessons] = useState<Lesson[] | null>(null);
+  const [grants, setGrants] = useState<AutonomyGrant[] | null>(null);
   const [err, setErr] = useState("");
   const load = useCallback((signal: AbortSignal) => {
     api.autonomy(signal).then((p) => !signal.aborted && setPolicies(p), () => {});
     api.lessons(signal).then((l) => !signal.aborted && setLessons(l), () => {});
+    api.grants(signal).then((g) => !signal.aborted && setGrants(g), () => {});
   }, []);
-  useLive(load, (t) => t === "policy.updated" || t === "knowledge.updated" || t === "email.draft_decided");
+  useLive(load, (t) => t === "policy.updated" || t === "knowledge.updated" || t === "email.draft_decided" || t.startsWith("autonomy."));
 
   const groups = new Map<number, NeedsYouItem[]>();
   for (const i of data?.items ?? []) {
@@ -465,6 +544,25 @@ export function NeedsYouPanel({ onOpen, onClose }: { onOpen: Open; onClose: () =
         </tbody>
       </table>
       <p className="sub">Price offers always wait for you, whatever the setting.</p>
+
+      <h3 className="gap">Trusted to go without asking</h3>
+      {grants && grants.length === 0 && <p className="empty">Nothing yet. When you approve a mail you can say “stop asking me” for its case, supplier, person, agent or the whole customer.</p>}
+      <ul className="ny-lessons ny-grants">
+        {(grants ?? []).map((g) => (
+          <li key={g.id}>
+            <p>
+              <b>{SCOPE_LABEL[g.scope] ?? g.scope}:</b> {g.label || g.key}
+            </p>
+            <small>
+              since {new Date(g.created_at).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}
+              {" · "}
+              <button className="linkish" onClick={() => api.revokeGrant(g.id).then(() => setGrants((gs) => gs?.filter((x) => x.id !== g.id) ?? null))}>
+                ask me again
+              </button>
+            </small>
+          </li>
+        ))}
+      </ul>
 
       <h3 className="gap">What the team learned from you</h3>
       {lessons && lessons.length === 0 && <p className="empty">Nothing yet. When you edit or stop a mail, the rule behind your change is written here, every agent follows it, and the mail checker checks for it.</p>}

@@ -403,7 +403,8 @@ def build(case_id: int) -> dict | None:
 
     return {
         "case": {
-            "id": case.id, "title": case.title, "type": case.type, "type_label": _human(case.type),
+            "id": case.id, "customer_id": case.customer_id, "title": case.title, "type": case.type,
+            "type_label": _human(case.type),
             "status": case.status, "stage": case.stage, "owner": case.owner_agent_id,
             "owner_name": name(case.owner_agent_id), "value_amount": case.value_amount,
             "value_currency": case.value_currency, "summary": case.summary, "subject": case.subject or {},

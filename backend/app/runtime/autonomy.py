@@ -58,11 +58,76 @@ def tier_for(intent: str, customer_id: str | None) -> int:
     return pick.tier if pick else 2  # an intent without a policy is treated as the riskiest
 
 
-def hold_for(intent: str, customer_id: str | None, *, thread_intent: str = "", offer: bool = False) -> bool:
+SCOPES = ("case", "supplier", "person", "agent", "customer")
+
+
+def grant_for(customer_id: str | None, *, case_id: int | None = None, party_kind: str = "", party_key: str = "",
+              to_address: str = "", agent_id: str | None = None):
+    """The person's standing "no need to ask me" that covers this mail (D-055), or None."""
+    from app.runtime.models import AutonomyGrant
+    wanted = [("customer", customer_id or "")]
+    if case_id:
+        wanted.append(("case", str(case_id)))
+    if party_kind == "supplier" and party_key:
+        wanted.append(("supplier", party_key.strip().lower()))
+    if to_address:
+        wanted.append(("person", to_address.strip().lower()))
+    if agent_id:
+        wanted.append(("agent", agent_id))
+    with session() as s:
+        rows = list(s.scalars(select(AutonomyGrant).where(AutonomyGrant.revoked_at.is_(None))))
+    for g in rows:
+        if g.customer_id and customer_id and g.customer_id != customer_id:
+            continue
+        if (g.scope, g.key) in wanted and g.key:
+            return g
+    return None
+
+
+def grant(scope: str, key: str, *, customer_id: str | None, label: str = "", by: str = "human", reason: str = ""):
+    from app.runtime.models import AutonomyGrant
+    if scope not in SCOPES:
+        raise ValueError(f"scope must be one of {SCOPES}")
+    key = str(key).strip()
+    key = key if scope in ("agent", "case", "customer") else key.lower()
+    if not key:
+        raise ValueError("key is empty")
+    with session() as s:
+        g = s.scalars(select(AutonomyGrant).where(AutonomyGrant.scope == scope, AutonomyGrant.key == key,
+                                                  AutonomyGrant.revoked_at.is_(None))).first()
+        if g is None:
+            g = AutonomyGrant(customer_id=customer_id, scope=scope, key=key, label=label, granted_by=by, reason=reason)
+            s.add(g)
+            s.flush()
+        s.expunge(g)
+    events.emit("autonomy.granted", customer_id=customer_id, scope=scope, key=key, label=label, grant_id=g.id, by=by)
+    return g
+
+
+def revoke(grant_id: int, by: str = "human") -> bool:
+    from app.core.models import now
+    from app.runtime.models import AutonomyGrant
+    with session() as s:
+        g = s.get(AutonomyGrant, grant_id)
+        if g is None or g.revoked_at is not None:
+            return False
+        g.revoked_at = now()
+        customer_id, scope, key = g.customer_id, g.scope, g.key
+    events.emit("autonomy.revoked", customer_id=customer_id, scope=scope, key=key, grant_id=grant_id, by=by)
+    return True
+
+
+def hold_for(intent: str, customer_id: str | None, *, thread_intent: str = "", offer: bool = False,
+             case_id: int | None = None, party_kind: str = "", party_key: str = "", to_address: str = "",
+             agent_id: str | None = None) -> bool:
     """Does a mail that passed every check still wait for a person (D-054)? A reply inherits its thread's intent; a
-    price offer always waits. An intent without a policy waits."""
+    price offer always waits. An intent without a policy waits. A person's grant on the case, supplier, recipient,
+    agent or customer lets it go (D-055)."""
     if offer:
         return True
+    if grant_for(customer_id, case_id=case_id, party_kind=party_kind, party_key=party_key, to_address=to_address,
+                 agent_id=agent_id) is not None:
+        return False
     for i in [intent] + ([thread_intent] if intent == "reply" and thread_intent else []):
         pick = policy_for(i, customer_id)
         if pick is None or pick.hold:

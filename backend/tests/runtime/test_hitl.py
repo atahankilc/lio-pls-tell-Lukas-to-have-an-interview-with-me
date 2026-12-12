@@ -174,3 +174,31 @@ async def test_a_stuck_case_asks_for_a_line(hitl):
     assert any("agreed 4.20" in m.body for m in messaging.unread(agent.id))
     s = inbox.summary()
     assert s["total"] == 0
+
+
+# ---------- standing grants (D-055) ----------
+
+@pytest.mark.parametrize("scope,key", [("case", None), ("supplier", "s-1"), ("person", SUPPLIER), ("agent", None),
+                                       ("customer", "testco")])
+async def test_a_grant_lets_mail_in_its_scope_go(hitl, scope, key):
+    agent, fake = hitl
+    cid = await open_case(agent)
+    key = key or (str(cid) if scope == "case" else agent.id)
+    g = autonomy.grant(scope, key, customer_id="testco", label="x")
+    await ask_supplier(agent, cid)
+    assert len(fake.sent) == 1  # sent after the checks, no draft
+    assert autonomy.revoke(g.id) and not autonomy.revoke(g.id)
+    assert autonomy.hold_for("info_request", "testco", case_id=cid, party_kind="supplier", party_key="s-1",
+                             to_address=SUPPLIER, agent_id=agent.id)
+
+
+async def test_offers_still_wait_under_a_grant_and_drafts_offer_the_scopes(hitl):
+    agent, fake = hitl
+    cid = await open_case(agent)
+    autonomy.grant("case", str(cid), customer_id="testco")
+    assert autonomy.hold_for("info_request", "testco", offer=True, case_id=cid)
+    autonomy.revoke(1)
+    await ask_supplier(agent, cid)
+    item = inbox.needs_you(case_id=cid)[0]
+    assert [o["scope"] for o in item["trust"]] == ["case", "supplier", "person", "agent", "customer"]
+    assert item["trust"][3]["record"]["reviewed"] == 0

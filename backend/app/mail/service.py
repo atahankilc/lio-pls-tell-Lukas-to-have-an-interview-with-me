@@ -317,7 +317,7 @@ def needs_review(agent: Agent | None) -> bool:
     return needs_approval()
 
 
-def held(intent: str, customer_id: str | None, *, thread_intent: str = "", offer: bool = False) -> bool:
+def held(intent: str, customer_id: str | None, *, thread_intent: str = "", offer: bool = False, **scope) -> bool:
     """Does this mail, having passed every check, wait for a person in the case panel (D-054)? Never in dry run."""
     if cfg.dry_run:
         return False
@@ -326,7 +326,7 @@ def held(intent: str, customer_id: str | None, *, thread_intent: str = "", offer
     if not cfg.hold_by_policy:
         return False
     from app.runtime import autonomy
-    return autonomy.hold_for(intent, customer_id, thread_intent=thread_intent, offer=offer)
+    return autonomy.hold_for(intent, customer_id, thread_intent=thread_intent, offer=offer, **scope)
 
 
 def _thread_text(thread_id: int | None, limit: int = 6) -> str:
@@ -536,7 +536,8 @@ async def send_email(*, agent_id: str, customer_id: str | None, to: str, subject
         await _gate(agent_id=agent_id, customer_id=customer_id, case_id=case_id, thread_id=None, intent=intent,
                     party_kind=party_kind, to_address=addr, to_name=to_name, subject=subject, body=body,
                     via_decision_request=via_decision_request, **({"offer": offer} if offer else {}))
-    if not approved and held(intent, customer_id, offer=bool(offer)):
+    if not approved and held(intent, customer_id, offer=bool(offer), case_id=case_id, party_kind=party_kind,
+                             party_key=slug(party_key).lower(), to_address=addr, agent_id=agent_id):
         check_no_pending_draft(addr)
         return _draft(MailDraft(op="send", intent=intent, agent_id=agent_id, customer_id=customer_id, to_address=addr,
                                 to_name=to_name.strip(), party_kind=party_kind, party_key=slug(party_key),
@@ -594,7 +595,9 @@ async def reply_email(*, agent_id: str, thread_id: int, body: str, intent: str =
                     intent=intent, party_kind=t.kind, to_address=t.counterpart_address, to_name=t.counterpart_name,
                     subject=subject, body=body, thread_intent=t.intent if intent == "reply" else "",
                     thread_text=_thread_text(t.id), **({"offer": offer} if offer else {}))
-    if not approved and held(intent, t.customer_id, thread_intent=t.intent, offer=bool(offer)):
+    if not approved and held(intent, t.customer_id, thread_intent=t.intent, offer=bool(offer),
+                             case_id=t.case_id or case_id, party_kind=t.kind, party_key=(t.party_key or "").lower(),
+                             to_address=t.counterpart_address, agent_id=agent_id):
         check_no_pending_draft(t.counterpart_address, thread_id=t.id)
         return _draft(MailDraft(op="reply", intent=intent, agent_id=agent_id, customer_id=t.customer_id, thread_id=t.id,
                                 to_address=t.counterpart_address, to_name=t.counterpart_name, party_kind=t.kind,

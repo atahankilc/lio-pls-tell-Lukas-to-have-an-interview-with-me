@@ -551,3 +551,11 @@ to me"). Now:
 - A queued request is urgent (goes out before the batch window) when the case's own need date is close, not when
   the asking agent set a near due time (that made every request urgent and defeated batching).
 Measured on: the decider's share of requests, requests per hour to them, and requests per case.
+
+## D-055: "Stop asking me" per case, supplier, person, agent or customer; decisions keep going by mail (Sat 12 Dec; user)
+User, after D-054 went live: "kararlar panelde beklemesin şimdilik gitmeye devam etsin" — the live company runs with
+`DECISION_CHANNEL=mail` and `decision_request` set to send after the checks (set_by human). And: a button for "this
+case / supplier / customer / person / agent no longer needs human direction", because agents learn and a person may
+judge an easy job safe. Built as standing grants (`autonomy_grants`, contract in `docs/architecture.md`): given from
+the draft card while approving (each scope shows its record) or from the case sheet, listed and revocable in the
+"For you" panel. Checks still run; price offers still wait.
