@@ -1177,17 +1177,13 @@ input[type="range"]::-moz-range-thumb {
 @media (prefers-reduced-motion: reduce) {
   .label,
   .stamp,
-  .tag *,
-  .feed li {
+  .tag * {
     animation: none !important;
     transition: none !important;
   }
 }
 
 @media (max-width: 1100px) {
-  .feed {
-    width: 360px;
-  }
   .waybill .bars {
     display: none;
   }
