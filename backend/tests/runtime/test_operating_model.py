@@ -528,7 +528,16 @@ async def test_card_flags_a_decision_without_outcome(world):
                        decider_address="x@example.com", question="q", options=[{"key": "A", "action": "Keep checking"}],
                        status="decided", chosen="A"))
         s.get(Case, cid).stage = "executing"
-    assert "names no resolution" in cases.case_card(cid)
+    card = cases.case_card(cid)
+    assert "names no resolution" in card and "do not ask the decider again" in card
+    evidence = [r["code"] for r in cases.resolutions_of(cases.get_type(_type_of(cid), "testco"))
+                if r.get("proof") in ("evidence", "either") and r not in cases.GENERIC_RESOLUTIONS]
+    assert (("need no new decision" in card) == bool(evidence))  # evidence outcomes close on proof, not a new ask
+
+
+def _type_of(cid):
+    with session() as s:
+        return s.get(Case, cid).type
 
 
 async def test_do_nothing_closes_as_no_action_and_only_then(world):

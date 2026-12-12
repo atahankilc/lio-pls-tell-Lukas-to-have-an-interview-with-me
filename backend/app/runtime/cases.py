@@ -327,9 +327,15 @@ def case_card(case_id: int) -> str:
             lines.append(f"Decision request #{last.id}: the decider chose 'Do nothing'. Close the case now with "
                          "resolution no_action; no mail is needed.")
         elif not chosen.get("resolution"):
-            lines.append(f"Decision request #{last.id} chose an option that names no resolution (it approved more "
-                         "waiting or checking). Do not wait on it: close the case now with the resolution the evidence "
-                         "supports, or send a new request_decision whose options each name a resolution of this type.")
+            by_proof = [r["code"] for r in resolutions_of(t) if r.get("proof") in ("evidence", "either")
+                        and r not in GENERIC_RESOLUTIONS]
+            lines.append(
+                f"Decision request #{last.id} chose an option that names no resolution: treat what it chose as "
+                "approved and carry it out; do not ask the decider again for the same thing. "
+                + (f"Outcomes of this type proven by evidence ({', '.join(by_proof)}) need no new decision: get the "
+                   "proof from whoever does the work and close when it arrives. " if by_proof else "")
+                + "Send a new request_decision (each option naming a resolution of this type) only when the outcome "
+                "itself is a choice the approved action did not make.")
     for th in threads:
         lines.append(f"Mail thread #{th.id} [{th.status}] with {th.counterpart_name or th.counterpart_address} "
                      f"({th.kind}): {th.subject}")
