@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-12T20:31:49.150457Z",
+  "generatedAt": "2026-12-12T20:46:20.670278Z",
   "title": "Design System: The company (web/)",
   "extensions": {
     "colorMeta": {
@@ -118,12 +118,12 @@
       "css": ".ds-stamp{display:inline-flex;padding:3px 8px 2px;background:#fff;border-radius:4px;font:800 11.5px/1.15 'Sofia Sans Condensed Variable','Arial Narrow',sans-serif;letter-spacing:.06em;text-transform:uppercase;color:#14734c;transform:rotate(-2deg);box-shadow:0 1px 0 rgba(28,27,24,.08),0 4px 12px -4px rgba(28,27,24,.28)}.ds-sig{color:#b93512;transform:rotate(1.5deg)}"
     },
     {
-      "name": "Narrator",
+      "name": "News bar",
       "kind": "custom",
       "refersTo": "narrator",
-      "description": "Subtitle of what just happened; the only dark HUD surface.",
-      "html": "<div class=\"ds-nar\">Nora sent a decision request to Felix</div>",
-      "css": ".ds-nar{display:inline-block;padding:8px 16px;background:rgba(28,27,24,.88);color:#fff;border-radius:12px;font:500 13px/1.4 'Sofia Sans Variable',system-ui,sans-serif}"
+      "description": "What the agents did, newest first; the only dark HUD surface.",
+      "html": "<div class=\"ds-nar\"><span><time>21:42</time>Nora asked Felix to decide on a late order</span><span><time>21:40</time>Mail desk stopped a reply</span></div>",
+      "css": ".ds-nar{display:flex;gap:18px;padding:12px 16px;background:#1c1b18;color:rgba(255,255,255,.82);font:500 15px/1.2 'Sofia Sans Variable',system-ui,sans-serif;white-space:nowrap;overflow:hidden}.ds-nar span{display:flex;gap:8px;padding-right:18px;border-right:1px solid rgba(255,255,255,.16)}.ds-nar time{font:700 12px/1 'Sofia Sans Condensed Variable',sans-serif;color:rgba(255,255,255,.5)}"
     }
   ],
   "narrative": {

@@ -34,7 +34,8 @@
   --signal-wash: #fff0ea;
   --pen-wash: #e6ecfa;
   --pill: 999px;
-  --tl-h: 124px; /* the timeline under the world */
+  --tl-h: 124px;
+  --news-h: 44px; /* the news bar on the timeline */ /* the timeline under the world */
   color-scheme: light;
 }
 
@@ -289,7 +290,7 @@ dt {
 
 .feed {
   left: calc(var(--inset) + 16px);
-  bottom: calc(var(--tl-h) + 74px);
+  bottom: calc(var(--tl-h) + var(--news-h) + 14px);
   z-index: 6;
   width: 500px;
   padding: 6px 0;
@@ -594,65 +595,6 @@ input[type="range"]::-moz-range-thumb {
 
 
 
-/* ---------- the narrator: one line under the world, like a caption ---------- */
-
-.narrator {
-  left: calc(var(--inset) + 16px);
-  bottom: calc(var(--tl-h) + 14px);
-  z-index: 6;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  max-width: min(680px, calc(100vw - var(--inset) - 400px));
-  padding: 4px 4px 4px 16px;
-  background: rgba(28, 27, 24, 0.88);
-  color: #fff;
-  border-radius: 12px;
-  transition: left 0.5s var(--ease);
-}
-
-.narrator .say {
-  flex: 1;
-  min-width: 0;
-  margin: 0;
-  padding: 7px 0;
-  border: 0;
-  background: none;
-  color: inherit;
-  text-align: left;
-  font-size: 15px;
-  line-height: 1.35;
-  text-wrap: pretty;
-  animation: drop-in 0.4s var(--ease);
-}
-
-.narrator button.say:hover {
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-
-.narrator.tone-quiet .say {
-  color: rgba(255, 255, 255, 0.78);
-}
-
-.log-toggle {
-  align-self: stretch;
-  padding: 0 12px;
-  border: 0;
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.1);
-  color: #fff;
-  font: 800 12px/1 var(--cond);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
-.log-toggle:hover,
-.log-toggle.on {
-  background: rgba(255, 255, 255, 0.22);
-}
-
-/* ---------- quiet states ---------- */
 
 .quiet {
   left: 50%;
@@ -2164,7 +2106,7 @@ input[type="range"]::-moz-range-thumb {
   overflow: hidden;
 }
 
-/* ---------- the living world: speech, places, narrator ---------- */
+/* ---------- the living world: speech, places ---------- */
 
 .tag .bubble.can-open {
   pointer-events: auto;
@@ -2266,12 +2208,6 @@ input[type="range"]::-moz-range-thumb {
 @keyframes radar-pulse {
   50% {
     box-shadow: 0 0 0 5px rgba(240, 83, 45, 0.25);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .narrator .say {
-    animation: none;
   }
 }
 
@@ -2842,7 +2778,7 @@ a.chipbtn {
 .case-legend {
   position: absolute;
   right: 16px;
-  bottom: calc(var(--tl-h) + 14px);
+  bottom: calc(var(--tl-h) + var(--news-h) + 14px);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -3495,4 +3431,89 @@ a.chipbtn {
 @media (prefers-reduced-motion: reduce) {
   .tl-head { transition: none; }
   .tl-live.on i { animation: none; }
+}
+
+/* ---------- the news bar: what the agents did, newest first, on top of the timeline ---------- */
+.newsbar {
+  position: absolute;
+  left: var(--inset);
+  right: 0;
+  bottom: var(--tl-h);
+  z-index: 12;
+  height: var(--news-h);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 12px 0 16px;
+  background: var(--ink);
+  color: #fff;
+  transition: left 0.5s var(--ease);
+}
+.news {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow: hidden;
+  white-space: nowrap;
+  mask-image: linear-gradient(to right, #000 85%, transparent);
+}
+.news-item {
+  flex: none;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 0 18px 0 0;
+  margin-right: 18px;
+  border-right: 1px solid rgba(255, 255, 255, 0.16);
+  font: 500 15px/1.2 var(--text);
+  color: rgba(255, 255, 255, 0.82);
+}
+.news-item time {
+  font: 700 12px/1 var(--cond);
+  letter-spacing: 0.04em;
+  font-variant-numeric: tabular-nums;
+  color: rgba(255, 255, 255, 0.5);
+}
+.news-item button {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.news-item button:hover { text-decoration: underline; text-underline-offset: 3px; }
+.news-item button:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.news-item.fresh { color: #fff; font-weight: 600; animation: news-in 0.5s var(--ease); }
+.news-item.big { color: #fff; }
+.news-item.tone-signal time { color: var(--signal); }
+.news-item.tone-good time { color: var(--good-wash); }
+.news-item.tone-money time { color: var(--gold); }
+.news-item.tone-ceo time { color: var(--violet-wash); }
+.news-item.quiet { color: rgba(255, 255, 255, 0.6); border: 0; }
+@keyframes news-in {
+  from { opacity: 0; transform: translateX(-24px); }
+  to { opacity: 1; transform: none; }
+}
+.news-log {
+  flex: none;
+  height: 28px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+  font: 800 12px/1 var(--cond);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+.news-log:hover, .news-log.on { background: rgba(255, 255, 255, 0.24); }
+@media (prefers-reduced-motion: reduce) {
+  .news-item.fresh { animation: none; }
 }

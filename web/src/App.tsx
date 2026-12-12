@@ -11,7 +11,7 @@ import { CasesPanel, MailPanel, NowPanel, type PanelState } from "./ui/Panels";
 import { CaseFlowView } from "./ui/CaseFlow";
 import { NeedsYouPanel, useNeedsYou } from "./ui/YourTurn";
 import "./ui/caseflow.css";
-import { Narrator } from "./ui/Narrator";
+import { NewsBar } from "./ui/NewsBar";
 import { clock, usd } from "./ui/describe";
 
 /* The HUD lives on the left: a dock along the edge, panels open next to it at full height, and the world
@@ -146,7 +146,7 @@ export function App() {
       <Waybill s={snap.state} />
       {log && <Feed s={snap.state} onPick={setSelected} />}
       {panel?.kind === "story" && <CaseFlowView key={panel.caseId} caseId={panel.caseId} state={snap.state} onOpen={setPanel} onClose={close} />}
-      {snap.ready && panel?.kind !== "story" && <Narrator state={snap.state} onOpen={openTarget} log={log} onLog={() => setLog((v) => !v)} />}
+      {snap.ready && panel?.kind !== "story" && <NewsBar state={snap.state} onOpen={openTarget} log={log} onLog={() => setLog((v) => !v)} />}
       <Dock snap={snap} auto={auto} panel={panel} onPanel={setPanel} onRecenter={() => world.current?.recenter()} waiting={needsYou?.total ?? 0} />
       <Timeline snap={snap} />
       <Quiet snap={snap} />

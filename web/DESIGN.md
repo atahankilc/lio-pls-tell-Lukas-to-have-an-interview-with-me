@@ -177,7 +177,7 @@ The ramp is 11 (caption, inside the 3D world only), 12 (UI), 12.5 (label), 13 (b
 
 - The world fills the window. A left dock (84px) is always there; one panel at a time opens beside it at full height (440px, the case story wider: the window minus the dock minus a world strip of 26% of the width, at least 300px).
 - The camera's view offset follows the open panel so the world centres in the space left over (`--inset`).
-- Waybill top right, narrator caption and replay bar at the bottom left of the visible world, legend bottom right.
+- Waybill top right. Along the bottom of the visible world: the timeline (the history on the calendar, a Day or Week window, moments as icons, play at 1x to 60x, Live at its end) and above it the news bar (what the agents did, newest first). Legend bottom right above them.
 - In the world, our company sits left, the customer in the middle and suppliers in a two-column grid on the right, joined by grey roads; floor words name each group.
 
 ## Elevation & Depth
@@ -199,7 +199,8 @@ Rounded but not bubbly, on a five-step scale (4, 8, 10, 12, pill): 4px stamps, c
 - **World label**: white card, colour square plus condensed caps name, plain lines below; a bubble above for speech; stamps above that for verbs ("Passed", "Case closed").
 - **Stamp**: white chip, condensed caps, slight tilt, fades after a few seconds.
 - **Waybill**: four figures (agents, open cases, at stake per currency, spent).
-- **Narrator**: dark ink caption, the only dark HUD surface, so it reads as a subtitle.
+- **News bar**: an ink strip on top of the timeline, the only dark HUD surface; one line per thing the agents did, newest at the left, time in the state's colour.
+- **Timeline**: white strip at the bottom; round ink play button, speed and Day/Week segmented controls, moments as small tinted icon tiles over an activity strip, an ink playhead (green while live) and a Live button.
 - **Fixtures**: post office (white counter with an orange band, wooden stamp, held tray, violet post box), vault (steel, three compartments with coloured floors), rulebook chip at a decider's desk, ship on a supplier road, alarm lamp on the jury bench.
 
 ## Do's and Don'ts
