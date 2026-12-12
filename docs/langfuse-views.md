@@ -36,13 +36,54 @@ shown. When FUNNEL_VERSION is bumped, update the three filters.
 First v2 values (12 Dec, Acme, 67 cases): owned 100 %, first question 72 %, decision requested 30 %,
 decided 22 %, resolved 1.5 % (1 case, enforced).
 
-## Not built yet (rest of the H brief)
+### Evals: judges, mail checker, spend
 
-- Judge calibration over versions (experiments `calibration mail_check`, `calibration finding_supported`).
-- Mail checker in production: `mail_check` pass rate per `evaluator_version` (score metadata since
-  9fad54a; older scores carry the version only in the comment).
-- Spend by observation-name group.
-- Score configs for the code checks.
+Answers three questions: can we trust each judge version, how often does the mail checker stop a
+mail in production, and where the model money goes.
+
+| Widget | Chart | Shows |
+|---|---|---|
+| Evals (text) | Markdown | What calibration, the checker score and the spend groups mean. |
+| Calibration runs | Markdown with links | The held-out runs per judge version, linked to Langfuse's experiment pages. |
+| Mail checker in production: pass rate | Line time series | `mail_check` average: all scores that carry a version, plus `checker-v5` alone (score metadata `evaluator_version`). |
+| Mail checker pass rate by mail intent | Vertical bar | Pass rate per `intent` (score metadata): info_request, decision_request, status_request, question, commitment. |
+| Spend by kind of work (production) | Horizontal bar | Sum of `totalCost` per generation name, environment `default`. |
+| Spend: production vs experiments | Bar time series | Cost per time bucket, `default` against `sdk-experiment`. |
+
+**Calibration lives on the experiment pages, not in a chart.** Dashboard widgets cannot use
+`experimentName` or `datasetRunId` as a dimension, so agreement per run cannot be charted. Each
+calibration is an experiment on dataset `gold-<judge>`, run name `<judge> <version> <split>`, with
+`judge_agrees_with_label` per item, and since 7c53b2e `judge_agrees_on_fail` (mean = TPR) and
+`judge_agrees_on_pass` (mean = TNR). Compare runs under Datasets → `gold-mail_check` or
+`gold-finding_supported` → Experiments. Agreement on held-out items (12 Dec): mail_check v3 0.74,
+v4 0.78, v5 0.81; finding_supported v1 0.85, v2 0.87. That is agreement, not the bar. The bar now also
+has to hold on labels that are not mutations; finding_supported v2 caught 0 of 3 real bad cases, so no
+judge is calibrated today (`judge_calibrations`).
+
+**When the checker version changes**, add or replace the `checker-v5` query in "Mail checker in
+production".
+
+Spend groups (generation names; agent turns dominate, about 80 % of all cost so far):
+
+| Group | Names |
+|---|---|
+| agent turns | `agent-step`, `agent-closing-note` |
+| workers | `worker-step` |
+| intake | `ingest-document`, `document-transcription`, `document-question`, `document-extraction`, `map-entity`, `extract-company-model` |
+| mail checks | `mail-check` |
+| evals (production) | `judge-<evaluator>` |
+| calibration | `calibration-mail-check`, `calibration-judge-<evaluator>`, `calibration-subject`; before c4e63de they ran as `mail-check` and `judge-*` |
+| benchmark | `finding-benchmark`, `benchmark-finding-match` |
+| other | `live-smoke` (manual smoke tests) |
+
+`triage` (detection) has no cost in Langfuse so far.
+
+## Score configs
+
+NUMERIC 0 to 1, one per code check: `evidence_in_source`, `decision_respected`, `mail_complete`,
+`recipient_allowed`, `no_tool_errors`, `email_well_formed`, each with a description of when it fails.
+Older configs from before: `human_email_quality`, `human_finding_supported` (boolean, annotation),
+`open coding`, `pass or fail`.
 
 ## What the data cannot show
 
@@ -51,5 +92,16 @@ decided 22 %, resolved 1.5 % (1 case, enforced).
   `customer:<id>` tag filter or one copy per customer.
 - **Which mail checks fail.** The per-check result sits in the `mail-check` generation's output JSON,
   not in a score.
+- **Score configs are not linked.** Our code writes scores without `config_id`, so the configs
+  document the checks but do not validate or type them. Passing the config's id when scoring
+  (`create_score(..., config_id=...)`, looked up by name) would link them.
+- **Traces named `experiment-item-run` and "unknown".** Every calibration and benchmark item is
+  one Langfuse experiment trace, root span `experiment-item-run`, in environment `sdk-experiment`
+  (2,026 of about 4,300 traces by 12 Dec, so they dominate trace counts, not cost). Their child
+  observations (`experiment-item-task`, `experiment-item-evaluation`, `agree`, and the judge calls
+  `mail-check` and `judge-finding_supported`) carry no trace name and show as "unknown". Filter the
+  environment to `default` to see only the running company; the spend charts here do.
+- **Metadata cannot be a dimension.** Pass rate per checker version or per intent needs one query
+  per value (at most 5 per widget).
 - **Money.** `money_resolved_by` is per currency and is not sent to Langfuse. The UI or the API has to
   show it.
