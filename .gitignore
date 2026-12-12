@@ -33,3 +33,7 @@ docs/acme/private/
 web/dist/
 .ruff_cache/
 .pytest_cache/
+
+# Impeccable design detector: keep its settings, not its per-session cache
+.impeccable/hook.cache.json
+web/.impeccable/hook.cache.json

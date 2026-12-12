@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "cramped-padding",
+        "value": "*",
+        "files": [
+          ".demo/world/index.html"
+        ],
+        "createdAt": "2026-12-12T18:16:53.682Z",
+        "reason": "assistant decided: git-ignored throwaway demo page, superseded by the real app's World view; not shipped"
+      }
+    ]
+  }
+}
