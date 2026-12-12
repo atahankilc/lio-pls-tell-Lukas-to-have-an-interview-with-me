@@ -1,7 +1,9 @@
 # Workstream G: detectors for the checks still missing
 
 Read first: `CLAUDE.md`, `docs/architecture.md` ("Detectors and workers: step 3"),
-`backend/app/detect/detectors.py`, `backend/app/detect/seeds/detectors.json` (16 detectors, D-036),
+`docs/architecture.md` ("Shortage Radar and Negotiator: step 6", D-043),
+`backend/app/detect/detectors.py`, `backend/app/detect/seeds/detectors.json` (17 detectors),
+`backend/app/detect/seeds/entities.json` (version 2),
 `backend/app/runtime/seeds/case_types.json`, `backend/tests/detect/`.
 
 **Do not open `docs/acme/private/`.** It holds the answer key the detectors are scored against; a
@@ -28,10 +30,21 @@ Generic checks a procurement team runs, where the customer's data supports them:
 **Detectors read only `cv_*` views and `doc_*` tables** (architecture, "Detectors: a registry of
 checks"). A detector that names a customer's raw table breaks hard rule 2. Items 2 and 3 likely need
 data that has no canonical form yet (e.g. a supplier release or qualification status is not a column
-of the `supplier` entity; trackers and shipment lists have no entity). If an item needs that, do not
+of the `supplier` entity). If an item needs that, do not
 write the detector: put in your report the proposed entity or column (name, type, help text, which
 kinds of source tables would map onto it) and the detector SQL you would write once it exists. The
 main session adds entities and re-runs the mapping.
+
+**New since this brief was first written (D-043, workstream I):** entities `product` (weekly_units,
+std_cost), `production_plan`, `bom` and `inbound_shipment` (shipment, eta, supplier, part, quantity, mode,
+order_refs, etd, status, updated_at; export and tracker as one `UNION ALL`) exist and are mapped on the
+live data (`cv_*` views). `stockout_projection` reads them; do not duplicate it. For item 3 (stale
+tracker) use `cv_inbound_shipment`: e.g. a shipment whose ETA is past while its status is not
+`arrived`/`delivered`, and no receipt for its `order_refs`, or sources that disagree on ETA or status
+(the step 6 contract names that disagreement as a later finding). Check first whether the view keeps
+the per-source rows you need or only the winning row; if it keeps only the winner, propose the change
+instead of reading raw tables. Set `detectors.json` to version 7 (the main checkout is moving it to 6). Add your detectors at the end of
+the list and do not edit existing ones, so your change merges cleanly.
 
 Inspect data on a **copy** of the customer's table database: `fetch_dicts` opens the file for writing
 (it re-creates macros) and would collide with the running API. Copy
