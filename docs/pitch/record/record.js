@@ -39,8 +39,10 @@ async function startRecording(page, dir) {
   await client.send("Page.startScreencast", { format: "jpeg", quality: 95, maxWidth: W * DPR, maxHeight: H * DPR });
   return {
     async stop() {
+      const end = Date.now() / 1000; // frame timestamps are seconds since the epoch
       await client.send("Page.stopScreencast");
       await writing;
+      if (list.length) list.push({ file: list.at(-1).file, ts: end }); // a still page sends no frames: hold the last one until the end
       return list;
     },
   };
@@ -50,7 +52,7 @@ async function startRecording(page, dir) {
 async function ready(page) {
   await page.waitForFunction(() => {
     const b = [...document.querySelectorAll("button")].find((x) => x.textContent.trim() === "From the start");
-    return b && !b.disabled;
+    return b && !b.disabled && !document.querySelector(".opening");
   }, { timeout: 90000 });
   await sleep(2500);
 }
@@ -92,6 +94,31 @@ async function tab(page, prefix) {
 /** Scroll the first element matching a selector by dy pixels, smoothly. */
 async function scrollIn(page, sel, dy) {
   await page.evaluate((q, d) => document.querySelector(q)?.scrollBy({ top: d, behavior: "smooth" }), sel, dy);
+}
+
+/** Open an agent's inspector by id (dev build's window.__open), or close it with null. */
+async function agent(page, id) {
+  if (id) await page.evaluate((a) => window.__open({ kind: "agent", id: a }), id);
+  else await page.keyboard.press("Escape");
+  await sleep(500);
+}
+
+/** Scroll the inspector smoothly until a section heading is at the top. */
+async function toHeading(page, text) {
+  await page.evaluate((t) => {
+    const h = [...document.querySelectorAll(".inspector h3")].find((x) => x.textContent.trim().startsWith(t));
+    h?.scrollIntoView({ block: "start", behavior: "smooth" });
+  }, text);
+}
+
+/** Open or fold a HUD card tab: clicking the open tab folds it. */
+async function openTab(page, prefix) {
+  await page.evaluate((t) => {
+    const b = [...document.querySelectorAll("button")].find((x) => x.textContent.trim().startsWith(t));
+    if (b && b.getAttribute("aria-selected") !== "true" && !b.classList.contains("on")) b.click();
+    else if (b && b.closest("[aria-expanded='false'], .folded")) b.click();
+  }, prefix);
+  await sleep(400);
 }
 
 /** Fold the top-left and top-right HUD cards (clicking the open tab folds its card). */
@@ -145,77 +172,152 @@ const PARTS = {
       await seekTo(page, "2026-12-12T19:44:40Z"); // "By the evening..."
     },
   },
-  // 3a. One case as a flow chart: found, quoted, mailed, answered, reviewed by a person (voice 03.mp3, 0-17.5 s).
-  "3a": {
-    seconds: 17.5,
-    voice: "03.mp3",
+  // 3. One case as a flow chart, walked left to right in step with the voice (03.mp3, +0.5 s lead-in):
+  //    found and quoted -> mailed and answered -> a person's draft review -> a decision -> where it stands now.
+  //    The cards are picked by kind and order on the case's own chart, never by id.
+  3: {
+    seconds: 44,
     url: "/?case=22", // a price-above-contract case the agents worked without a founder hint (D-063)
     ready: ".cv-flow .cf-card",
-    async start(page) {
-      await clickSel(page, ".cv-flow-tools button"); // ← Start
-    },
-    async during(page) {
-      await sleep(1500);
-      await clickSel(page, ".cf-card.alert"); // Problem found: the Picked step shows the quoted source
-      await sleep(4500);
-      await clickSel(page, ".cf-name.lane-supplier"); // only what involves the supplier: our mail, their reply
-      await sleep(4500);
-      await clickSel(page, ".cf-name.lane-supplier"); // all lanes again
-      await clickSel(page, ".cf-card.review"); // "nothing binding leaves without a person": a person's draft review
-    },
-  },
-  // 3b. Human in the loop, shown on the case and the right card (voice 03.mp3 from 17.5 s).
-  "3b": {
-    seconds: 26,
-    url: "/?case=22",
-    ready: ".cv-flow .cf-card",
-    async start(page) {
-      await clickSel(page, ".cf-card.review"); // a draft a person reviewed, with the case beside it
-    },
-    async during(page) {
-      await sleep(6500);
-      await clickSel(page, ".cf-card.decision"); // one question, a recommendation
-      await sleep(5500);
-      await tab(page, "Map");
+    async before(page) {
+      await page.waitForFunction(() => !document.querySelector(".opening"), { timeout: 30000 }); // the opening curtain is gone
+      await page.evaluate(() => {
+        // the first reviewed draft, the mail it belongs to, the reply after it, then the first decision after the reply
+        window.__pick = (name) => {
+          const cards = [...document.querySelectorAll(".cv-flow button.cf-card")];
+          const has = (c, ...k) => k.every((x) => c.classList.contains(x));
+          const r = cards.findIndex((c) => has(c, "review"));
+          const inn = cards.slice(r).find((c) => has(c, "mail", "in"));
+          const after = cards.slice(cards.indexOf(inn));
+          const ask = after.find((c) => has(c, "ask"));
+          return {
+            alert: cards.find((c) => has(c, "alert")),
+            out: cards.slice(0, r).reverse().find((c) => has(c, "mail", "out")),
+            review: cards[r],
+            in: inn,
+            stop: after.find((c) => has(c, "stop")), // a mail the checker stopped after the reply (falls back to none)
+            ask,
+            decision: cards.slice(cards.indexOf(ask)).find((c) => has(c, "decision")),
+          }[name];
+        };
+        // glide the chart so the named cards sit in the middle of its visible part (right of the lane names); [] = the newest end
+        window.__glide = (names, top, ms) => {
+          const sc = document.querySelector(".cv-flow .cf-chart");
+          const lanes = document.querySelector(".cv-flow .cf-name")?.getBoundingClientRect().width ?? 0;
+          const box = sc.getBoundingClientRect();
+          const els = names.map((n) => window.__pick(n));
+          const maxL = sc.scrollWidth - sc.clientWidth;
+          const maxT = sc.scrollHeight - sc.clientHeight;
+          let toL = maxL;
+          if (els.length) {
+            const mid = (Math.min(...els.map((e) => e.getBoundingClientRect().left)) + Math.max(...els.map((e) => e.getBoundingClientRect().right))) / 2;
+            toL = Math.max(0, Math.min(maxL, sc.scrollLeft + mid - box.left - (lanes + (sc.clientWidth - lanes) / 2)));
+          }
+          const toT = top === "bottom" ? maxT : top;
+          const l0 = sc.scrollLeft, t0 = sc.scrollTop, s0 = performance.now();
+          const ease = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
+          return new Promise((done) => {
+            const step = (now) => {
+              const k = ease(Math.min(1, (now - s0) / ms));
+              sc.scrollLeft = l0 + (toL - l0) * k;
+              sc.scrollTop = t0 + (toT - t0) * k;
+              if (k < 1) requestAnimationFrame(step);
+              else done();
+            };
+            requestAnimationFrame(step);
+          });
+        };
+        const sc = document.querySelector(".cv-flow .cf-chart");
+        sc.scrollLeft = 0; // begin at the start of the case, without a long rewind on film
+        sc.scrollTop = 0;
+      });
       await sleep(800);
-      await tab(page, "Learned from you"); // the rules taken from people's edits and replies
-      await sleep(6000);
-      await tab(page, "For you");
-      await sleep(400);
-      await clickSel(page, ".fy-rules-head").catch(() => {}); // what the team may do alone, and "stop asking me" scopes
     },
-  },
-  // 4. Learning: the rules, the jury, an agent's record (voice 04.mp3).
-  4: {
-    seconds: 55,
-    async start(page) {
-      await tab(page, "For you");
-      await tab(page, "Learned from you");
-    },
+    async start() {},
     async during(page) {
-      await sleep(6000);
-      await scrollIn(page, ".hud-card.right .hud-body, .hud-right .hud-body", 400);
-      await sleep(8000);
-      await tab(page, "Jury"); // judges, gauges, trusted vs in training
-      await sleep(14000);
-      await page.evaluate(() => [...document.querySelectorAll(".news-item button")].find((b) => /Vera|overseer/i.test(b.textContent))?.click() || document.querySelector(".news-item button")?.click());
-      await sleep(8000);
-      await scrollIn(page, ".inspector", 700);
-      await sleep(8000);
-      await scrollIn(page, ".inspector", 700);
+      const t0 = Date.now();
+      const at = (s) => sleep(Math.max(0, s * 1000 - (Date.now() - t0))); // seconds of film (voice + 0.5 s)
+      const glide = (names, top, ms) => page.evaluate((n, t, m) => window.__glide(n, t, m), names, top, ms);
+      const open = (name) => page.evaluate((n) => window.__pick(n).click(), name);
+      await at(1.2);
+      await open("alert"); // "Zoom into one case": the finding and its quoted source in the Picked step
+      await at(3.2);
+      await glide(["out"], "bottom", 3800); // "...writes to the supplier from Atem's own inbox"
+      await open("out"); // the mail as it was sent
+      await at(9.2);
+      await glide(["review", "in"], "bottom", 1400); // "...and chases until it has an answer"
+      await open("in"); // the supplier's reply; "Suppliers answered 84 percent..."
+      await at(15.1);
+      await open("review"); // "nothing binding leaves without a person": the draft and the person's review
+      await glide(["review"], "bottom", 1200);
+      await at(18);
+      await glide(["review", "in"], "bottom", 9500); // a slow drift forward while the voice explains the review
+      await at(28);
+      if (await page.evaluate(() => !!window.__pick("stop"))) {
+        await glide(["stop"], "bottom", 1500); // "...and the mail checker checks for it"
+        await open("stop");
+      }
+      await at(31.4);
+      await glide(["ask", "decision"], "bottom", 1600); // "Decisions come as one question with a recommendation"
+      await open("ask"); // the question, the options, the recommended one
+      await at(35.4);
+      await glide([], "bottom", 2200); // where the case stands now
+      await tab(page, "The case"); // "...stop asking me": the button "Stop asking me on this case"
+      await sleep(600);
+      await page.evaluate(() => [...document.querySelectorAll(".cv-side button")].find((b) => b.textContent.trim().startsWith("Stop asking me"))?.scrollIntoView({ block: "center", behavior: "smooth" }));
+      await at(39.6);
+      await glide([], 0, 3800); // "...ask any agent what it is doing": up to every lane of the case
     },
   },
-  // 6. What changed at Acme: the funnel, the scorecard, the vault (voice 06.mp3).
+  // 4. Learning, one thing at a time on the voice's sentences (04.mp3, +0.5 s).
+  4: {
+    seconds: 54.5,
+    voice: "04.mp3",
+    async before(page) {
+      await foldCards(page);
+    },
+    async start() {}, // 0-5 "While you watch, the agents keep working": the live world
+    async during(page) {
+      await sleep(5000);
+      await tab(page, "Learned from you"); // 5-13 "They learn the customer": rules from people's edits and replies
+      await sleep(4000);
+      await scrollIn(page, ".hud-card .hud-body, .hud .hud-body", 350);
+      await sleep(4000);
+      await tab(page, "Learned from you"); // fold
+      await agent(page, "owner-acme-sup-0011"); // 13-27 "They learn the suppliers": a case owner's knowledge
+      await sleep(1500);
+      await toHeading(page, "What it knows");
+      await sleep(12500);
+      await agent(page, null);
+      await tab(page, "Jury"); // 27.5-39 "how to run our own company. Judges check every mail..."
+      await sleep(11000);
+      await tab(page, "Jury"); // fold
+      await agent(page, "overseer"); // 39-55 "All of it lands in Langfuse ... the overseer reads it to manage the team"
+      await sleep(5500);
+      await toHeading(page, "How it got here");
+      await sleep(5000);
+      await toHeading(page, "Changes tried");
+    },
+  },
+  // 6. What changed at Acme (06.mp3, +0.5 s): 0-10.9 the quote card (added in post), 10.9-18.1 the scorecard,
+  // 18.1-end the vault (zoomed in post).
   6: {
     seconds: 27.5,
-    async start(page) {
-      await tab(page, "Now");
+    voice: "06.mp3",
+    async before(page) {
+      await foldCards(page);
     },
+    async start() {},
     async during(page) {
-      await sleep(9000);
-      await scrollIn(page, ".hud-card, .hud-body", 500);
-      await sleep(9000);
-      await scrollIn(page, ".hud-card, .hud-body", 500);
+      await sleep(10900);
+      await tab(page, "Now");
+      await sleep(600);
+      await page.evaluate(() => {
+        const b = document.querySelector(".hud-left .hud-body");
+        b?.scrollTo({ top: b.scrollHeight, behavior: "smooth" });
+      });
+      await sleep(6600);
+      await tab(page, "Now"); // fold: the vault is in view
     },
   },
   // Background for the text overlays of sections 5, 7 and 8: the live world, cards folded.
@@ -240,6 +342,14 @@ const PARTS = {
     args: [`--window-size=${W},${H}`, "--enable-gpu", "--use-angle=metal", "--ignore-gpu-blocklist", "--hide-scrollbars"],
   });
   const page = await browser.newPage();
+  // Current Chrome returns a Promise from scrollIntoView; an effect that returns it (CasesView's Picked step)
+  // crashes React on the next pick ("destroy is not a function") and blanks the page. Keep the old void return.
+  await page.evaluateOnNewDocument(() => {
+    const s = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (...a) {
+      s.apply(this, a);
+    };
+  });
   await page.goto(URL + (part.url || ""), { waitUntil: "networkidle2" });
   if (part.ready) {
     await page.waitForSelector(part.ready, { timeout: 90000 });

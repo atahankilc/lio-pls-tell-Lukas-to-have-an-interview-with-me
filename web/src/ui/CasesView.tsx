@@ -513,7 +513,9 @@ function CaseDetail({ caseId, state, onAgent }: { caseId: number; state: WorldSt
 /** The act picked in the chart, in full, under it. */
 function Picked({ n, onClose }: { n: FlowNode; onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => ref.current?.scrollIntoView({ block: "nearest", behavior: "smooth" }), [n.id]);
+  useEffect(() => {
+    ref.current?.scrollIntoView({ block: "nearest", behavior: "smooth" }); // newer Chrome returns a Promise; an effect must not
+  }, [n.id]);
   const m = n.kind === "mail_out" || n.kind === "mail_in" ? mailParts(n) : null;
   return (
     <div className="cv-picked" ref={ref}>
