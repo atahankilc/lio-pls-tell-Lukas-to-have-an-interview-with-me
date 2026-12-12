@@ -74,7 +74,7 @@ def render(sql: str, params: dict, today: date) -> str:
     values = {"today": f"DATE '{today.isoformat()}'"}
     for k, v in params.items():
         if not isinstance(v, (int, float)) or isinstance(v, bool):
-            raise ValueError(f"parameter {k} must be a number")
+            raise ValueError(f"parameter {k} must be a number")  # noqa: TRY004  (callers catch ValueError)
         values[k] = repr(float(v)) if isinstance(v, float) else str(int(v))
 
     def sub(m):
@@ -126,7 +126,7 @@ def _evidence(f: dict) -> list[dict]:
         part = part.strip()
         if not part:
             continue
-        m = re.match(r'^([^:]+?\.[a-z0-9]{2,5}): "(.*)"', part, re.S)
+        m = re.match(r'^([^:]+?\.[a-z0-9]{2,5}): "(.*)"', part, re.DOTALL)
         items.append({"source": m.group(1), "quote": m.group(2)[:500]} if m else {"source": part[:300], "quote": ""})
     items.append({"source": f"detector:{f['detector']}", "quote": f.get("summary") or ""})
     return items

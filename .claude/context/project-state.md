@@ -128,6 +128,7 @@ compares with the planned date (4 findings, was 21). Outcome funnel at that poin
 questions, 5 decision requests, 3 decided, 0 resolved. Next: new detectors for the 13 missed categories
 (subagent working on cancelled-but-received, receipt without order, stock below safety, incoterm, drawing
 revision, unclaimed late-delivery charges, contract expiry fix), then watch whether cases reach a resolution.
+Done as D-036: recall 0.60, money-weighted 0.64; 8 new cases opened. Next: watch the funnel.
 Caveat: case inputs show the case as it is now, not when it was written; mail inputs are cut at check time.
 
 Earlier notes (before the retrospective):

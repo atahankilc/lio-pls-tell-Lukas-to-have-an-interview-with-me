@@ -142,7 +142,7 @@ def _check(customer_id: str, e: dict, branches: list[tuple[dict, str]]) -> tuple
             try:
                 r = tables.execute(customer_id, q, fetch=True)[0]
                 raw, typed = raw + r[0], typed + r[1]
-            except Exception:  # noqa: BLE001
+            except Exception:  # noqa: BLE001, S112  (a branch that fails here was already reported)
                 continue
         rate = typed / raw if raw else 1.0
         checks["parse"][c["name"]] = round(rate, 3)

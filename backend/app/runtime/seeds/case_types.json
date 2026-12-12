@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "note": "Portable case types (foundations §3.3). No customer, supplier, person or part names. Every type also accepts the generic resolutions 'invalid' and 'duplicate'.",
   "types": [
     {
@@ -134,6 +134,32 @@
       "decider_roles": ["directive_owner"],
       "closing_evidence": "The deliverable the directive asks for, for example quotes from both sources or written supplier confirmations of a revision.",
       "ask_supplier_for": "What the directive needs from them: a quote, written capacity, confirmation of a drawing revision."
+    },
+    {
+      "key": "terms_mismatch",
+      "name": "Order and supplier documents disagree on terms",
+      "description": "A supplier's confirmation or delivery states delivery terms, a drawing revision or another specification that differs from what the order, the contract or the customer's released data says.",
+      "resolutions": [
+        {"code": "supplier_corrected", "label": "Supplier confirmed the ordered terms", "proof": "evidence"},
+        {"code": "order_amended", "label": "Order or master data amended to the supplier's terms", "proof": "decision"},
+        {"code": "accepted_as_is", "label": "Difference accepted", "proof": "decision"}
+      ],
+      "decider_roles": ["category_lead", "quality"],
+      "closing_evidence": "A corrected confirmation from the supplier, or the recorded decision and the amended order in the next data snapshot.",
+      "ask_supplier_for": "A corrected confirmation stating the ordered terms or revision, or the basis for theirs."
+    },
+    {
+      "key": "stock_shortage",
+      "name": "Stock will run below safety before supply arrives",
+      "description": "On-hand stock of a part is below its safety stock and open supply does not restore it in time.",
+      "resolutions": [
+        {"code": "expedited", "label": "Supply expedited", "proof": "either"},
+        {"code": "covered", "label": "Covered by stock or supply found later", "proof": "evidence"},
+        {"code": "accepted_risk", "label": "Shortage risk accepted", "proof": "decision"}
+      ],
+      "decider_roles": ["buyer"],
+      "closing_evidence": "A confirmed earlier delivery, or stock back above safety in the next data snapshot, or a recorded decision.",
+      "ask_supplier_for": "The earliest possible delivery date for the quantity needed."
     }
   ]
 }

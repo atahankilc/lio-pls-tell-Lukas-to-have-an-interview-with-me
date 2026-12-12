@@ -330,3 +330,16 @@ the checker on dev: same accuracy at ten times the cost, so the checker stays on
   (promised, else requested) and counts only the late lines: 4 findings instead of 21. Findings that vanished
   are noted on their cases; the owner decides (no closing by code).
 - Resend is on the Pro plan; provider quota guard raised (`MAIL_PROVIDER_DAILY_QUOTA=1500`).
+
+## D-036: Six more detectors, contract expiry fixed, two portable case types (Sat 12 Dec)
+Written by a subagent that never saw the answer key, from general procurement checks and the data's shape:
+cancelled_but_received, receipt_without_order, stock_below_safety, incoterm_mismatch (full Incoterms list, a
+confirmation rejecting the ordered term, contract in force), drawing_revision_mismatch (confirmed revision vs
+the released one from engineering changes), late_delivery_penalty_unclaimed (rate, unit and cap read from the
+clause). contract_expiring no longer trusts documents marked draft/redline/unsigned and prefers the term clause
+over price rows. New case types `terms_mismatch` and `stock_shortage` (registry version 2). Score against the
+key after the run: recall 0.30 → 0.60, money-weighted 0.26 → 0.64. Still missed: notices that were never sent,
+supplier status conflicts, stale trackers, lots failed but used, and two checks that exist but find nothing in
+this data (cancelled-but-received, stock below safety). Not chased by looking at the key.
+Known limits: incoterm and drawing amounts are the affected line values (the real cost is not in the data);
+"unclaimed" means no claim record exists, since the data holds none.
