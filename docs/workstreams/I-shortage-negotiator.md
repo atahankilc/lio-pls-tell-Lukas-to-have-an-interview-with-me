@@ -93,3 +93,38 @@ the clause. Missing: the arguments, a mandate, and the rounds.
   currency, no raw rows), what the mapping could not fill and why, the negotiation cases that got a
   mandate and how they ended, and anything that should become Sourcing Scout (alternative suppliers the
   brief found).
+
+## Status (Sat 12 Dec, end of the first I session)
+
+**Done, committed and live:**
+- Part 1 (7b162b7, e5b0b70): entities `product`, `production_plan`, `bom`, `inbound_shipment`
+  (entities.json v2) and detector `stockout_projection` (detectors.json v6). The finding states the
+  released plan's period, file and the stock at its end. A date past the plan is labelled a projection at
+  the standing weekly rate. `max_days_past_plan` = 14 (user's choice). Tests: `tests/detect/test_stockout.py`.
+- Part 2 (098fc40, f30d8e1, e60d647):
+  - `price_position` tool (`app/detect/negotiation.py`): reads the supplier by key or name, and several
+    parts or none (then the parts in the supplier's current price notices);
+  - `price_ceiling` on decision options and in `record_decision`;
+  - `offer` on send_email and reply_email;
+  - mandate hard check in the autonomy gate (`mandate_problem`) and Layer 0 `mandate_respected`;
+  - `negotiation_saving` score on close, plus `cases.negotiation_saving_per_year` in outcomes;
+  - negotiation rounds in `case_owner.md`.
+  - Tests: `tests/runtime/test_mandate.py`, `tests/runtime/test_negotiation.py`.
+
+**Live facts (patterns):**
+- 4 stockout findings in a copy of the workspace, two of them labelled beyond the plan.
+- Of 18 price notices, 4 are current (one supplier, 4 parts), and the tool fills a complete brief for them.
+- Over all 18, the tool finds a contract price for 16 and another supplier's price for 10.
+
+**Open:**
+1. Case amounts in older detectors are not credible (jury review relayed by W). The asks:
+   - value `confirmation_later_than_requested` / `unconfirmed_due_soon` at line-stop exposure (the
+     stockout valuation), not the whole order;
+   - give incoterm/drawing mismatches no amount or a flagged estimate;
+   - for `contract_expiring`, only the delta at risk;
+   - check price units in `price_above_reference`.
+
+   **This waits for the user's yes.** It changes the amounts on live cases.
+2. After Negotiator has run live: add `mandate_respected` and `negotiation_saving` per currency to the
+   Langfuse dashboards (see `docs/langfuse-views.md`).
+3. A `jury-reviewer` pass over Parts 1 and 2.

@@ -45,3 +45,11 @@ on production traces (the evals are run by our code, D-033).
 `docs/langfuse-views.md`: what exists in the project, where, and what each view answers. No code
 changes. Do not edit `.claude/context/`, do not commit. End with that file and a short report of anything
 the data could not show (missing metadata, names that do not group), which is input for the main session.
+
+## Status (Sat 12 Dec)
+
+Done: both dashboards and six code-check score configs exist; `docs/langfuse-views.md` is final.
+checker-v6 will not come, so the mail checker widget stays. Open: when Negotiator scores arrive
+(`mandate_respected`, `negotiation_saving` with metadata `currency`, `evaluator_version`), add a
+widget for each to the "Outcomes" dashboard (see I brief, Status).
+

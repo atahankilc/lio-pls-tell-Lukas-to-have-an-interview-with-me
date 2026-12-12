@@ -28,3 +28,52 @@ cases stand, not only who is moving.
 
 Paths: `web/` only. Do not change backend contracts; if an event lacks a field you need, write it down for
 the main session.
+
+## State and handoff (Sat 12 Dec)
+
+**Done and pushed** (`2073018`, `facbf8c`; `web/src` only):
+
+- **Jury room** (`places.ts` `buildJury`): a closed tray at the front left, with no door and no road. There
+  is one juror per active evaluator from `GET /api/evals/status`, which loads at boot (`director.loadJury`)
+  and is updated by `eval.calibrated`:
+  - judges: top hat, grey while in training, green once calibrated;
+  - code checks: glasses, gold, always trusted.
+
+  The room's label is the scoreboard (`World.syncScoreboard`).
+- **Stand-ins** (`World.standIns`): figures for parts of the company that are code, not agents. Their ids
+  start with `~`, so clicking one only makes it hop.
+  - **Auditor** in the data room: on `detector.ran` it stamps the run; a `case.opened` with
+    `by=detector:*` flies a card to the case's owner; findings that are gone fly back.
+  - **Mail desk** at `POST_DOOR`, outside the office's right door: `mail.checked` stamps the envelope green
+    or red; a red one goes back to its writer with the reasons in a bubble.
+- **Overseer**: `role=overseer` is drawn in the sky (`homeOf` in `state.ts`). `overseer.woke` and
+  `overseer.note` show as bubbles.
+- **Case hand-overs**: the reducer now reads `owner` on `case.updated`. Main has since made every
+  `case.updated` carry `owner`, and the hand-over animation only plays when the owner really changes.
+  The card flies between desks.
+- **Now panel**: Company plan (funnel from `GET /api/evals/outcomes`), Shortage radar, The jury.
+- **Shortage Radar (D-043)**: `shortages()` in `state.ts` lists open cases whose type reads as stock or
+  shortage and that have a `deadline_at`, counted in calendar days.
+  - The plant label shows "Line at risk · <part> short in N days"; it turns red at 7 days or less, and a
+    click opens the case story.
+  - A new shortage case stamps the plant and moves the camera there.
+  - The date is either the day the part runs out or the day it falls below safety stock, hence "short".
+
+**Open**:
+
+- Juror name tags overlap.
+- The overseer has no balcony mesh; it uses the sky slot's cloud.
+- Negotiator (D-043 part 2) is not visible in the world. There is no event carrying `offer` or
+  `price_ceiling`, and the saving appears only in outcomes. To show a mandate or a saving, ask main for
+  fields first.
+
+**Next**:
+
+- Show the Negotiator once fields exist: ceiling and offer on a price case, and the saving in the company
+  plan.
+- When the case valuation fix lands (exposure instead of order value; routed to H), check the HUD
+  "at stake" and the radar amounts.
+
+**Testing tip**: to play a fake event locally, import the director with the same `?t=` URL the app loaded
+it from (see `performance.getEntriesByType('resource')`), then call `director.play(event)`. A bare
+`/src/director.ts` import makes a second instance that the app does not see.
