@@ -139,7 +139,7 @@ def _evidence(f: dict) -> list[dict]:
             continue
         m = re.match(r'^([^:]+?\.[a-z0-9]{2,5}): "(.*)"', part, re.DOTALL)
         items.append({"source": m.group(1), "quote": m.group(2)[:500]} if m else {"source": part[:300], "quote": ""})
-    items.append({"source": f"detector:{f['detector']}", "quote": f.get("summary") or ""})
+    items.append({"source": f"detector:{f['detector']}", "quote": f.get("summary") or "", "amount": f.get("amount")})
     return items
 
 
@@ -229,11 +229,17 @@ async def run(customer_id: str, today: date | None = None) -> dict:
 
 
 def _update(case_id: int, f: dict) -> str:
-    """Refresh a known case when the amount changed; reopen a non-dismissed closed case only if the amount grew."""
+    """Refresh a known case when the amount changed; reopen a non-dismissed closed case only if the amount grew.
+
+    "Changed" and "grew" compare with what this detector last reported, not with the case's amount: an owner who
+    corrects the amount and closes must not be reopened by the same unchanged finding (D-045)."""
     from app.runtime import cases
     with session() as s:
         c = s.get(Case, case_id)
-        old = c.value_amount or 0
+        reported = [e.get("amount") for e in (c.evidence or [])
+                    if str(e.get("source", "")).startswith("detector:") and e.get("amount") is not None]
+        known = bool(reported)
+        old = reported[-1] if known else (c.value_amount or 0)
         amount = f.get("amount") or 0
         new_deadline = cases.parse_when(f.get("due_at")) if f.get("due_at") else None
         moved = new_deadline is not None and c.deadline_at != new_deadline and c.status not in ("resolved", "dropped")
@@ -249,14 +255,18 @@ def _update(case_id: int, f: dict) -> str:
         return "unchanged"
     with session() as s:
         c = s.get(Case, case_id)
+        entry = {"source": f"detector:{f['detector']}", "quote": f.get("summary") or "", "amount": amount,
+                 "at": now().isoformat()}
         if c.status in ("resolved", "dropped"):
+            if not known and c.status == "resolved":  # first run that records its amount: remember it, do not reopen
+                c.evidence = list(c.evidence or []) + [entry]
+                return "unchanged"
             if amount <= old or c.resolution == "duplicate":  # a duplicate lives on in the case it duplicates
                 return "unchanged"
             c.stage, c.resolution, c.closed_at = "detected", "", None
             c.next_action, c.next_action_at = "The detector found this again with a larger amount; review it", now()
         c.value_amount = amount
-        c.evidence = list(c.evidence or []) + [{"source": f"detector:{f['detector']}", "quote": f.get("summary") or "",
-                                                "at": now().isoformat()}]
+        c.evidence = list(c.evidence or []) + [entry]
         if GONE_NOTE in (c.wait_reason or ""):
             c.wait_reason = ""
         c.status = cases.derive_status(c.stage, c.waiting_on, c.resolution)

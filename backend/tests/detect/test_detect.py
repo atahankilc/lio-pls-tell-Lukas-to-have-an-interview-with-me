@@ -233,7 +233,8 @@ def test_a_closed_case_found_again_reopens_unless_it_was_a_duplicate(clean_db):
     with session() as s:
         s.add(Customer(id="t", name="T", workspace_path="/nowhere"))
         done = Case(customer_id="t", type="short_receipt", title="a", stage="closed", status="resolved",
-                    resolution="credited", value_amount=10.0, detector_key="k1")
+                    resolution="credited", value_amount=10.0, detector_key="k1",
+                    evidence=[{"source": "detector:d", "quote": "", "amount": 10.0}])
         dup = Case(customer_id="t", type="short_receipt", title="b", stage="closed", status="dropped",
                    resolution="duplicate", value_amount=10.0, detector_key="k2")
         s.add_all([done, dup])
@@ -245,6 +246,31 @@ def test_a_closed_case_found_again_reopens_unless_it_was_a_duplicate(clean_db):
     with session() as s:
         c = s.get(Case, ids[0])
         assert (c.stage, c.resolution, c.closed_at) == ("detected", "", None)
+
+
+def test_an_owner_corrected_amount_is_not_reopened_by_the_same_finding(clean_db):
+    """D-045: the owner corrected 28,350 to 14,280 and closed; the unchanged finding must not reopen it."""
+    from app.core.db import session
+    from app.core.models import Case, Customer
+    from app.detect import detectors
+    with session() as s:
+        s.add(Customer(id="t", name="T", workspace_path="/nowhere"))
+        known = Case(customer_id="t", type="price_above_contract", title="a", stage="closed", status="resolved",
+                     resolution="contract_price_enforced", value_amount=14280.0, detector_key="k1",
+                     evidence=[{"source": "detector:d", "quote": "", "amount": 28350.0}])
+        legacy = Case(customer_id="t", type="price_above_contract", title="b", stage="closed", status="resolved",
+                      resolution="contract_price_enforced", value_amount=14280.0, detector_key="k2",
+                      evidence=[{"source": "detector:d", "quote": ""}])  # closed before amounts were recorded
+        s.add_all([known, legacy])
+        s.flush()
+        ids = known.id, legacy.id
+    f = {"detector": "d", "amount": 28350.0, "summary": "same"}
+    assert detectors._update(ids[0], f) == "unchanged"
+    assert detectors._update(ids[1], f) == "unchanged"  # records the amount once, does not reopen
+    assert detectors._update(ids[1], f) == "unchanged"
+    assert detectors._update(ids[1], {**f, "amount": 40000.0}) == "updated"  # a real growth still reopens
+    with session() as s:
+        assert s.get(Case, ids[0]).stage == "closed" and s.get(Case, ids[1]).stage == "detected"
 
 
 def test_a_moved_deadline_is_stored_and_announced(clean_db):
