@@ -25,8 +25,19 @@ Generic checks a procurement team runs, where the customer's data supports them:
 5. Check why `cancelled_but_received` and `stock_below_safety` find nothing on the live data: correct
    result or a mapping gap? Report which.
 
-Inspect data read-only: from `backend/`,
-`DATABASE_URL=postgresql+psycopg://company:company@localhost:5433/company_v2 uv run python -c "from app.workspace import tables; print(tables.fetch_dicts('acme', 'SELECT ...'))"`.
+**Detectors read only `cv_*` views and `doc_*` tables** (architecture, "Detectors: a registry of
+checks"). A detector that names a customer's raw table breaks hard rule 2. Items 2 and 3 likely need
+data that has no canonical form yet (e.g. a supplier release or qualification status is not a column
+of the `supplier` entity; trackers and shipment lists have no entity). If an item needs that, do not
+write the detector: put in your report the proposed entity or column (name, type, help text, which
+kinds of source tables would map onto it) and the detector SQL you would write once it exists. The
+main session adds entities and re-runs the mapping.
+
+Inspect data on a **copy** of the customer's table database: `fetch_dicts` opens the file for writing
+(it re-creates macros) and would collide with the running API. Copy
+`data/workspace-db/acme.duckdb` into your scratchpad, then from `backend/`:
+`WORKSPACE_DB_DIR=<scratch dir> DATABASE_URL=postgresql+psycopg://company:company@localhost:5433/company_v2 uv run python -c "from app.workspace import tables; print(tables.fetch_dicts('acme', 'SELECT ...'))"`.
+(`DATABASE_URL` is only read, for mapping status. Re-copy if you need fresher data.)
 
 ## Paths you own
 
@@ -34,4 +45,5 @@ Inspect data read-only: from `backend/`,
 (synthetic fixtures only, invented names). Reuse case types; if one is missing, write the proposed type
 in your report instead of adding it. Never write to a database, never call port 8000, never seed
 `company_v2`, do not commit. Report per detector: findings on live data, amount per currency, what a
-typical finding is (no raw rows), what you skipped and why.
+typical finding is (no raw rows), what you skipped and why. Then, separately: proposed case
+types and proposed entities or columns, each with the detector it would enable.
