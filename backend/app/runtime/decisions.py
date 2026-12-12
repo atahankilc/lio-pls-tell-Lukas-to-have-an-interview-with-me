@@ -414,6 +414,7 @@ def emit_case(case_id: int, agent_id: str | None) -> None:
         payload = dict(case_id=c.id, status=c.status, stage=c.stage, summary=(c.summary or "")[:300],
                        next_action=c.next_action[:200], waiting_on=c.waiting_on,
                        next_action_at=c.next_action_at.isoformat() if c.next_action_at else None,
-                       stalled=c.idle_wakes >= cases.STALL_AFTER)
+                       stalled=c.idle_wakes >= cases.STALL_AFTER, owner=c.owner_agent_id,
+                       deadline_at=c.deadline_at.isoformat() if c.deadline_at else None)
         customer_id = c.customer_id
     events.emit("case.updated", agent_id=agent_id, customer_id=customer_id, **payload)

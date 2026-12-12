@@ -160,9 +160,10 @@ def _open(customer_id: str, owner: str, f: dict, run_id: str) -> int:
         s.add(c)
         s.flush()
         cid = c.id
+        deadline = c.deadline_at.isoformat() if c.deadline_at else None
     events.emit("case.opened", agent_id=owner, customer_id=customer_id, case_id=cid, case_type=f["case_type"],
                 title=str(f["title"])[:300], value_amount=f.get("amount"), value_currency=f.get("currency"), owner=owner,
-                by=f"detector:{f['detector']}", run_id=run_id)
+                by=f"detector:{f['detector']}", run_id=run_id, deadline_at=deadline)
     return cid
 
 
@@ -234,8 +235,20 @@ def _update(case_id: int, f: dict) -> str:
         c = s.get(Case, case_id)
         old = c.value_amount or 0
         amount = f.get("amount") or 0
-        if abs(amount - old) < 0.01 and GONE_NOTE not in (c.wait_reason or ""):
-            return "unchanged"
+        new_deadline = cases.parse_when(f.get("due_at")) if f.get("due_at") else None
+        moved = new_deadline is not None and c.deadline_at != new_deadline and c.status not in ("resolved", "dropped")
+        if moved:  # e.g. a stock-out day that moved with the plan or a shipment
+            c.deadline_at = new_deadline
+        owner = c.owner_agent_id
+        same = abs(amount - old) < 0.01 and GONE_NOTE not in (c.wait_reason or "")
+    if same:
+        if moved:
+            from app.runtime.decisions import emit_case
+            emit_case(case_id, owner)
+            return "updated"
+        return "unchanged"
+    with session() as s:
+        c = s.get(Case, case_id)
         if c.status in ("resolved", "dropped"):
             if amount <= old or c.resolution == "duplicate":  # a duplicate lives on in the case it duplicates
                 return "unchanged"
@@ -247,6 +260,10 @@ def _update(case_id: int, f: dict) -> str:
         if GONE_NOTE in (c.wait_reason or ""):
             c.wait_reason = ""
         c.status = cases.derive_status(c.stage, c.waiting_on, c.resolution)
+        owner = c.owner_agent_id
+    if moved:
+        from app.runtime.decisions import emit_case
+        emit_case(case_id, owner)
     return "updated"
 
 

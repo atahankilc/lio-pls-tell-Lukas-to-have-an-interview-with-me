@@ -245,3 +245,24 @@ def test_a_closed_case_found_again_reopens_unless_it_was_a_duplicate(clean_db):
     with session() as s:
         c = s.get(Case, ids[0])
         assert (c.stage, c.resolution, c.closed_at) == ("detected", "", None)
+
+
+def test_a_moved_deadline_is_stored_and_announced(clean_db):
+    from sqlalchemy import select
+
+    from app.core.db import session
+    from app.core.models import Case, Customer, Event
+    from app.detect import detectors
+    with session() as s:
+        s.add(Customer(id="t", name="T", workspace_path="/nowhere"))
+        c = Case(customer_id="t", type="stock_shortage", title="a", stage="detected", status="open",
+                 value_amount=10.0, detector_key="k1", owner_agent_id="lead-t")
+        s.add(c)
+        s.flush()
+        cid = c.id
+    assert detectors._update(cid, {"detector": "d", "amount": 10.0, "due_at": "2027-01-05"}) == "updated"
+    assert detectors._update(cid, {"detector": "d", "amount": 10.0, "due_at": "2027-01-05"}) == "unchanged"
+    with session() as s:
+        assert s.get(Case, cid).deadline_at.date().isoformat() == "2027-01-05"
+        e = s.scalars(select(Event).where(Event.type == "case.updated").order_by(Event.id.desc())).first()
+    assert e.payload["deadline_at"].startswith("2027-01-0") and e.payload["case_id"] == cid

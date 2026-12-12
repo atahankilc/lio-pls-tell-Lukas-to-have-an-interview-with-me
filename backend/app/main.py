@@ -156,6 +156,7 @@ def case_dict(c: Case) -> dict:
     return {"id": c.id, "customer_id": c.customer_id, "type": c.type, "title": c.title, "status": c.status,
             "owner_agent_id": c.owner_agent_id, "summary": c.summary, "subject": c.subject, "evidence": c.evidence,
             "value_amount": c.value_amount, "value_currency": c.value_currency,
+            "deadline_at": c.deadline_at.isoformat() if c.deadline_at else None,
             "created_at": c.created_at.isoformat(), "updated_at": c.updated_at.isoformat()}
 
 
