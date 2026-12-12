@@ -258,7 +258,9 @@ async def test_decision_request_goes_out_in_the_format_and_closes_by_mail(world)
     age_outbound()
     await call("send_email", ctx(agent), to=SUPPLIER, subject="Order 7 price", body="We reject 4.65; please correct to 4.20.",
                to_name="Sam Supplier", party_kind="supplier", party_key="S-1", intent="commitment", case_id=cid)
-    await call("close_case", ctx(agent), case_id=cid, resolution="partial", summary="Rejected as decided.")
+    with pytest.raises(ToolError, match="evidence"):  # D-047: a partial correction is the supplier's to show
+        await call("close_case", ctx(agent), case_id=cid, resolution="partial", summary="Rejected as decided.")
+    await call("close_case", ctx(agent), case_id=cid, resolution="contract_price_enforced", summary="Rejected as decided.")
     assert case(cid).closing_proof["option"] == "A"
 
 

@@ -434,3 +434,32 @@ decision-request follow-up use the same cap. The case card flags a decided reque
 resolution and tells the owner to close on the evidence or ask again with outcome options. The overseer's
 periodic review runs every hour (`OVERSEER_REVIEW_HOURS=1`, was 6). On the restart (16:33 CET) the 42 open cases
 scheduled more than 30 minutes ahead were brought forward to now (one-off, by hand).
+
+## D-046: A case is shown as a flow in lanes, not a replayed story (Sat 12 Dec; user)
+User: cases and mails live in separate places, so nobody can follow who did what with whom and why, and
+"follow this case" explains nothing. Opening a case now shows one sheet: on top where it stands (outcome and
+proof, or what it waits for, next action and open items), what it affects and how it started; below, a chart
+where time runs left to right and each of our agents has its own row (the data side, the checks, the
+customer's people and the suppliers one row each), with a line from every act to whoever it reached. Each
+kind has its own card (a mail is an envelope, a decision request shows its options, a decision the letter
+chosen, a stopped mail a stamp); the sheet scales up on wide screens. The user rejected the first, vertical
+version ("hala hiçbir şey anlamıyorum"): too small, kinds not distinguishable. It includes what the old story left out: detector findings, the Document
+Controller's files, workers, every mail the mail desk or the checker judge stopped (with reasons), passed
+checks on each mail, decision options and the recommendation against the choice. Each node opens a drawer
+with the full text and each turn's own summary as the "why". Backend `GET /api/runtime/cases/{id}/flow`
+(`app/runtime/caseflow.py`); frontend `web/src/ui/CaseFlow.tsx`. The old StoryView (3D path replay) is
+removed; the timeline endpoint stays.
+
+## D-047: Outcomes the supplier must deliver close only on the supplier's evidence (Sat 12 Dec)
+After D-045 the owners closed 8 late-order cases as `expedited` seconds after mailing the supplier "please
+expedite", on the decision alone (proof `either`); both suppliers who answered refused ("we will not make any new
+freight arrangements", date unchanged). Asking is not an outcome. Case types v4: resolutions the supplier must carry
+out or accept (`expedited` in both types, `split`, `negotiated`, `renewed`, `renewed_with_changes`,
+`short_extension`, `partial`, `sorted_at_supplier_cost`) need evidence (an inbound mail of the case, a file or a
+row); our own position enforced (`rejected_contract_held`, `returned`, `scrapped_and_claimed`, `claimed`) needs
+decision and notice, like `contract_price_enforced`. Data fix on the live company: the 8 cases were reopened as
+awaiting the supplier; 3 earlier closes (#4, #14, #64) had their notice sent after the decision and stay closed
+with the notice id added to their proof.
+Same session: the detector no longer reopens a case the owner closed with a corrected amount (it compares with its
+own last reported amount; #57 had been reopened four times), and the overseer clock no longer counts unread
+reports as pending wakes (it had stopped waking).

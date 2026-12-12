@@ -1,16 +1,16 @@
 {
-  "version": 3,
-  "note": "Portable case types (foundations §3.3). No customer, supplier, person or part names. Every type also accepts the generic resolutions 'invalid' and 'duplicate'. Proof 'decision_and_notice' (D-039): our position, enforced without the supplier's agreement; it needs the decider's recorded choice and our notice to the supplier sent after it.",
+  "version": 4,
+  "note": "Portable case types (foundations §3.3). No customer, supplier, person or part names. Every type also accepts the generic resolutions 'invalid' and 'duplicate'. Proof 'decision_and_notice' (D-039): our position, enforced without the supplier's agreement; it needs the decider's recorded choice and our notice to the supplier sent after it. v4 (D-047): an outcome the supplier must carry out or accept (expedited, split, negotiated, renewed, partly corrected, sorted at their cost) closes only on their evidence; our own position enforced (held, returned, scrapped and claimed, claimed) needs decision and notice.",
   "types": [
     {
       "key": "contract_renewal",
       "name": "Contract renewal due",
       "description": "A framework or supply contract ends or reaches its notice date soon, and nobody has decided what happens next.",
       "resolutions": [
-        {"code": "renewed", "label": "Renewed on the same terms", "proof": "either"},
-        {"code": "renewed_with_changes", "label": "Renewed with changed terms", "proof": "either"},
+        {"code": "renewed", "label": "Renewed on the same terms", "proof": "evidence"},
+        {"code": "renewed_with_changes", "label": "Renewed with changed terms", "proof": "evidence"},
         {"code": "lapse_and_rebid", "label": "Let it lapse and re-bid", "proof": "decision"},
-        {"code": "short_extension", "label": "Short extension while deciding", "proof": "either"}
+        {"code": "short_extension", "label": "Short extension while deciding", "proof": "evidence"}
       ],
       "decider_roles": ["head_of_procurement"],
       "closing_evidence": "An amendment with a new end date in the supplier's documents, or a recorded decision with an owner and a date.",
@@ -24,7 +24,7 @@
         {"code": "corrected", "label": "Supplier corrected the price or issued a credit", "proof": "evidence"},
         {"code": "accepted_and_amended", "label": "Price accepted and contract amended", "proof": "decision"},
         {"code": "accepted_once", "label": "Accepted for this order only", "proof": "decision"},
-        {"code": "partial", "label": "Partly corrected", "proof": "either"},
+        {"code": "partial", "label": "Partly corrected", "proof": "evidence"},
         {"code": "contract_price_enforced", "label": "Contract price enforced: supplier told the order is paid at the contract price", "proof": "decision_and_notice"}
       ],
       "decider_roles": ["category_lead", "head_of_procurement"],
@@ -36,8 +36,8 @@
       "name": "Supplier price-increase notice",
       "description": "A supplier announces higher prices or surcharges, usually with a deadline for objection.",
       "resolutions": [
-        {"code": "rejected_contract_held", "label": "Rejected, contract price held", "proof": "either"},
-        {"code": "negotiated", "label": "Negotiated to an approved figure", "proof": "either"},
+        {"code": "rejected_contract_held", "label": "Rejected, contract price held", "proof": "decision_and_notice"},
+        {"code": "negotiated", "label": "Negotiated to an approved figure", "proof": "evidence"},
         {"code": "accepted_per_clause", "label": "Accepted as the contract allows", "proof": "decision"}
       ],
       "decider_roles": ["category_lead", "head_of_procurement"],
@@ -62,10 +62,10 @@
       "name": "Failed incoming lot in usable stock",
       "description": "An incoming inspection failed a lot, but the lot is still usable or used in stock.",
       "resolutions": [
-        {"code": "returned", "label": "Returned to the supplier", "proof": "either"},
-        {"code": "sorted_at_supplier_cost", "label": "Sorted or reworked at the supplier's cost", "proof": "either"},
+        {"code": "returned", "label": "Returned to the supplier", "proof": "decision_and_notice"},
+        {"code": "sorted_at_supplier_cost", "label": "Sorted or reworked at the supplier's cost", "proof": "evidence"},
         {"code": "concession", "label": "Used under a concession", "proof": "decision"},
-        {"code": "scrapped_and_claimed", "label": "Scrapped and claimed", "proof": "either"}
+        {"code": "scrapped_and_claimed", "label": "Scrapped and claimed", "proof": "decision_and_notice"}
       ],
       "decider_roles": ["quality"],
       "closing_evidence": "The lot is blocked or returned (or a concession is on file), and the supplier acknowledged with a containment date.",
@@ -104,8 +104,8 @@
       "resolutions": [
         {"code": "confirmed", "label": "Confirmed with a date that covers the need", "proof": "evidence"},
         {"code": "rescheduled", "label": "Need rescheduled to the confirmed date", "proof": "decision"},
-        {"code": "expedited", "label": "Expedited", "proof": "either"},
-        {"code": "split", "label": "Split delivery", "proof": "either"},
+        {"code": "expedited", "label": "Expedited", "proof": "evidence"},
+        {"code": "split", "label": "Split delivery", "proof": "evidence"},
         {"code": "resourced", "label": "Moved to another source", "proof": "decision"}
       ],
       "decider_roles": ["buyer"],
@@ -117,7 +117,7 @@
       "name": "Late-delivery penalty",
       "description": "A contract gives a penalty or rebate for late delivery and a delivery was late.",
       "resolutions": [
-        {"code": "claimed", "label": "Claimed and acknowledged", "proof": "either"},
+        {"code": "claimed", "label": "Claimed and acknowledged", "proof": "decision_and_notice"},
         {"code": "waived", "label": "Waived with a reason", "proof": "decision"}
       ],
       "decider_roles": ["buyer", "category_lead"],
@@ -155,7 +155,7 @@
       "name": "Stock will run below safety before supply arrives",
       "description": "On-hand stock of a part is below its safety stock and open supply does not restore it in time.",
       "resolutions": [
-        {"code": "expedited", "label": "Supply expedited", "proof": "either"},
+        {"code": "expedited", "label": "Supply expedited", "proof": "evidence"},
         {"code": "covered", "label": "Covered by stock or supply found later", "proof": "evidence"},
         {"code": "accepted_risk", "label": "Shortage risk accepted", "proof": "decision"}
       ],

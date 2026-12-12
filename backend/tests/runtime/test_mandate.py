@@ -130,7 +130,17 @@ async def test_closing_a_price_case_stores_the_saving(world, passing_checker, mo
         return {"amount": 1500.0, "currency": "EUR", "basis": "(2.4 - 2.25) x 10000 units a year", "source": "n.pdf",
                 "evaluator_version": 1}
     monkeypatch.setattr(negotiation, "saving", fake_saving)
-    await call("close_case", ctx(agent), case_id=cid, resolution="negotiated", summary="Agreed at 2.25.")
+    with pytest.raises(ToolError, match="evidence"):  # D-047: our decision alone is no agreement
+        await call("close_case", ctx(agent), case_id=cid, resolution="negotiated", summary="Agreed at 2.25.")
+    await _offer(agent, cid, OFFER)
+    sent = fake.sent[-1]
+    fake.deliver(SUPPLIER, "Re: " + sent["subject"], "Agreed, 2.25 EUR from January.", thread_id=sent["thread_id"],
+                 from_name="Sam")
+    await service.poll_once()
+    with session() as s:
+        agreed = s.scalars(select(MailMessage).where(MailMessage.direction == "in").order_by(MailMessage.id.desc())).first()
+    await call("close_case", ctx(agent), case_id=cid, resolution="negotiated", summary="Agreed at 2.25.",
+               evidence=[{"kind": "mail", "ref": str(agreed.id), "quote": "Agreed, 2.25 EUR"}])
     assert seen == {"supplier": "S-1", "part": "PART-A", "resolution": "negotiated", "agreed": 2.25}  # the mandate
     assert case(cid).closing_proof["saving"]["amount"] == 1500.0
     assert outcomes.report()["cases"]["negotiation_saving_per_year"] == {"EUR": 1500.0}
