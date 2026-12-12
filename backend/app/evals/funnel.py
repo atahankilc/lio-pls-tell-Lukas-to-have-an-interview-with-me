@@ -17,6 +17,8 @@ from app.core.models import Approval, Case
 from app.evals.models import OutcomeSnapshot
 
 NOT_REAL = ("invalid", "duplicate")
+# Bump when a step's definition changes: outcome_share_* scores carry it, so views never pool definitions (D-033).
+FUNNEL_VERSION = 1
 STEPS = ("detected", "owned", "first_question", "decision_requested", "decided", "resolved")
 
 
@@ -91,7 +93,9 @@ def snapshot(customer_id: str, day: str | None = None) -> dict:
             tid = getattr(obs, "trace_id", None)
         n = max(data["cases"], 1)
         for k in STEPS[1:]:
-            tracing.score(tid, f"outcome_share_{k}", round(data["reached"][k] / n, 3), f"{data['reached'][k]} of {n} cases")
+            tracing.score(tid, f"outcome_share_{k}", round(data["reached"][k] / n, 3), f"{data['reached'][k]} of {n} cases",
+                          metadata={"evaluator": "outcome_funnel", "evaluator_version": FUNNEL_VERSION,
+                                    "customer_id": customer_id, "day": day, "cases": data["cases"]})
         tracing.flush()
     except Exception as e:  # noqa: BLE001  the snapshot in the database is what counts
         logging.getLogger(__name__).warning("outcome snapshot not sent to Langfuse: %s", e)

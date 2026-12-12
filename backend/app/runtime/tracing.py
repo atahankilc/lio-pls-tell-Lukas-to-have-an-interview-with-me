@@ -317,13 +317,17 @@ def generation(
         yield handle
 
 
-def score(trace_id: str | None, name: str, value: float | str, comment: str | None = None) -> None:
-    """Attach a score to a trace. Numeric or categorical (string) value."""
+def score(trace_id: str | None, name: str, value: float | str, comment: str | None = None, *,
+          metadata: dict | None = None) -> None:
+    """Attach a score to a trace. Numeric or categorical (string) value.
+
+    `metadata` should carry `evaluator_version` (D-033): the score name stays the same across versions, so the
+    version is what lets Langfuse views group by it instead of pooling versions."""
     lf = client()
     if lf is None or not trace_id:
         return
     try:
-        lf.create_score(trace_id=trace_id, name=name, value=value, comment=comment)
+        lf.create_score(trace_id=trace_id, name=name, value=value, comment=comment, metadata=metadata)
     except Exception:
         log.exception("Langfuse score %r could not be recorded", name)
 

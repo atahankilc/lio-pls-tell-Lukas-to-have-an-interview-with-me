@@ -478,7 +478,7 @@ rubric, one version, so one calibration (`email_quality` is retired into it).
      the developer review; the outside world, not an agent, checks the judges.
   Plus invariance probes: a bad item rewritten more politely by a model keeps the label "bad",
   and the judge must not flip.
-- Stored as Langfuse datasets `gold/<judge>` with a fixed split by item hash: `dev` (for
+- Stored as Langfuse datasets `gold-<judge>` with a fixed split by item hash: `dev` (for
   tuning the rubric) and `heldout` (run once per frozen judge version).
 - **Calibration** (`app/evals/calibration.py`): run a judge version on `heldout`, record
   true-positive rate (bad items failed) and true-negative rate (good items passed), with

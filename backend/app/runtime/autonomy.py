@@ -72,7 +72,10 @@ def _record(**kw) -> None:
         tid = tracing.current_trace_id()
         if tid and kw["stage"] == "checker":
             tracing.score(tid, "mail_check", 1.0 if kw["verdict"] == "pass" else 0.0,
-                          f"{kw.get('checker_version')} {kw['intent']}: {kw.get('reasons', '')[:400]}")
+                          f"{kw.get('checker_version')} {kw['intent']}: {kw.get('reasons', '')[:400]}",
+                          metadata={"evaluator": "mail_check", "evaluator_version": kw.get("checker_version", ""),
+                                    "checker_version": kw.get("checker_version", ""), "intent": kw["intent"],
+                                    "tier": kw["tier"], "party": kw.get("party_kind"), "agent_id": kw.get("agent_id")})
     except Exception:
         log.debug("could not score mail check", exc_info=True)
 

@@ -595,6 +595,17 @@ async def test_tracing_is_a_noop_without_keys(monkeypatch):
         raise ValueError("tool failed")
 
 
+def test_score_passes_metadata_through(monkeypatch):
+    """Version-aware scores (D-033): the evaluator version reaches Langfuse as score metadata."""
+    sent = []
+    fake = SimpleNamespace(create_score=lambda **kw: sent.append(kw))
+    monkeypatch.setattr(tracing, "client", lambda: fake)
+    tracing.score("t1", "mail_check", 1.0, "ok", metadata={"evaluator_version": "checker-v5"})
+    tracing.score("t2", "quality", 0.0)
+    assert sent[0]["metadata"] == {"evaluator_version": "checker-v5"} and sent[0]["trace_id"] == "t1"
+    assert sent[1]["metadata"] is None
+
+
 @pytest.fixture
 def langfuse_spans():
     """A real Langfuse client that exports to memory instead of the network."""
