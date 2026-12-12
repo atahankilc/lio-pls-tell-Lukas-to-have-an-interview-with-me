@@ -1,4 +1,4 @@
-/* The case flow: one paper sheet over the desk. Time runs left to right, one row per actor.
+/* The case flow: a wide panel next to the dock; the world keeps a strip on the right. Time runs left to right, one row per actor.
    Each kind of act has its own card so it reads at a glance: mail is an envelope, a decision
    request lists its options, a decision shows the letter chosen, a stopped mail is a stamp. */
 
@@ -11,9 +11,11 @@
   --decide: #6a3fa0;
   --drawer: 480px;
   position: fixed;
-  inset: 0;
-  z-index: 10000; /* above the world's floating tags */
-  background: rgba(8, 18, 15, 0.6);
+  top: 0;
+  bottom: 0;
+  left: var(--dock-w, 84px);
+  width: var(--story-w, calc(100vw - 400px));
+  z-index: 15;
   font-size: 15px;
 }
 
@@ -25,19 +27,17 @@
 
 .cf-sheet {
   position: absolute;
-  inset: 12px;
+  inset: 0;
   display: flex;
   flex-direction: column;
   background: var(--paper);
-  border-radius: 4px;
-  box-shadow: var(--label-shadow);
+  box-shadow: var(--panel-shadow);
+  animation: slide-in 0.42s var(--ease);
   overflow: hidden;
   transition: right 0.25s var(--ease);
 }
 
-.caseflow.with-drawer .cf-sheet {
-  right: calc(var(--drawer) + 22px);
-}
+/* the detail of one card slides over the right of the sheet */
 
 /* ---------- header ---------- */
 
@@ -46,7 +46,7 @@
   align-items: center;
   gap: 18px;
   padding: 12px 20px;
-  border-bottom: 2px solid var(--ink);
+  border-bottom: 1px solid var(--line);
 }
 
 .cf-head {
@@ -72,13 +72,12 @@
 
 .cf-stamp {
   flex: none;
-  padding: 8px 12px;
-  border: 3px solid currentColor;
-  border-radius: 3px;
-  font: 800 16px/1 var(--cond);
-  letter-spacing: 0.1em;
+  padding: 8px 14px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, currentColor 11%, transparent);
+  font: 800 14px/1 var(--cond);
+  letter-spacing: 0.09em;
   text-transform: uppercase;
-  transform: rotate(-2deg);
 }
 
 .cf-stamp.st-open { color: var(--signal-ink); }
@@ -104,14 +103,13 @@
 .cf-brief {
   display: flex;
   gap: 24px;
-  padding: 10px 20px 10px 16px;
-  border-left: 6px solid var(--signal);
-  background: #fbf8ef;
-  border-bottom: 1px solid var(--paper-3);
+  padding: 12px 20px;
+  background: #fff6f2;
+  border-bottom: 1px solid var(--line);
 }
 
 .cf-brief.closed {
-  border-left-color: var(--good);
+  background: #f1f8f3;
 }
 
 .cf-brief-main {
@@ -181,7 +179,7 @@
 }
 
 .cf-subject b {
-  font: 700 11.5px/1 var(--cond);
+  font: 700 12px/1 var(--cond);
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--ink-3);
@@ -230,10 +228,9 @@
 
 .cf-open button {
   padding: 5px 10px;
-  background: #fff;
-  border: 1px solid var(--paper-3);
-  border-left: 4px solid var(--signal);
-  border-radius: 2px;
+  background: #fff0ea;
+  border: 0;
+  border-radius: 999px;
   font-size: 14px;
   font-weight: 600;
   color: var(--ink);
@@ -327,7 +324,7 @@
   align-items: flex-end;
   padding: 10px 14px;
   background: var(--paper);
-  border-bottom: 2px solid var(--ink);
+  border-bottom: 1px solid var(--line);
   font: 700 12px/1 var(--cond);
   letter-spacing: 0.1em;
   text-transform: uppercase;
@@ -344,7 +341,7 @@
   gap: 2px;
   padding: 10px 14px 8px;
   background: var(--paper);
-  border-bottom: 2px solid var(--ink);
+  border-bottom: 1px solid var(--line);
 }
 
 .cf-when b {
@@ -359,7 +356,7 @@
 }
 
 .cf-when.newday {
-  border-left: 2px solid var(--ink);
+  border-left: 1px solid var(--line);
 }
 
 .cf-gapcol {
@@ -694,7 +691,7 @@
 .ask-opts span.rec::after {
   content: "★";
   margin-left: 2px;
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .ask-opts em {
@@ -774,8 +771,7 @@
 
 /* work: a page from a notebook */
 .cf-card.work {
-  background: #fffdf7 repeating-linear-gradient(transparent 0 21px, #e6eaf3 21px 22px);
-  border-left: 4px solid var(--l-team);
+  background: #fff;
 }
 
 .cf-card.work .cf-badge { color: var(--l-team); }
@@ -846,15 +842,15 @@
 
 .cf-drawer {
   position: absolute;
-  top: 12px;
-  right: 12px;
-  bottom: 12px;
-  width: var(--drawer);
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(var(--drawer), 60%);
   overflow: auto;
   padding: 18px 22px 28px;
   background: var(--paper);
-  border-radius: 4px;
-  box-shadow: var(--label-shadow);
+  box-shadow: -1px 0 0 var(--line), -18px 0 40px -24px rgba(28, 27, 24, 0.4);
+  animation: slide-in-r 0.35s var(--ease);
 }
 
 .cf-x {
@@ -979,8 +975,8 @@
 .cf-evidence blockquote {
   margin: 0 0 3px;
   padding: 9px 11px;
-  background: #fff;
-  border-left: 3px solid var(--kraft);
+  background: var(--paper-2);
+  border-radius: 8px;
   white-space: pre-wrap;
   font-size: 14px;
 }
@@ -995,5 +991,12 @@
   .cf-card,
   .cf-cell {
     transition: none;
+  }
+}
+
+@keyframes slide-in-r {
+  from {
+    opacity: 0;
+    translate: 24px 0;
   }
 }

@@ -1992,7 +1992,7 @@ export class World {
     cam.clearViewOffset();
     cam.aspect = this.size.w / this.size.h;
     cam.updateProjectionMatrix();
-    const free = clamp((this.size.w - this.insetTo) / this.size.w, 0.4, 1);
+    const free = clamp((this.size.w - this.insetTo) / this.size.w, 0.2, 1);
     const fits = (d: number) => {
       cam.position.copy(target).addScaledVector(this.camDir, d);
       cam.lookAt(target);
@@ -2244,7 +2244,8 @@ export class World {
     const inset = this.inset.step(this.insetTo, real);
     if (Math.abs(inset - this.lastInset) > 0.5) {
       this.lastInset = inset;
-      if (inset > 1) this.camera.setViewOffset(this.size.w, this.size.h, inset / 2, 0, this.size.w, this.size.h);
+      // the HUD covers the left edge (dock and panels): move the picture right by half of it
+      if (inset > 1) this.camera.setViewOffset(this.size.w, this.size.h, -inset / 2, 0, this.size.w, this.size.h);
       else this.camera.clearViewOffset();
     }
     if (this.auto) {

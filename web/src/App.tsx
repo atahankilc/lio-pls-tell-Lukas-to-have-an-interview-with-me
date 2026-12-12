@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { API_URL, api } from "./api";
 import { SPEEDS, director, type Snapshot } from "./director";
 import { World, type WorldTarget } from "./scene/World";
@@ -8,12 +8,17 @@ import { Inspector } from "./ui/Inspector";
 import { JuryPanel } from "./ui/JuryPanel";
 import { CasesPanel, MailPanel, NowPanel, type PanelState } from "./ui/Panels";
 import { CaseFlowView } from "./ui/CaseFlow";
-import { NeedsYouOverlay, NeedsYouPanel, useNeedsYou } from "./ui/YourTurn";
+import { NeedsYouPanel, useNeedsYou } from "./ui/YourTurn";
 import "./ui/caseflow.css";
 import { Narrator } from "./ui/Narrator";
 import { clock, usd } from "./ui/describe";
 
-const PANEL_W = 400;
+/* The HUD lives on the left: a dock along the edge, panels open next to it at full height, and the world
+   slides right to keep everything in view. */
+const DOCK_W = 84;
+const PANEL_W = 440;
+/** The case story opens wide; the world keeps a strip on the right. */
+const storyWidth = (w: number) => Math.max(PANEL_W, w - DOCK_W - Math.min(760, Math.max(300, w * 0.26)));
 
 export function App() {
   const snap = useSyncExternalStore(director.subscribe, director.getSnapshot);
@@ -38,8 +43,16 @@ export function App() {
   const beatRef = useRef<((i: number) => void) | null>(null);
   const openRef = useRef(openTarget);
   openRef.current = openTarget;
-  const panelOpen = useRef(panel !== null);
-  panelOpen.current = panel !== null;
+  const [vw, setVw] = useState(() => window.innerWidth);
+  useEffect(() => {
+    const on = () => setVw(window.innerWidth);
+    window.addEventListener("resize", on);
+    return () => window.removeEventListener("resize", on);
+  }, []);
+  const storyW = storyWidth(vw);
+  const inset = DOCK_W + (panel ? (panel.kind === "story" ? storyW : PANEL_W) : 0);
+  const insetRef = useRef(inset);
+  insetRef.current = inset;
 
   useEffect(() => {
     let w: World | null = null;
@@ -51,7 +64,7 @@ export function App() {
       if (dead || !host.current) return;
       w = new World(host.current, { onSelect: setSelected, onAuto: setAuto, onOpen: (t) => openRef.current(t), onBeat: (i) => beatRef.current?.(i) });
       world.current = w;
-      w.setInset(panelOpen.current ? PANEL_W : 0); // the Now panel is open from the start
+      w.setInset(insetRef.current); // the Now panel is open from the start
       director.attach(w);
       director.start();
       // the people we know at the customer and its suppliers: who they are, who is away
@@ -73,8 +86,8 @@ export function App() {
   const agent = selected ? snap.state.agents[selected] : undefined;
   useEffect(() => {
     world.current?.setSelected(selected);
-    world.current?.setInset(panel ? PANEL_W : 0);
-  }, [selected, panel !== null, agent === undefined]);
+    world.current?.setInset(inset);
+  }, [selected, inset, agent === undefined]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -89,16 +102,14 @@ export function App() {
   const needsYou = useNeedsYou();
 
   return (
-    <div className={`app${panel ? " with-panel" : ""}`}>
+    <div className={`app${panel ? " with-panel" : ""}`} style={{ "--inset": `${inset}px`, "--dock-w": `${DOCK_W}px`, "--panel-w": `${PANEL_W}px`, "--story-w": `${storyW}px` } as CSSProperties}>
       <div className="world" ref={host} />
-      <div className="topleft">
-        <Waybill s={snap.state} />
-        {live && <NeedsYouOverlay data={needsYou} onOpen={setPanel} />}
-      </div>
+      <Waybill s={snap.state} />
       {log && <Feed s={snap.state} onPick={setSelected} />}
       {panel?.kind === "story" && <CaseFlowView key={panel.caseId} caseId={panel.caseId} state={snap.state} onOpen={setPanel} onClose={close} />}
       {snap.ready && panel?.kind !== "story" && <Narrator state={snap.state} onOpen={openTarget} log={log} onLog={() => setLog((v) => !v)} />}
-      <Controls snap={snap} auto={auto} panel={panel} onPanel={setPanel} onRecenter={() => world.current?.recenter()} waiting={needsYou?.total ?? 0} />
+      <Dock snap={snap} auto={auto} panel={panel} onPanel={setPanel} onRecenter={() => world.current?.recenter()} waiting={needsYou?.total ?? 0} />
+      {snap.replay && <ReplayBar snap={snap} />}
       <Quiet snap={snap} />
       <Opening ready={snap.settled} lost={snap.link === "lost"} />
       {panel?.kind === "agent" && <Inspector key={panel.id} id={panel.id} state={snap.state} live={live} onClose={close} onOpen={setPanel} />}
@@ -111,7 +122,7 @@ export function App() {
   );
 }
 
-/* The waybill: what the company is, in four fields. */
+/* The company in four figures, top right. */
 /** Where the money went: agents, intake, detection, workers, mail checks, evals. */
 function spendBreakdown(s: WorldState): string {
   const k = s.spentByKind;
@@ -128,7 +139,7 @@ function Waybill({ s }: { s: WorldState }) {
   const stake = atStake(s);
   const { spent, limit } = spend(s);
   return (
-    <section className="label waybill" aria-label="Company summary">
+    <section className="waybill" aria-label="Company summary">
       <dl>
         <div className="field">
           <dt>Agents</dt>
@@ -157,7 +168,6 @@ function Waybill({ s }: { s: WorldState }) {
           </dd>
         </div>
       </dl>
-      <div className="bars" aria-hidden="true" />
     </section>
   );
 }
@@ -192,120 +202,122 @@ function Feed({ s, onPick }: { s: WorldState; onPick: (id: string) => void }) {
   );
 }
 
-function Controls({ snap, auto, panel, onPanel, onRecenter, waiting }: { snap: Snapshot; auto: boolean; panel: PanelState | null; onPanel: (p: PanelState | null) => void; onRecenter: () => void; waiting: number }) {
+function Dock({ snap, auto, panel, onPanel, onRecenter, waiting }: { snap: Snapshot; auto: boolean; panel: PanelState | null; onPanel: (p: PanelState | null) => void; onRecenter: () => void; waiting: number }) {
   const r = snap.replay;
   const running = snap.state.running;
   const [confirmRun, setConfirmRun] = useState(false);
   const openCases = Object.values(snap.state.cases).filter(isOpen).length;
   const drafts = Object.keys(snap.state.drafts).length;
-  const toggle = (kind: "now" | "cases" | "mail" | "inbox") => onPanel(panel?.kind === kind ? null : { kind });
   const objectives = Object.values(snap.state.objectives);
   const underWay = objectives.filter((o) => o.status === "active" || o.status === "waiting" || o.status === "proposed").length;
   const waitingObj = objectives.filter((o) => o.status === "waiting").length;
   const customerId = Object.keys(snap.state.places).find((p) => p.startsWith("customer:"))?.slice("customer:".length);
+  const on = (kind: PanelState["kind"]) => panel?.kind === kind || (kind === "cases" && panel?.kind === "story");
+  const toggle = (kind: "now" | "cases" | "mail" | "inbox" | "jury") => onPanel(panel?.kind === kind ? null : { kind });
+  const item = (kind: "now" | "cases" | "mail" | "inbox" | "jury", icon: string, label: string, count: number, hot: boolean, title: string, extra = "") => (
+    <button className={`dock-item${on(kind) ? " on" : ""}${extra}`} onClick={() => toggle(kind)} disabled={!snap.ready || !!r} aria-pressed={on(kind)} title={title}>
+      <Icon name={icon} size={20} />
+      <span>{label}</span>
+      {count > 0 && <b className={`count${hot ? " hot" : ""}`}>{count}</b>}
+    </button>
+  );
   return (
-    <div className="controls">
-      {!auto && (
-        <button className="label chipbtn" onClick={onRecenter} title="Frame the whole world again">
-          <Icon name="frame" />
-          Recenter
-        </button>
-      )}
-      {!r && (
-        <>
-          <div className={`label status link-${snap.link}`} role="status">
-            <i aria-hidden="true" />
-            {snap.link === "open" ? "Live" : snap.link === "connecting" ? "Connecting" : "Reconnecting"}
-          </div>
-          {running !== null && snap.ready && !confirmRun && (
-            <button
-              className="label chipbtn"
-              onClick={() => (running ? void director.setRunning(false) : setConfirmRun(true))}
-              title={running ? "Pause the company: agents stop taking turns and stop spending" : "Resume the company: agents take turns again and spend real money on model calls"}
-            >
-              <Icon name={running ? "pause" : "play"} />
-              {running ? "Running · pause" : "Paused · resume"}
+    <nav className="dock" aria-label="Panels">
+      {item("inbox", "inbox", "For you", waiting, true, "Mail, decisions and stuck cases that wait for you, case by case; what the team may send alone; what it learned from you", " for")}
+      <span className="dock-sep" aria-hidden="true" />
+      {item("now", "frame", "Now", underWay, waitingObj > 0, "What the company is trying to do, and what it waits for")}
+      {item("cases", "case", "Cases", openCases, false, "Every case, open and closed")}
+      {item("mail", "mail", "Mail", drafts, true, "Threads with the customer and suppliers, and drafts")}
+      {item("jury", "manage", "Jury", 0, false, "The judges that check the agents' work, and how far they can be trusted")}
+      <div className="dock-foot">
+        {!auto && (
+          <button className="dock-item small" onClick={onRecenter} title="Frame the whole world again">
+            <Icon name="frame" size={18} />
+            <span>Recenter</span>
+          </button>
+        )}
+        {customerId && (
+          <a className="dock-item small" href={`/customer/${encodeURIComponent(customerId)}`} title="The page the customer sees">
+            <Icon name="link" size={18} />
+            <span>Customer</span>
+          </a>
+        )}
+        {!r && (
+          <>
+            <button className="dock-item small" onClick={() => void director.startReplay()} disabled={!snap.ready} title="Play the company's history from the first event">
+              <Icon name="replay" size={18} />
+              <span>Replay</span>
             </button>
-          )}
-          {confirmRun && (
-            <div className="label confirm-run" role="alertdialog" aria-label="Resume the company">
-              <p>Resuming spends real money: every turn is a paid model call.</p>
-              <div className="row">
-                <button
-                  className="btn solid signal"
-                  onClick={() => {
-                    setConfirmRun(false);
-                    void director.setRunning(true);
-                  }}
-                >
-                  Resume
-                </button>
-                <button className="btn" onClick={() => setConfirmRun(false)}>
-                  Stay paused
-                </button>
-              </div>
-            </div>
-          )}
-          {customerId && (
-            <a className="label chipbtn" href={`/customer/${encodeURIComponent(customerId)}`} title="The page the customer sees">
-              Customer view
-            </a>
-          )}
-          <button className={`label chipbtn${panel?.kind === "inbox" ? " on" : ""}`} onClick={() => toggle("inbox")} disabled={!snap.ready} aria-pressed={panel?.kind === "inbox"} title="Mail, decisions and stuck cases that wait for you, case by case; what the team may send alone; what it learned from you">
-            <Icon name="inbox" />
-            For you
-            {waiting > 0 && <b className="count hot">{waiting}</b>}
-          </button>
-          <button className={`label chipbtn${panel?.kind === "now" ? " on" : ""}`} onClick={() => toggle("now")} disabled={!snap.ready} aria-pressed={panel?.kind === "now"} title="What the company is trying to do, and what it waits for">
-            <Icon name="frame" />
-            Now
-            {underWay > 0 && <b className={`count${waitingObj ? " hot" : ""}`}>{underWay}</b>}
-          </button>
-          <button className={`label chipbtn${panel?.kind === "cases" ? " on" : ""}`} onClick={() => toggle("cases")} disabled={!snap.ready} aria-pressed={panel?.kind === "cases"}>
-            <Icon name="case" />
-            Cases
-            {openCases > 0 && <b className="count">{openCases}</b>}
-          </button>
-          <button className={`label chipbtn${panel?.kind === "mail" ? " on" : ""}`} onClick={() => toggle("mail")} disabled={!snap.ready} aria-pressed={panel?.kind === "mail"}>
-            <Icon name="mail" />
-            Mail
-            {drafts > 0 && <b className="count hot">{drafts}</b>}
-          </button>
-          <button className="label chipbtn" onClick={() => void director.startReplay()} disabled={!snap.ready} title="Play the company's history from the first event">
-            <Icon name="replay" />
-            Replay
-          </button>
-        </>
-      )}
-      {r && (
-        <div className="label replay">
-          <button className="iconbtn" onClick={() => director.toggleReplay()} disabled={r.loading} aria-label={r.playing ? "Pause replay" : "Play replay"}>
-            <Icon name={r.playing ? "pause" : "play"} size={16} />
-          </button>
-          <div className="scrub">
-            <input
-              type="range"
-              min={0}
-              max={1000}
-              value={r.total ? Math.round((r.index / r.total) * 1000) : 0}
-              onChange={(e) => director.seek(Number(e.target.value) / 1000)}
-              disabled={r.loading || !r.total}
-              aria-label="Position in the history"
-            />
-            <span className="when">{r.loading ? "Loading the history" : r.total ? `${r.ts ? clock(r.ts) : "Start"} · event ${r.index} of ${r.total}` : "No history yet"}</span>
-          </div>
-          <div className="speeds" role="group" aria-label="Replay speed">
-            {SPEEDS.map((x) => (
-              <button key={x} className={x === r.speed ? "on" : ""} onClick={() => director.setSpeed(x)} aria-pressed={x === r.speed}>
-                {x}x
+            {running !== null && snap.ready && (
+              <button
+                className={`dock-item small${confirmRun ? " on" : ""}`}
+                onClick={() => (running ? void director.setRunning(false) : setConfirmRun((v) => !v))}
+                title={running ? "Pause the company: agents stop taking turns and stop spending" : "Resume the company: agents take turns again and spend real money on model calls"}
+              >
+                <Icon name={running ? "pause" : "play"} size={18} />
+                <span>{running ? "Pause" : "Resume"}</span>
               </button>
-            ))}
+            )}
+          </>
+        )}
+        <div className={`dock-status link-${r ? "replay" : snap.link}`} role="status">
+          <i aria-hidden="true" />
+          {r ? "Replay" : snap.link === "open" ? (running === false ? "Paused" : "Live") : snap.link === "connecting" ? "Connecting" : "Offline"}
+        </div>
+      </div>
+      {confirmRun && (
+        <div className="confirm-run" role="alertdialog" aria-label="Resume the company">
+          <p>Resuming spends real money: every turn is a paid model call.</p>
+          <div className="row">
+            <button
+              className="btn solid signal"
+              onClick={() => {
+                setConfirmRun(false);
+                void director.setRunning(true);
+              }}
+            >
+              Resume
+            </button>
+            <button className="btn" onClick={() => setConfirmRun(false)}>
+              Stay paused
+            </button>
           </div>
-          <button className="btn solid" onClick={() => director.exitReplay()}>
-            Back to live
-          </button>
         </div>
       )}
+    </nav>
+  );
+}
+
+/* Replaying the history: a bar over the world, where the live controls were. */
+function ReplayBar({ snap }: { snap: Snapshot }) {
+  const r = snap.replay!;
+  return (
+    <div className="replay" role="group" aria-label="Replay">
+      <button className="iconbtn" onClick={() => director.toggleReplay()} disabled={r.loading} aria-label={r.playing ? "Pause replay" : "Play replay"}>
+        <Icon name={r.playing ? "pause" : "play"} size={16} />
+      </button>
+      <div className="scrub">
+        <input
+          type="range"
+          min={0}
+          max={1000}
+          value={r.total ? Math.round((r.index / r.total) * 1000) : 0}
+          onChange={(e) => director.seek(Number(e.target.value) / 1000)}
+          disabled={r.loading || !r.total}
+          aria-label="Position in the history"
+        />
+        <span className="when">{r.loading ? "Loading the history" : r.total ? `${r.ts ? clock(r.ts) : "Start"} · event ${r.index} of ${r.total}` : "No history yet"}</span>
+      </div>
+      <div className="speeds" role="group" aria-label="Replay speed">
+        {SPEEDS.map((x) => (
+          <button key={x} className={x === r.speed ? "on" : ""} onClick={() => director.setSpeed(x)} aria-pressed={x === r.speed}>
+            {x}x
+          </button>
+        ))}
+      </div>
+      <button className="btn solid" onClick={() => director.exitReplay()}>
+        Back to live
+      </button>
     </div>
   );
 }

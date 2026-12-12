@@ -502,6 +502,7 @@ export function NeedsYouPanel({ onOpen, onClose }: { onOpen: Open; onClose: () =
 
   return (
     <Shell title="Waiting for you" sub={data ? `${data.total} item${data.total === 1 ? "" : "s"} in ${groups.size} case${groups.size === 1 ? "" : "s"}` : "Loading"} onClose={onClose}>
+      <div className="ny-body">
       {data && data.total === 0 && <p className="empty">Nothing waits for you. Mail of the kinds below that you want to see first will show up here, by case.</p>}
       <ol className="ny-cases">
         {[...groups.entries()].map(([cid, items]) => (
@@ -606,6 +607,7 @@ export function NeedsYouPanel({ onOpen, onClose }: { onOpen: Open; onClose: () =
           </li>
         ))}
       </ul>
+      </div>
     </Shell>
   );
 }

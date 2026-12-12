@@ -11,7 +11,7 @@
   gap: 8px;
   padding: 8px 20px;
   background: var(--signal);
-  border-bottom: 2px solid var(--ink);
+  border-bottom: 1px solid var(--line);
 }
 
 .cf-yt-h {
@@ -30,7 +30,7 @@
   gap: 8px;
   max-width: 520px;
   padding: 6px 12px;
-  border: 2px solid var(--ink);
+  border: 1px solid var(--line-2);
   border-radius: 2px;
   background: var(--paper);
   color: var(--ink);
@@ -107,7 +107,7 @@
 }
 
 .yt-why {
-  border-left: 3px solid var(--paper-3);
+  border-left: 1px solid var(--line-2);
   padding: 2px 0 2px 10px;
 }
 
@@ -182,7 +182,7 @@
   width: 100%;
   box-sizing: border-box;
   padding: 8px 10px;
-  border: 2px solid var(--ink);
+  border: 1px solid var(--line-2);
   border-radius: 2px;
   background: #fffdf6;
   color: var(--ink);
@@ -227,7 +227,7 @@
 
 .yt-reasons button {
   padding: 5px 10px;
-  border: 2px solid var(--ink);
+  border: 1px solid var(--line-2);
   border-radius: 14px;
   background: transparent;
   font: 700 13px/1 var(--cond);
@@ -261,7 +261,7 @@
   gap: 2px 10px;
   width: 100%;
   padding: 9px 10px;
-  border: 2px solid var(--ink);
+  border: 1px solid var(--line-2);
   border-radius: 2px;
   background: #fffdf6;
   color: var(--ink);
@@ -313,7 +313,7 @@
   border-radius: 2px;
   background: var(--decide, #6a3fa0);
   color: #fff;
-  font: 700 11px/1.2 var(--cond);
+  font: 700 12px/1.2 var(--cond);
   font-style: normal;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -378,11 +378,14 @@
   list-style: none;
 }
 
+.ny-body {
+  padding: 14px 18px 24px;
+}
+
 .ny-cases > li {
-  padding: 10px 12px;
-  border: 2px solid var(--ink);
-  border-left: 6px solid var(--signal);
-  border-radius: 2px;
+  padding: 12px 14px;
+  background: #fff0ea;
+  border-radius: 10px;
 }
 
 .ny-case {
@@ -424,7 +427,7 @@
 
 .ny-policy th {
   padding: 4px 6px 4px 0;
-  border-bottom: 2px solid var(--ink);
+  border-bottom: 1px solid var(--line);
   font: 700 12px/1.2 var(--cond);
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -482,7 +485,7 @@
   border-radius: 2px;
   background: var(--signal);
   color: var(--ink);
-  font: 800 11.5px/1.2 var(--cond);
+  font: 800 12px/1.2 var(--cond);
   letter-spacing: 0.06em;
   text-transform: uppercase;
 }

@@ -177,7 +177,7 @@ export function CaseFlowView({ caseId, state, onClose }: { caseId: number; state
   const c = flow?.case;
 
   return (
-    <div className={`caseflow${drawer ? " with-drawer" : ""}`} style={{ zoom }} role="dialog" aria-label={c ? `Case ${c.id}: ${c.title}` : "Case"}>
+    <div className={`caseflow${drawer ? " with-drawer" : ""}`} style={{ zoom, left: `calc(var(--dock-w, 84px) / ${zoom})`, width: `calc(var(--story-w, 70vw) / ${zoom})` }} role="dialog" aria-label={c ? `Case ${c.id}: ${c.title}` : "Case"}>
       <div className="cf-sheet">
         <header className="cf-top">
           <button className="btn" onClick={onClose}>
