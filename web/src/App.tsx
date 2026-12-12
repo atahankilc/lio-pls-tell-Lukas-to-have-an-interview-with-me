@@ -72,6 +72,10 @@ export function App() {
     }
     else setPanel({ kind: "cases", caseId: t.caseId });
   }, []);
+  // the pitch recorder (docs/pitch/record) opens an agent or a case by id; dev builds only
+  useEffect(() => {
+    if (import.meta.env.DEV) (window as unknown as { __open: typeof openTarget }).__open = openTarget;
+  }, [openTarget]);
   const beatRef = useRef<((i: number) => void) | null>(null);
   const openRef = useRef(openTarget);
   openRef.current = openTarget;
