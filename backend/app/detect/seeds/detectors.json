@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "note": "Detectors (D-032): one SQL each over cv_* and doc_* views, returning findings with the columns dedupe_key, title, summary, supplier, order_no, part, amount, currency, due_at, evidence. {today} and the params are filled in by code. Macros nk(), num(), dt() normalise identifiers, numbers and dates.",
   "detectors": [
     {
@@ -31,7 +31,7 @@
     {
       "key": "confirmation_later_than_requested",
       "case_type": "late_or_unconfirmed_order",
-      "description": "An open order line confirmed for a date later than the customer requested.",
+      "description": "An open order line whose supplier confirmation gives a later date than the one the system plans with (promised date, else requested date). A confirmation later than first requested but already planned for is not a finding. Amount: the late lines only.",
       "requires": [
         "cv_purchase_order_line",
         "doc_order_confirmation"
@@ -39,7 +39,7 @@
       "params": {
         "grace_days": 2
       },
-      "sql": "WITH c AS (SELECT nk(order_number) AS o, nk(line) AS l, nk(part_number) AS pt, num(unit_price) / coalesce(nullif(num(price_unit), 0), 1) AS cp, dt(confirmed_date) AS cd, source_path, quote FROM doc_order_confirmation WHERE order_number IS NOT NULL), p AS (SELECT p.*, p.unit_price / coalesce(nullif(p.price_unit, 0), 1) AS pp FROM cv_purchase_order_line p) SELECT 'confdate:' || nk(p.order_no) AS dedupe_key, 'Order ' || p.order_no || ' confirmed later than requested' AS title, count(*) || ' open line(s) confirmed for ' || strftime(max(c.cd), '%d %b %Y') || ', requested ' || strftime(min(p.requested_date), '%d %b %Y') AS summary, any_value(p.supplier) AS supplier, p.order_no, string_agg(DISTINCT p.part, ', ') AS part, sum(p.quantity * coalesce(p.pp, 0)) AS amount, any_value(p.currency) AS currency, min(p.requested_date) AS due_at, string_agg(DISTINCT c.source_path || ': \"' || coalesce(c.quote, '') || '\"', ' || ') AS evidence FROM c JOIN p ON c.o = nk(p.order_no) AND (c.l = nk(p.line) OR c.pt = nk(p.part) OR (c.l IS NULL AND c.pt IS NULL)) WHERE coalesce(p.status, 'open') = 'open' AND c.cd > p.requested_date + {grace_days} GROUP BY p.order_no"
+      "sql": "WITH c AS (SELECT nk(order_number) AS o, nk(line) AS l, nk(part_number) AS pt, dt(confirmed_date) AS cd, source_path, quote FROM doc_order_confirmation WHERE order_number IS NOT NULL AND confirmed_date IS NOT NULL), p AS (SELECT p.*, p.unit_price / coalesce(nullif(p.price_unit, 0), 1) AS pp, coalesce(p.promised_date, p.requested_date) AS planned FROM cv_purchase_order_line p WHERE coalesce(p.status, 'open') = 'open'), m AS (SELECT p.order_no, p.line, any_value(p.supplier) AS supplier, any_value(p.part) AS part, any_value(p.quantity * coalesce(p.pp, 0)) AS amount, any_value(p.currency) AS currency, any_value(p.planned) AS planned, max(c.cd) AS cd, string_agg(DISTINCT c.source_path || ': \"' || coalesce(c.quote, '') || '\"', ' || ') AS evidence FROM c JOIN p ON c.o = nk(p.order_no) AND (c.pt = nk(p.part) OR (c.pt IS NULL AND (c.l = nk(p.line) OR c.l IS NULL))) GROUP BY p.order_no, p.line HAVING max(c.cd) > any_value(p.planned) + {grace_days}) SELECT 'confdate:' || nk(order_no) AS dedupe_key, 'Order ' || order_no || ' confirmed later than the system plans' AS title, count(*) || ' open line(s) confirmed for ' || strftime(max(cd), '%d %b %Y') || ' while the system plans with ' || strftime(min(planned), '%d %b %Y') AS summary, any_value(supplier) AS supplier, order_no, string_agg(DISTINCT part, ', ') AS part, sum(amount) AS amount, any_value(currency) AS currency, min(planned) AS due_at, string_agg(evidence, ' || ') AS evidence FROM m GROUP BY order_no"
     },
     {
       "key": "unconfirmed_due_soon",

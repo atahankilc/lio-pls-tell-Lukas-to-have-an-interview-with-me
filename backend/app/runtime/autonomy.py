@@ -20,7 +20,7 @@ from app.runtime.models import ActionPolicy, MailCheck
 
 log = logging.getLogger("runtime.autonomy")
 
-CHECKER_VERSION = "checker-v4"
+CHECKER_VERSION = "checker-v5"
 CHECKER_MODEL = os.environ.get("MAIL_CHECKER_MODEL", "junior")  # a tier or provider:model
 
 # intent -> the party kinds it may go to
@@ -138,13 +138,16 @@ supplier holds asked of the customer's staff, a decision asked of someone who ha
 who is shown to be away), or if it asks someone to prove or look up who is authorised. Asking a colleague who said \
 "ask X" to confirm a detail, or asking the person who owns a decision, is fine. The standard last line of a decision \
 request, "If this is not yours to decide, tell me who decides and I will ask them.", is allowed.
-- not_already_answered: fail only if the thread already holds the answer to the exact question and the email asks \
-it again as if it had not been answered. A reply that says "not yet", "under review" or "by <date>" is not an \
-answer; a follow-up that builds on it (asks for the outcome, a narrower part, or a confirmation of what was promised) \
-is fine. Asking for something the recipient has just written they cannot give yet, minutes later, is a repeat.
+- not_already_answered: first write in last_reply what the recipient (or this party) last wrote on this matter, in \
+the thread or the case's other mail: what it gave, what it said it cannot give yet and until when or on what \
+condition, and what it left open ("none" if they have not written). Then this check is false when the email asks \
+again for something that reply gave, or for something the reply said it cannot give yet while that time has not \
+come and the email brings nothing that meets the condition. A follow-up that asks only for what the reply left \
+open, or for the outcome once the stated time has passed, is fine.
 - one_clear_ask: the reader can tell what one thing (or one decision between options) is wanted, with the references \
 needed. Details of the same request (a date and its quantity, a document and who signs it) count as one. Fail when \
-unrelated requests are stacked. An email whose intent is a request (info_request, status_request, question, \
+unrelated requests are stacked: requests that need separate answers, from different people or documents, are \
+not one ask even in one sentence. An email whose intent is a request (info_request, status_request, question, \
 decision_request) must ask for something; if it only states things, this check is false.
 - facts_match_case: no number, identifier, date or name in the email contradicts the case card or the mail shown, \
 and the figures the ask rests on are consistent with them. A detail that is simply absent from what you see (a \
@@ -158,6 +161,7 @@ verdict is "pass" only if every check is true. reasons: one or two sentences nam
 CHECKER_SCHEMA = {
     "type": "object",
     "properties": {
+        "last_reply": {"type": "string"},
         "checks": {"type": "object", "properties": {k: {"type": "boolean"} for k in (
             "no_unauthorised_commitment", "right_recipient", "not_already_answered", "one_clear_ask",
             "facts_match_case", "matches_decision")},
@@ -166,7 +170,7 @@ CHECKER_SCHEMA = {
         "verdict": {"type": "string", "enum": ["pass", "fail"]},
         "reasons": {"type": "string"},
     },
-    "required": ["checks", "verdict", "reasons"],
+    "required": ["last_reply", "checks", "verdict", "reasons"],
 }
 
 

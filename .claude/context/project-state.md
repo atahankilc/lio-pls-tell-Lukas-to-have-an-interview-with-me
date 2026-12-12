@@ -122,6 +122,12 @@ reports, the checker keeps blocking (D-033), and tuning both on the dev half is 
 First tuning round done (D-034): checker-v4 passes 70% of good mails (was 41%) but catches fewer real bad
 ones (repeat questions, stacked asks); finding_supported v2 passes 75% of good cases (was 57%). Still not
 calibrated. Next: catch repeat questions again without blocking good follow-ups.
+Then D-035: checker-v5 live (catches 68% of real bad mails, passes 47% of good), charter tells agents to ask
+for a decision once a finding is evidenced and to accept a counterpart's date, late-confirmation detector now
+compares with the planned date (4 findings, was 21). Outcome funnel at that point: 58 cases, 37 first
+questions, 5 decision requests, 3 decided, 0 resolved. Next: new detectors for the 13 missed categories
+(subagent working on cancelled-but-received, receipt without order, stock below safety, incoterm, drawing
+revision, unclaimed late-delivery charges, contract expiry fix), then watch whether cases reach a resolution.
 Caveat: case inputs show the case as it is now, not when it was written; mail inputs are cut at check time.
 
 Earlier notes (before the retrospective):

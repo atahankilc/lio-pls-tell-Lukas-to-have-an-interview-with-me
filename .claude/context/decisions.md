@@ -313,3 +313,20 @@ on review-labelled bad mails (n 11, mostly repeat questions and stacked asks) v4
 exactly the mails that annoy Acme's staff, so they are the next tuning target. The `mid` model tier was tried for
 the checker on dev: same accuracy at ten times the cost, so the checker stays on `junior`
 (`MAIL_CHECKER_MODEL` overrides it).
+
+## D-035: Fewer repeat questions, decisions first, late-confirmation detector redefined (Sat 12 Dec; user asked to fix repeats and work down the list)
+- **Repeat rule clarified, labels re-reviewed.** Asking again for something the counterpart gave, or said it
+  cannot give before a date or condition that has not come, is a fail, also with a firmer deadline. The 97
+  review-labelled good mails were re-reviewed under that rule by fresh subagents that did not see any judge
+  verdict: 17 became fails, all repeats. Run-1 human approvals are kept, though some approve asks (who is
+  authorised) that a later human-driven rule (D-028) forbids.
+- **checker-v5 live.** It writes the counterpart's last reply before judging repeats. Held-out: catches 68% of
+  real bad mails (v4 36%), passes 47% of good ones (v4 62%). Taken because a blocked mail is rewritten while a
+  repeat that goes out costs the customer's patience. Still not calibrated.
+- **Charter:** move a case to a decision as soon as the finding is evidenced (a supplier's pending review is
+  an option's fact, not a reason to wait); accept a date or condition the counterpart gives and do not ask again
+  before it.
+- **confirmation_later_than_requested** now compares the confirmed date with the date the system plans with
+  (promised, else requested) and counts only the late lines: 4 findings instead of 21. Findings that vanished
+  are noted on their cases; the owner decides (no closing by code).
+- Resend is on the Pro plan; provider quota guard raised (`MAIL_PROVIDER_DAILY_QUOTA=1500`).
