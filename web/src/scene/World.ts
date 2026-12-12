@@ -2061,9 +2061,12 @@ export class World {
       if (tag) {
         // a small chip at the book: how many rules; who and the latest one on hover
         const nameEl = tag.el.querySelector(".site-name") as HTMLElement;
-        const parts = [r.n ? `${r.n} rule${r.n === 1 ? "" : "s"}` : "", learned ? `${learned.n} learned` : ""].filter(Boolean);
-        const text = parts.join(" · ");
-        if (nameEl.textContent !== text) nameEl.textContent = text;
+        // a book and one number: narrow enough for neighbouring desks; the words are in the tooltip
+        const text = String(r.n + (learned?.n ?? 0));
+        if (nameEl.dataset.n !== text) {
+          nameEl.dataset.n = text;
+          nameEl.innerHTML = `${iconSvg("memory", 11)}<span>${text}</span>`;
+        }
         tag.el.title = [
           r.n ? `${p.row.name}'s standing instructions, from what they wrote; every agent follows them.${r.last ? `\nLatest: ${r.last}` : ""}` : "",
           learned ? `Learned from working with ${p.row.name}: ${learned.n} pattern${learned.n === 1 ? "" : "s"}.${learned.last ? `\n${learned.last}` : ""}` : "",
@@ -2103,8 +2106,11 @@ export class World {
       const tag = this.fixtureTags.get(`book:${pid}`);
       if (tag) {
         const nameEl = tag.el.querySelector(".site-name") as HTMLElement;
-        const text = `${x.n} learned`;
-        if (nameEl.textContent !== text) nameEl.textContent = text;
+        const text = String(x.n);
+        if (nameEl.dataset.n !== text) {
+          nameEl.dataset.n = text;
+          nameEl.innerHTML = `${iconSvg("memory", 11)}<span>${text}</span>`;
+        }
         tag.el.title = `Learned from working with ${state.places[pid]?.name ?? "this supplier"}: ${x.n} pattern${x.n === 1 ? "" : "s"}.${x.last ? `\nLatest: ${x.last}` : ""}`;
         tag.el.classList.add("small", "chip");
       }
@@ -2669,7 +2675,27 @@ export class World {
     const rank = ([id, t]: [string, AgentTag]) =>
       (id === this.selected ? 1e6 : 0) + (id === this.hovered ? 5e5 : 0) + ((t.bubbleUntil ?? 0) > this.now ? 1e4 : 0) + (t.sy ?? 0);
     list.sort((a, b) => rank(b) - rank(a));
-    const kept: { t: AgentTag; x: number; top: number; bottom: number; w: number }[] = [];
+    const kept: { t: Tag; x: number; top: number; bottom: number; w: number }[] = [];
+    // fixtures do not move: agents' labels rise above them; of two book chips that touch, the bigger book shows
+    const chips: { x: number; y: number; w: number; n: number; t: SiteTag }[] = [];
+    for (const t of this.fixtureTags.values()) {
+      if (t.el.style.visibility === "hidden") continue;
+      const stack = t.el.firstElementChild as HTMLElement | null;
+      const fw = stack?.offsetWidth ?? 80, fh = stack?.offsetHeight ?? 30;
+      if (t.el.classList.contains("chip")) {
+        chips.push({ x: t.sx ?? 0, y: t.sy ?? 0, w: fw, n: Number((t.el.querySelector(".site-name") as HTMLElement | null)?.dataset.n ?? 0), t });
+        continue;
+      }
+      // the label's body sits above its anchor; its sub-lines hang below the name
+      kept.push({ t, x: t.sx ?? 0, top: (t.sy ?? 0) - fh, bottom: (t.sy ?? 0) + 4, w: fw });
+    }
+    chips.sort((a, b) => b.n - a.n);
+    const shown: typeof chips = [];
+    for (const c of chips) {
+      const clash = shown.some((k) => Math.abs(k.x - c.x) < (k.w + c.w) / 2 + 3 && Math.abs(k.y - c.y) < 20);
+      c.t.el.classList.toggle("crowded", clash);
+      if (!clash) shown.push(c);
+    }
     for (const [, t] of list) {
       const x = t.sx ?? 0, y = t.sy ?? 0;
       const near = kept.filter((k) => Math.abs(k.x - x) < 170 && Math.abs(k.bottom - y) < 90);
@@ -2699,6 +2725,7 @@ export class World {
       kept.push({ t, x, top: y - 4 - lift - h, bottom: y - 4 - lift, w });
     }
   }
+
 
   dispose() {
     cancelAnimationFrame(this.raf);

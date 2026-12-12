@@ -95,9 +95,13 @@ export function App() {
         });
       };
       let vaultTimer = 0;
+      // at most one fetch every few seconds, however busy the stream: a fetch is never put off forever
       const soon = () => {
-        window.clearTimeout(vaultTimer);
-        vaultTimer = window.setTimeout(vault, 2500);
+        if (vaultTimer) return;
+        vaultTimer = window.setTimeout(() => {
+          vaultTimer = 0;
+          vault();
+        }, 2500);
       };
       unlisten = director.onEvent((e) => {
         if (e.type.startsWith("case.") || e.type === "place.discovered") soon();

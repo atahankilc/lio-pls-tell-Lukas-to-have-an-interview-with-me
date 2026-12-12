@@ -63,25 +63,52 @@ function momentOf(e: WorldEvent): Moment | null {
   }
 }
 
-const COL = 18; // px per icon slot
-const BARS = 2; // px per activity bar
+const COL = 28; // px per icon slot
+const BARS = 3; // px per activity bar
 
-function when(ts: string | undefined) {
-  if (!ts) return "";
+function when(ts: string | number | undefined) {
+  if (ts === undefined || ts === "") return "";
   const d = new Date(ts);
   const today = new Date();
   const time = d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
   return d.toDateString() === today.toDateString() ? time : `${d.toLocaleDateString("en-GB", { day: "numeric", month: "short" })} ${time}`;
 }
 
+/* How much of the calendar the track shows. A day first; wider when you want to see further back. */
+const HOUR = 3_600_000, DAY = 24 * HOUR;
+const SCALES = [
+  { key: "day", label: "Day", span: DAY },
+  { key: "week", label: "Week", span: 7 * DAY },
+] as const;
+type ScaleKey = (typeof SCALES)[number]["key"];
+
+/** Tick marks for a window: every three hours for a day, every day for a week. */
+function ticksFor(start: number, end: number, key: ScaleKey): { t: number; text: string }[] {
+  const out: { t: number; text: string }[] = [];
+  const d = new Date(start);
+  if (key === "day") {
+    d.setMinutes(0, 0, 0);
+    d.setHours(Math.ceil(d.getHours() / 3) * 3);
+    for (; d.getTime() <= end; d.setHours(d.getHours() + 3))
+      out.push({ t: d.getTime(), text: d.getHours() === 0 ? d.toLocaleDateString("en-GB", { day: "numeric", month: "short" }) : `${String(d.getHours()).padStart(2, "0")}:00` });
+  } else {
+    d.setHours(24, 0, 0, 0);
+    for (; d.getTime() <= end; d.setDate(d.getDate() + 1)) out.push({ t: d.getTime(), text: d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }) });
+  }
+  return out;
+}
+
+const clamp01 = (x: number) => Math.max(0, Math.min(1, x));
+
 export function Timeline({ snap }: { snap: Snapshot }) {
   const track = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(800);
   const [hover, setHover] = useState<number | null>(null); // a position on the track (px) under the pointer
+  const [scale, setScale] = useState<ScaleKey>("day");
+  const [end, setEnd] = useState<number | null>(null); // the window's right edge; null follows now
   const dragging = useRef(false);
   const h = director.getHistory();
   const n = h.events.length;
-  const total = n ? h.at[n - 1] : 1;
 
   useEffect(() => {
     const el = track.current;
@@ -92,14 +119,47 @@ export function Timeline({ snap }: { snap: Snapshot }) {
     return () => ro.disconnect();
   }, []);
 
-  // the moments, one icon per slot: the highest-ranked wins, the rest are counted in its tooltip
+  // when each event happened (ms): the axis is the calendar
+  const ms = useMemo(() => h.events.map((e) => Date.parse(e.ts) || 0), [h.version]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const span = SCALES.find((x) => x.key === scale)!.span;
+  const now = Math.max(Date.now(), n ? ms[n - 1] : 0);
+  const r = snap.replay;
+  const live = !r;
+  const index = r ? r.index : n;
+  const headMs = n ? (live ? now : index > 0 ? ms[index - 1] : ms[0]) : now;
+
+  // the window follows now, or the playhead when it walks out of view
+  const right = end ?? now;
+  const winEnd = Math.min(now + span * 0.02, right);
+  const winStart = winEnd - span;
+  useEffect(() => {
+    if (end === null || dragging.current) return;
+    if (headMs < winStart || headMs > winEnd) setEnd(Math.min(now, headMs + span * 0.75) >= now - span * 0.02 ? null : headMs + span * 0.75);
+  }, [headMs, winStart, winEnd]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (live) setEnd(null);
+  }, [live]);
+
+  const xOf = (t: number) => ((t - winStart) / span) * width;
+  const first = (t: number) => {
+    let lo = 0, hi = n;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (ms[mid] < t) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  };
+
+  // the moments in view, one icon per slot: the highest-ranked wins, the rest are counted in its tooltip
   const { slots, bars, peak } = useMemo(() => {
     const cols = Math.max(1, Math.floor(width / COL));
     const slots: { i: number; m: Moment; more: Moment[] }[] = new Array(cols);
     const nb = Math.max(1, Math.floor(width / BARS));
     const bars = new Array<number>(nb).fill(0);
-    for (let i = 0; i < n; i++) {
-      const x = h.at[i] / total;
+    for (let i = first(winStart); i < n && ms[i] <= winEnd; i++) {
+      const x = (ms[i] - winStart) / span;
       bars[Math.min(nb - 1, Math.floor(x * nb))]++;
       const m = momentOf(h.events[i]);
       if (!m) continue;
@@ -110,35 +170,27 @@ export function Timeline({ snap }: { snap: Snapshot }) {
       else s.more.push(m);
     }
     return { slots: slots.map((s, c) => (s ? { ...s, c } : null)).filter(Boolean) as { i: number; m: Moment; more: Moment[]; c: number }[], bars, peak: Math.max(1, ...bars) };
-    // the history only grows: its version says when to count again
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [h.version, width, total]);
+  }, [h.version, width, Math.round(winStart / 60000), span]);
 
-  const r = snap.replay;
-  const live = !r;
-  const index = r ? r.index : n;
-  const head = n ? (index > 0 ? h.at[index - 1] / total : 0) : 1;
+  const head = clamp01((headMs - winStart) / span);
   const playing = r ? r.playing : true;
   const speed = r ? r.speed : director.playSpeed;
 
-  /** The event index at a point of the track: the first event at or after it. */
-  const indexAt = (px: number) => {
-    const t = Math.max(0, Math.min(1, px / Math.max(1, width))) * total;
-    let lo = 0, hi = n;
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      if (h.at[mid] < t) lo = mid + 1;
-      else hi = mid;
-    }
-    return lo;
-  };
+  /** The event index at a point of the track: the first event at or after that moment. */
+  const indexAt = (px: number) => first(winStart + Math.max(0, Math.min(1, px / Math.max(1, width))) * span);
   const pxOf = (e: RPointerEvent) => e.clientX - (track.current?.getBoundingClientRect().left ?? 0);
 
   const seekPx = (px: number, play?: boolean) => director.seekIndex(indexAt(px), play);
-  let raf = useRef(0);
+  const pan = (dir: -1 | 1) => {
+    const next = winEnd + dir * span * 0.8;
+    setEnd(next >= now ? null : Math.max(next, (n ? ms[0] : now) + span * 0.2));
+  };
+  const raf = useRef(0);
   const onDown = (e: RPointerEvent<HTMLDivElement>) => {
     if (!n || !snap.ready) return;
     dragging.current = true;
+    if (end === null) setEnd(winEnd); // hold the window still while you drag in it
     e.currentTarget.setPointerCapture(e.pointerId);
     seekPx(pxOf(e), false);
   };
@@ -156,16 +208,16 @@ export function Timeline({ snap }: { snap: Snapshot }) {
     seekPx(pxOf(e), true);
   };
 
-  const hoverAt = hover != null && n ? h.events[Math.min(n - 1, indexAt(hover))] : null;
-  const firstTs = h.events[0]?.ts;
-  const headTs = live ? h.events[n - 1]?.ts : r?.ts ?? firstTs;
-  const ticks = [0.25, 0.5, 0.75].map((f) => ({ f, ts: n ? h.events[Math.min(n - 1, indexAt(f * width))]?.ts : undefined }));
+  const hoverMs = hover != null ? winStart + (hover / Math.max(1, width)) * span : null;
+  const headTs = live ? now : r?.ts ?? h.events[0]?.ts;
+  const ticks = ticksFor(winStart, winEnd, scale);
+  const before = n > 0 && ms[0] < winStart, after = winEnd < now - span * 0.03;
 
   return (
     <div className={`timeline${live ? " is-live" : ""}`} role="group" aria-label="Timeline">
       <div className="tl-controls">
         <button className="tl-play" onClick={() => director.togglePlay()} disabled={!snap.ready || !n} aria-label={playing ? "Pause" : "Play"} title={playing ? (live ? "Freeze the view here" : "Pause") : "Play from here"}>
-          <Icon name={playing ? "pause" : "play"} size={18} />
+          <Icon name={playing ? "pause" : "play"} size={22} />
         </button>
         <div className="tl-speeds" role="group" aria-label="Speed">
           {SPEEDS.map((x) => (
@@ -177,19 +229,37 @@ export function Timeline({ snap }: { snap: Snapshot }) {
         <div className="tl-clock">{headTs ? when(headTs) : "No history yet"}</div>
       </div>
 
+      <div className="tl-window">
+        <div className="tl-scales" role="group" aria-label="How much time the timeline shows">
+          {SCALES.map((x) => (
+            <button key={x.key} className={x.key === scale ? "on" : ""} aria-pressed={x.key === scale} onClick={() => setScale(x.key)}>
+              {x.label}
+            </button>
+          ))}
+        </div>
+        <div className="tl-pan">
+          <button onClick={() => pan(-1)} disabled={!before} aria-label="Earlier" title="Earlier">
+            ‹
+          </button>
+          <button onClick={() => pan(1)} disabled={!after} aria-label="Later" title="Later">
+            ›
+          </button>
+        </div>
+      </div>
+
       <div className="tl-track" ref={track} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={() => setHover(null)}>
         <div className="tl-moments">
           {slots.map((s) => (
             <button
               key={s.c}
               className={`tl-moment tone-${s.m.tone}`}
-              style={{ left: s.c * COL }}
+              style={{ left: s.c * COL + (COL - 26) / 2 }}
               onPointerDown={(e) => e.stopPropagation()}
               onClick={() => director.seekIndex(Math.max(0, s.i - 3), true)}
               title={[s.m.text, ...s.more.slice(0, 4).map((m) => m.text), s.more.length > 4 ? `and ${s.more.length - 4} more` : ""].filter(Boolean).join("\n")}
               aria-label={s.m.text}
             >
-              <Icon name={s.m.icon} size={12} />
+              <Icon name={s.m.icon} size={16} />
               {s.more.length > 0 && <i className="tl-more" aria-hidden="true" />}
             </button>
           ))}
@@ -199,12 +269,16 @@ export function Timeline({ snap }: { snap: Snapshot }) {
             {bars.map((b, i) => (b ? <i key={i} style={{ left: i * BARS, height: `${Math.max(12, (b / peak) * 100)}%` }} /> : null))}
           </div>
           <div className="tl-played" style={{ width: `${head * 100}%` }} />
-          {ticks.map((t) => (t.ts ? <span key={t.f} className="tl-tick" style={{ left: `${t.f * 100}%` }}>{when(t.ts)}</span> : null))}
+          {ticks.map((t) => (
+            <span key={t.t} className="tl-tick" style={{ left: xOf(t.t) }}>
+              {t.text}
+            </span>
+          ))}
         </div>
         <div className="tl-head" style={{ left: `${head * 100}%` }} aria-hidden="true" />
-        {hover != null && hoverAt && !dragging.current && (
-          <div className="tl-hover" style={{ left: hover }}>
-            {when(hoverAt.ts)}
+        {hoverMs != null && !dragging.current && (
+          <div className="tl-hover" style={{ left: hover! }}>
+            {when(hoverMs)}
           </div>
         )}
       </div>

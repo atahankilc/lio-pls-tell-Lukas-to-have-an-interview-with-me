@@ -31,7 +31,7 @@
   max-width: 520px;
   padding: 6px 12px;
   border: 1px solid var(--line-2);
-  border-radius: 2px;
+  border-radius: 4px;
   background: var(--paper);
   color: var(--ink);
   font: 600 14px/1.2 var(--text);
@@ -60,7 +60,7 @@
 
 .cf-yt-done {
   font-weight: 600;
-  font-size: 14px;
+  font-size: 15px;
 }
 
 /* ---------- a card ---------- */
@@ -102,7 +102,7 @@
 .yt-meta {
   margin: 0;
   color: var(--ink-2);
-  font-size: 14px;
+  font-size: 15px;
   line-height: 1.4;
 }
 
@@ -121,7 +121,7 @@
 
 .yt-why p {
   margin: 6px 0 0;
-  font-size: 14px;
+  font-size: 15px;
   line-height: 1.45;
   white-space: pre-wrap;
 }
@@ -140,7 +140,7 @@
   align-items: center;
   gap: 4px;
   padding: 3px 7px;
-  border-radius: 2px;
+  border-radius: 4px;
   font: 700 12px/1 var(--cond);
   letter-spacing: 0.04em;
 }
@@ -183,7 +183,7 @@
   box-sizing: border-box;
   padding: 8px 10px;
   border: 1px solid var(--line-2);
-  border-radius: 2px;
+  border-radius: 4px;
   background: #fffdf6;
   color: var(--ink);
   font: 15px/1.45 var(--text);
@@ -208,7 +208,7 @@
   margin: 0;
   padding: 10px;
   border: 2px dashed var(--signal-ink);
-  border-radius: 2px;
+  border-radius: 4px;
 }
 
 .yt-reasons legend {
@@ -228,7 +228,7 @@
 .yt-reasons button {
   padding: 5px 10px;
   border: 1px solid var(--line-2);
-  border-radius: 14px;
+  border-radius: 12px;
   background: transparent;
   font: 700 13px/1 var(--cond);
   cursor: pointer;
@@ -262,7 +262,7 @@
   width: 100%;
   padding: 9px 10px;
   border: 1px solid var(--line-2);
-  border-radius: 2px;
+  border-radius: 4px;
   background: #fffdf6;
   color: var(--ink);
   text-align: left;
@@ -271,7 +271,7 @@
 }
 
 .yt-options button.rec {
-  border-color: var(--decide, #6a3fa0);
+  border-color: var(--decide, var(--violet-ink));
 }
 
 .yt-options button.on {
@@ -310,8 +310,8 @@
   display: inline-block;
   margin-left: 8px;
   padding: 2px 6px;
-  border-radius: 2px;
-  background: var(--decide, #6a3fa0);
+  border-radius: 4px;
+  background: var(--decide, var(--violet-ink));
   color: #fff;
   font: 700 12px/1.2 var(--cond);
   font-style: normal;
@@ -416,7 +416,7 @@
 .ny-cases ul {
   margin: 6px 0 0;
   padding-left: 16px;
-  font-size: 14px;
+  font-size: 15px;
 }
 
 .ny-policy {
@@ -464,7 +464,7 @@
 .ny-lessons li {
   padding: 8px 10px;
   background: var(--paper-2);
-  border-radius: 2px;
+  border-radius: 4px;
 }
 
 .ny-lessons p {
@@ -482,7 +482,7 @@
 .for-you {
   margin-left: auto;
   padding: 2px 7px;
-  border-radius: 2px;
+  border-radius: 4px;
   background: var(--signal);
   color: var(--ink);
   font: 800 12px/1.2 var(--cond);
@@ -496,7 +496,7 @@
   margin: 0;
   padding: 10px;
   border: 2px dashed var(--good);
-  border-radius: 2px;
+  border-radius: 4px;
 }
 
 .yt-trust legend {
@@ -516,7 +516,7 @@
 .yt-trust button {
   padding: 5px 10px;
   border: 2px solid var(--good);
-  border-radius: 14px;
+  border-radius: 12px;
   background: transparent;
   color: var(--ink);
   font: 700 13px/1 var(--cond);

@@ -9,6 +9,7 @@ colors:
   wall: "#fbfaf7"
   road: "#dedad0"
   ink: "#1c1b18"
+  ink-deep: "#000000"
   ink-2: "#514d44"
   ink-3: "#6f6a5f"
   line: "rgba(28, 27, 24, 0.09)"
@@ -17,14 +18,31 @@ colors:
   signal-ink: "#b93512"
   signal-wash: "#fff0ea"
   good: "#14734c"
+  good-wash: "#e5f3ec"
   gold: "#f5c542"
   gold-ink: "#7a5a06"
+  gold-wash: "#fdf3d3"
   pen: "#2148b8"
+  pen-wash: "#e6ecfa"
   ours-violet: "#7b61ff"
+  violet-wash: "#eeeaff"
+  violet-ink: "#5b43d6"
   customer-coral: "#ef6f5c"
   overseer-stone: "#1f1f23"
   brass: "#c9a227"
 typography:
+  caption:
+    fontFamily: "Sofia Sans Condensed Variable, Arial Narrow, sans-serif"
+    fontSize: "11px"
+    fontWeight: 600
+    lineHeight: 1.2
+    letterSpacing: "0.03em"
+  ui:
+    fontFamily: "Sofia Sans Condensed Variable, Arial Narrow, sans-serif"
+    fontSize: "12px"
+    fontWeight: 800
+    lineHeight: 1
+    letterSpacing: "0.06em"
   label:
     fontFamily: "Sofia Sans Condensed Variable, Arial Narrow, sans-serif"
     fontSize: "12.5px"
@@ -42,6 +60,11 @@ typography:
     fontSize: "13px"
     fontWeight: 500
     lineHeight: 1.4
+  lead:
+    fontFamily: "Sofia Sans Variable, system-ui, sans-serif"
+    fontSize: "15px"
+    fontWeight: 600
+    lineHeight: 1.35
   figure:
     fontFamily: "Sofia Sans Condensed Variable, Arial Narrow, sans-serif"
     fontSize: "20px"
@@ -53,6 +76,7 @@ rounded:
   control: "8px"
   card: "10px"
   surface: "12px"
+  pill: "999px"
 spacing:
   xs: "4px"
   sm: "8px"
@@ -131,6 +155,7 @@ A near-neutral warm paper palette with identity colours confined to buildings an
 - **Ink** (`#1c1b18`) with **Ink 2** and **Ink 3** for secondary and tertiary text.
 - **Line / Line 2**: hairlines at 9% and 16% ink. All borders are hairlines.
 - **Signal** (`#f0532d`): waiting on a person, risk, a stopped mail, an alarm. **Signal wash** (`#fff0ea`) is its quiet background.
+- Each state colour has a wash for quiet backgrounds: **Good wash** (`#e5f3ec`), **Gold wash** (`#fdf3d3`), **Violet wash** (`#eeeaff`), **Pen wash** (`#e6ecfa`), **Signal wash** (`#fff0ea`) with **Violet ink** (`#5b43d6`) for text on it. **Ink deep** (`#000`) is only the hover of an ink-filled control.
 - **Good** (`#14734c`), **Gold** (`#f5c542`) for money and counts, **Pen** (`#2148b8`) for links into evidence.
 - **Ours violet** (`#7b61ff`): our company's building strip, post box and team identity.
 - **Customer coral** (`#ef6f5c`) and a fixed list of supplier colours: assigned by order of appearance, never by a particular name.
@@ -142,7 +167,7 @@ A near-neutral warm paper palette with identity colours confined to buildings an
 
 ## Typography
 
-Two faces of one family: Sofia Sans Condensed for names, verbs, counts and buttons (uppercase, tracked 0.04 to 0.08em, weight 700 to 800); Sofia Sans for sentences.
+The ramp is 11 (caption, inside the 3D world only), 12 (UI), 12.5 (label), 13 (body), 15 (lead) and 20 (title and figures); nothing sits between steps. Two faces of one family: Sofia Sans Condensed for names, verbs, counts and buttons (uppercase, tracked 0.04 to 0.08em, weight 700 to 800); Sofia Sans for sentences.
 
 **The 12px Floor Rule.** Outside the 3D world's labels no text is smaller than 12px. World labels may go to 10.5px for a secondary line only.
 
@@ -165,7 +190,7 @@ Flat surfaces with soft ambient shadows; no gradients, no glass.
 
 ## Shapes
 
-Rounded but not bubbly: 4px stamps and chips, 8px controls, 10px world labels, 12px dock items, waybill and narrator. Pills only for status (`.st`) and the case story's stamp. Characters are spheres; buildings are crisp boxes with small radii on furniture only.
+Rounded but not bubbly, on a five-step scale (4, 8, 10, 12, pill): 4px stamps, chips and tiny marks, 8px controls, 10px world labels, 12px dock items, waybill and narrator. Pills only for status (`.st`) and the case story's stamp. Characters are spheres; buildings are crisp boxes with small radii on furniture only.
 
 ## Components
 
