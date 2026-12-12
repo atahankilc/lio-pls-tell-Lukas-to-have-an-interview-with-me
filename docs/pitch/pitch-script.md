@@ -29,9 +29,9 @@ us (happy, shocked, sad, desperate), on drawn bodies in a drawn office. No narra
 | 0:05 | Atahan, thumbs-up mood, starts typing. | Atahan: *"Totally. Let me just check."* |
 | 0:07 | A card pops out of his laptop, big in the middle: **NOBODY'S TASK** · confirm delivery date · no owner. It gets taped to the wall. | Atahan: *"Hm. Who owns this one?"* Melike (shocked): *"...I thought you did."* |
 | 0:11 | **FOLLOW-UP** · last chased 23 days ago · no reply. Atahan's face goes to hands-on-head. | Atahan: *"We never followed up?!"* |
-| 0:13 | **CONTRACT § 7.2** · late-delivery penalty · never claimed. Melike sad. | Melike: *"There was a penalty clause?"* |
-| 0:15 | **CONTRACT** · auto-renews in 4 days. | Atahan: *"It renews in FOUR days?!"* |
-| 0:16.5 | The rush: eighteen more cards fly onto the wall, faster and faster; the clock spins to night, coffee mugs pile up, paper stacks up, the phone rings, the room darkens and shakes. Melike pouts. | (sound only: ticking, pops, the phone, a rising drone) |
+| 0:13 | **CONTRACT § 7.2** · late-delivery penalty · never claimed. Melike sad. One strip of tape on the "ZERO DEFECTS · it starts with you" poster gives; it swings and hangs crooked (creak, thump). | Melike: *"There was a penalty clause?"* |
+| 0:15 | **CONTRACT** · auto-renews in 4 days. Smoke rises from behind the laptop; Melike's coffee mug slips out of her hand and shatters, a puddle spreads. | Atahan: *"It renews in FOUR days?!"* |
+| 0:16.5 | The rush: eighteen more cards fly onto the wall, faster and faster; the clock spins to night, coffee mugs pile up, paper stacks up, the phone rings, the room darkens and shakes. The paper stack on the desk catches fire, then the bin; late cards arrive already burning; the plant wilts. Melike pouts. | (sound only: ticking, pops, the phone, fire crackle, a rising drone) |
 | 0:20 | **Freeze.** Hard cut of the sound, the frame goes grey; the camera pushes in on our two faces at their lowest. A heartbeat. | |
 | 0:22 | Caption over the frozen faces. | Melike, quietly: *"Okay. Let's take a breath."* |
 | 0:25 | An inhale and an exhale; the frame fades to the product's background colour, where section 1 starts. | |
@@ -186,19 +186,20 @@ back) for about €31k. Estimate.* Footer: *Free one-week scan on read-only expo
 
 ## 9. Close (4:50–5:00): the same question, a calm answer
 
-**Built:** `opening/story.html?part=close`, rendered to `opening/out/story-close.mp4` (14.5 s; over the 10 s slot,
+**Built:** `opening/story.html?part=close`, rendered to `opening/out/story-close.mp4` (15.8 s; over the 10 s slot,
 see below).
 
 | Time | On screen | Said |
 |---|---|---|
 | +0:00 | The same office, the next morning. The four cards from the opening are still on the wall; one after the other they turn green, **Handled**, and lift off. | (chimes) |
 | +0:01 | Melike walks in with her coffee, happy. | Melike: *"The pump housings for next week... we're good?"* |
-| +0:04.5 | Atahan, relaxed, thumbs up. | Atahan: *"We're good."* |
-| +0:05.5 | The office fades out; our two happy heads stay, side by side. | Narrator: *"Every manufacturer that buys its parts lives with this. Acme was the first."* |
-| +0:11 | **ATEM** · *Your procurement team, made of agents.* · *Keep your line breathing.* | Narrator: *"Atem. Keep your line breathing."* |
+| +0:04.5 | Atahan, relaxed, thumbs up. A used fire extinguisher stands by the desk. | Atahan: *"We're good."* |
+| +0:05.7 | The party: confetti bursts from both corners, Melike hops, Atahan throws both arms up, the plant blooms (pop, party horn). | Melike: *"Yesss!"* Atahan: *"Woo-hoo!"* |
+| +0:07.5 | The office fades out; our two happy heads stay, dancing to the beat. | Narrator: *"Every manufacturer that buys its parts lives with this. Acme was the first."* |
+| +0:12 | The heads lean in and bump (boing, a star burst, more confetti); **ATEM** · *Your procurement team, made of agents.* · *Keep your line breathing.* | Narrator: *"Atem. Keep your line breathing."* |
 
-**Length:** 14.5 s against a 10 s slot. Either section 8 gives up 4 s, or the narrator's first sentence goes and
-the close is about 10 s.
+**Length:** 15.8 s against a 10 s slot. Either section 8 gives up 6 s, or the narrator's first sentence goes and
+the close is about 11 s.
 
 ---
 

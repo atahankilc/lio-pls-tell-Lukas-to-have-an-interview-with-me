@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "cream-palette",
+        "value": "*",
+        "files": [
+          "docs/pitch/opening/story.html"
+        ],
+        "createdAt": "2026-12-12T22:28:06.333Z",
+        "reason": "assistant decided: the background #f1efeb is the Atem product's own world colour (same as Melike's scene.html); the opening fades into it so the cut to the screen recording is seamless"
+      }
+    ]
+  }
+}

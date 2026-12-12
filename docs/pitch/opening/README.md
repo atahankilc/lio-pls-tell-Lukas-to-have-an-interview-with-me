@@ -35,3 +35,34 @@ Needs Node, Python with numpy, and Chrome at `C:/Program Files/Google/Chrome/App
 
 Every alert, number, remark and supplier tag in the scene is a generic example, not data from the customer portal.
 Keep it that way: this repository is public.
+
+# The personal version: `story.html` (opening and close)
+
+A paper-cutout film of the two of us: our heads, cut from photos, on drawn bodies in a drawn office.
+`story.html?part=open` (28 s): Melike asks a happy question, the check turns up a task nobody owns, a follow-up
+nobody sent, a penalty clause nobody read, a renewal in four days, then a rush of problems; freeze on our faces at
+their lowest, "Okay. Let's take a breath." `story.html?part=close` (15.8 s): the same question the next morning, confetti,
+the cards turn green, "We're good.", the name. The beats are in `../pitch-script.md`, sections 0 and 9.
+
+| File | What it does |
+|---|---|
+| `tools/seg.swift` | Apple Vision (macOS): person mask and face boxes of one photo. |
+| `tools/heads.py` | Cuts each head from its photo as a sticker (white rim) into `heads/`, with `heads.json` (face centre, size). |
+| `story.html` | The film. `render(t)`; open `story.html?part=open&t=12` for one frame. |
+| `render_story.js` | `events <part>`, `stills <part> 1,5,9`, `video <part> <out.mp4> [audio.wav]` (headless Chrome + ffmpeg). |
+| `story_voice.py` | The spoken lines with ElevenLabs (a voice for each of us, Sarah narrates) into `vo_story/`. |
+| `story_audio.py` | The soundtrack (plucks, birds, ticking, pops, the phone, the freeze, the breath) under the voices. |
+
+Our photos, the heads and the voices are gitignored: this repository is public.
+
+```
+# heads (photos in ../IMG_*.HEIC): sips -> upright PNG, then
+swiftc -O tools/seg.swift -o /tmp/seg && /tmp/seg <photo.png> <name>.png <name>.json   # per photo
+python tools/heads.py <seg_dir> <upright_png_dir> heads
+npm install
+node render_story.js events open && python story_voice.py open && python story_audio.py open
+node render_story.js video open out/story-open.mp4 story_open.wav      # same with "close"
+```
+
+To use our own voices, record a line and save it as `vo_story/own/<id>.wav` (ids in `story_<part>.events.json`,
+e.g. `open_0` is Melike's first line), then run `story_audio.py` and the video step again.

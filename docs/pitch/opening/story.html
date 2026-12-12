@@ -1,0 +1,599 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+@font-face { font-family: "Sofia"; src: url("node_modules/@fontsource-variable/sofia-sans/files/sofia-sans-latin-wght-normal.woff2") format("woff2"); font-weight: 100 900; }
+@font-face { font-family: "SofiaCond"; src: url("node_modules/@fontsource-variable/sofia-sans-condensed/files/sofia-sans-condensed-latin-wght-normal.woff2") format("woff2"); font-weight: 100 900; }
+html, body { margin: 0; background: #f1efeb; overflow: hidden; }
+canvas { display: block; }
+</style>
+</head>
+<body>
+<canvas id="c" width="1920" height="1080"></canvas>
+<script>
+// The personal opening (story.html?part=open) and close (story.html?part=close) of the Atem pitch film.
+// A paper-cutout film: our own heads, cut from photos (heads/, made by tools/heads.py), on drawn bodies in a
+// drawn office. Open: Melike asks Atahan a happy question; checking it turns up one forgotten thing after another
+// (a task nobody owns, a follow-up nobody sent, a contract clause nobody read) until both are at their lowest;
+// freeze, "Let's take a breath." Close: the same question the next morning, the same office, a calm answer.
+// render(t) draws the frame at t seconds. Every card text is a generic example, never data from the portal.
+const W = 1920, H = 1080;
+const PART = new URLSearchParams(location.search).get("part") || "open";
+const MAIN = document.getElementById("c").getContext("2d");
+const BUF = document.createElement("canvas"); BUF.width = W; BUF.height = H;
+let g = MAIN;
+const K = {
+  bg: "#f1efeb", wall: "#f6f3ee", floor: "#e9dcc6", ink: "#222222", sub: "#7a7a7a", purple: "#8a5cf6",
+  red: "#e5484d", blue: "#3b7be8", orange: "#f07a3a", gold: "#f2c230", green: "#2fb57a", teal: "#22b3b3", dark: "#30343b",
+  coat: "#4a3429", coatD: "#3a281f", scarf: "#a9b0c9", scarfD: "#8f97b3", jacket: "#c8b07a", jacketD: "#b39a63", skin: "#e3b48f",
+};
+const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
+const lerp = (a, b, u) => a + (b - a) * u;
+const ease = u => { u = clamp(u); return u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2; };
+const easeOut = u => 1 - Math.pow(1 - clamp(u), 3);
+const easeIn = u => Math.pow(clamp(u), 2.2);
+const back = u => { u = clamp(u); const c1 = 1.9, c3 = c1 + 1; return 1 + c3 * Math.pow(u - 1, 3) + c1 * Math.pow(u - 1, 2); };
+const hash = n => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
+const mix = (c1, c2, u) => { const p = c => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16)); const a = p(c1), b = p(c2); return `rgb(${a.map((v, i) => Math.round(lerp(v, b[i], clamp(u)))).join(",")})`; };
+function rr(x, y, w, h, r) { g.beginPath(); g.roundRect(x, y, w, h, r); }
+function font(px, wt = 700, fam = "Sofia") { g.font = `${wt} ${px}px ${fam}`; }
+
+// ---------- heads ----------
+const HEADS = {}; let META = {};
+window.ready = (async () => {
+  META = await new Promise((res, rej) => { const x = new XMLHttpRequest(); x.open("GET", "heads/heads.json"); x.onload = () => res(JSON.parse(x.responseText)); x.onerror = rej; x.send(); });
+  await Promise.all(Object.keys(META).map(n => new Promise(res => { const im = new Image(); im.onload = res; im.onerror = res; im.src = `heads/${n}.png`; HEADS[n] = im; })));
+  await document.fonts.load("700 40px Sofia"); await document.fonts.load("800 40px SofiaCond");
+  render(0);
+})();
+// a head cut from a photo: (cx, cy) is the face centre, F the face width in pixels
+function head(name, cx, cy, F, rot = 0, pop = 1, shade = 0) {
+  const im = HEADS[name], m = META[name]; if (!im || !m) return;
+  const s = F / m.face * pop;
+  g.save(); g.translate(cx, cy); g.rotate(rot); g.scale(s, s);
+  g.shadowColor = "rgba(0,0,0,.22)"; g.shadowBlur = 18 / s; g.shadowOffsetY = 8 / s;
+  g.drawImage(im, -m.cx, -m.cy);
+  g.restore();
+}
+// which face is on at time t, from a list [[t, name], ...]; pop: a short overshoot at each swap
+function faceAt(list, t) {
+  let cur = list[0], since = -9;
+  for (const f of list) if (t >= f[0]) { cur = f; since = t - f[0]; }
+  const pop = since < 0.5 ? 1 + 0.16 * Math.sin(Math.PI * clamp(since / 0.35)) : 1;
+  return { name: cur[1], pop };
+}
+
+// ---------- events for the soundtrack ----------
+const EVENTS = []; // [time, kind, param]
+const ev = (t, kind, p = {}) => EVENTS.push([t, kind, p]);
+
+// =====================================================================================
+// the script of each part: who says what when, which face, which cards
+// =====================================================================================
+let LINES, FACES, CARDS, T;
+if (PART === "open") {
+  T = { DUR: 28.0, CHECK: 6.4, DESPAIR: 11.9, POSTER: 14.1, MUGDROP: 16.05, SMOKE: 15.4, FIRE: 16.9, RUSH: 16.6, FREEZE: 20.0, PUSH0: 20.2, PUSH1: 22.8, BREATH: 22.4, INHALE: 24.8, WHITE0: 25.7, WHITE1: 27.6 };
+  // [t0, t1, who, text]
+  LINES = [
+    [0.8, 5.5, "m", "Morning! The pump housings for next week... we're all good, right?"],
+    [5.4, 7.3, "a", "Totally. Let me just check."],
+    [8.2, 10.3, "a", "Hm. Who owns this one?"],
+    [10.2, 11.5, "m", "...I thought you did."],
+    [12.0, 13.6, "a", "We never followed up?!"],
+    [13.9, 15.8, "m", "There was a penalty clause?"],
+    [15.7, 17.9, "a", "It renews in FOUR days?!"],
+    [T.BREATH, T.BREATH + 2.4, "m", "Okay. Let's take a breath."],
+  ];
+  FACES = {
+    m: [[0, "melike_happy"], [10.15, "melike_shock"], [13.8, "melike_sad"], [17.0, "melike_sad2"], [18.3, "melike_pout"]],
+    a: [[0, "atahan_happy"], [T.DESPAIR, "atahan_despair"]],
+  };
+  // hero cards: read big in the middle, then pinned to the wall; then the rush
+  CARDS = [
+    { t: 7.4, title: "NOBODY'S TASK", sub: "Confirm delivery date · no owner", col: K.red, hero: 1 },
+    { t: 11.3, title: "FOLLOW-UP", sub: "Last chased 23 days ago · no reply", col: K.orange, hero: 1 },
+    { t: 13.3, title: "CONTRACT § 7.2", sub: "Late-delivery penalty · never claimed", col: K.blue, hero: 1 },
+    { t: 15.2, title: "CONTRACT", sub: "Auto-renews in 4 days", col: K.blue, hero: 1 },
+  ];
+  const RUSH = [
+    ["STOCK", "Runs out Thursday", K.red], ["INVOICE", "Price +8 % · not in contract", K.red], ["INBOX", "Re: Re: Re: URGENT", K.purple],
+    ["SUPPLIER", "Confirmation 9 days late", K.orange], ["QUALITY", "Certificate expired", K.teal], ["DELIVERY NOTE", "40 boxes · system says 400", K.dark],
+    ["NOBODY'S TASK", "Reply to supplier question", K.red], ["FOLLOW-UP", "Promised Monday · nothing came", K.orange], ["CONTRACT", "Minimum volume clause", K.blue],
+    ["PLANNING", "Line stop risk · week 51", K.red], ["INBOX", "Can you check this?", K.purple], ["ERP", "Cancelled order · goods received", K.dark],
+    ["PENALTY", "Late delivery · not claimed", K.red], ["FOLLOW-UP", "Waiting since October", K.orange], ["CONTRACT", "Price review overdue", K.blue],
+    ["INBOX", "Quick question!", K.purple], ["STOCK", "System 3 · shelf 0", K.gold], ["SUPPLIER", "New lead time: 14 weeks", K.orange],
+  ];
+  let tr = T.RUSH, step = 0.36;
+  RUSH.forEach(([title, sub, col]) => { CARDS.push({ t: tr, title, sub, col }); tr += step; step = Math.max(0.1, step * 0.86); });
+} else {
+  T = { DUR: 15.8, FREEZE: 99, PARTY: 5.75, OUT0: 7.5, OUT1: 8.9, BUMP: 12.1, TITLE: 12.4 };
+  LINES = [
+    [1.3, 4.4, "m", "The pump housings for next week... we're good?"],
+    [4.5, 5.6, "a", "We're good."],
+    [5.8, 6.9, "m", "Yesss!"],
+    [6.15, 7.3, "a", "Woo-hoo!"],
+    [7.2, 12.3, "n", "Every manufacturer that buys its parts lives with this. Acme was the first."],
+    [T.TITLE, T.TITLE + 2.5, "n", "Atem. Keep your line breathing."],
+  ];
+  FACES = { m: [[0, "melike_happy"]], a: [[0, "atahan_happy"]] };
+  CARDS = [
+    { t: -9, title: "NOBODY'S TASK", sub: "Confirm delivery date · no owner", col: K.red, hero: 1, done: 0.5 },
+    { t: -9, title: "FOLLOW-UP", sub: "Last chased 23 days ago · no reply", col: K.orange, hero: 1, done: 1.1 },
+    { t: -9, title: "CONTRACT § 7.2", sub: "Late-delivery penalty · never claimed", col: K.blue, hero: 1, done: 1.7 },
+    { t: -9, title: "CONTRACT", sub: "Auto-renews in 4 days", col: K.blue, hero: 1, done: 2.3 },
+  ];
+}
+LINES.forEach(([t0, t1, who, text], i) => ev(t0, "say", { id: `${PART}_${i}`, who, text, t1 }));
+CARDS.forEach((c, i) => {
+  // wall slots: scattered over the back wall, heroes in the free spots first
+  const slots = [[820, 300], [1440, 240], [760, 120], [1300, 110], [330, 590], [1640, 560]];
+  if (c.hero) [c.x, c.y] = slots[i];
+  else { [c.x, c.y] = [80 + hash(i * 3.1) * 1760, 70 + hash(i * 7.7) * 560]; }
+  c.rot = (hash(i * 5.3) - 0.5) * 0.22;
+  c.fly = c.hero ? 0.45 : 0.42;
+  c.read = c.hero ? 1.05 : 0;
+  if (c.t >= 0) { ev(c.t, "card", { hero: !!c.hero, i }); ev(c.t + c.fly + c.read + (c.hero ? 0.35 : 0), "pin", { hero: !!c.hero }); }
+});
+if (PART === "open") { ev(T.POSTER, "creak"); ev(T.MUGDROP + 0.45, "crash"); ev(T.FIRE, "fire"); }
+else { ev(T.PARTY, "party"); ev(T.BUMP, "bump"); }
+[].forEach(() => {
+  if (c.done) ev(c.done, "done", { i });
+});
+
+// ---------- positions ----------
+const FLOOR_Y = 790;
+const DESK = { x0: 820, x1: 1720, y: 712 };
+const LAPTOP = { x: 1200, y: 712, w: 300, h: 165 };
+const A = { x: 1200, faceY: 440, F: 165 };   // Atahan, seated behind the desk
+const M = { x: 590, faceY: 330, F: 150 };    // Melike, standing left of the desk
+
+// time of day (0 morning, 1 night) and the office clock
+const dayAt = t => PART === "open" ? easeIn(clamp((t - T.CHECK) / (T.FREEZE - 0.6 - T.CHECK))) : 0;
+const hourAt = t => PART === "open" ? 9 + 13.5 * dayAt(t) : 8.75 + t / 60;
+const stressAt = t => PART === "open" ? clamp((t - 8) / (T.FREEZE - 8)) : 0;
+const talking = (who, t) => LINES.some(([t0, t1, w]) => w === who && t > t0 + 0.1 && t < t1 - 0.25);
+
+// =====================================================================================
+// drawing
+// =====================================================================================
+function wallAndWindow(t) {
+  const d = dayAt(t);
+  g.fillStyle = mix(K.wall, "#e3dfe6", d); g.fillRect(0, 0, W, FLOOR_Y);
+  // skirting and floor
+  g.fillStyle = mix("#ffffff", "#d9d5dd", d); g.fillRect(0, FLOOR_Y - 14, W, 14);
+  const fl = g.createLinearGradient(0, FLOOR_Y, 0, H); fl.addColorStop(0, mix(K.floor, "#b9ad9a", d)); fl.addColorStop(1, mix("#dccbb0", "#a89c88", d));
+  g.fillStyle = fl; g.fillRect(0, FLOOR_Y, W, H - FLOOR_Y);
+  g.strokeStyle = "rgba(120,90,50,.10)"; g.lineWidth = 2;
+  for (let k = -8; k < 20; k++) { g.beginPath(); g.moveTo(960 + k * 120, FLOOR_Y); g.lineTo(960 + k * 230, H); g.stroke(); }
+  // window with the factory town behind it
+  const wx = 110, wy = 110, ww = 420, wh = 360;
+  const sky = g.createLinearGradient(0, wy, 0, wy + wh);
+  sky.addColorStop(0, mix(d < 0.6 ? "#bcdcf4" : "#f0a36d", "#1d2740", clamp((d - 0.55) / 0.45)));
+  sky.addColorStop(1, mix(d < 0.5 ? "#e6f2fb" : "#f6cf98", "#3a3f63", clamp((d - 0.55) / 0.45)));
+  g.save(); rr(wx, wy, ww, wh, 6); g.clip();
+  g.fillStyle = sky; g.fillRect(wx, wy, ww, wh);
+  // sun going down, then the moon
+  const sunY = lerp(wy + 70, wy + wh + 40, clamp(d / 0.75));
+  g.fillStyle = mix("#fff4c2", "#ff9a52", d); g.beginPath(); g.arc(wx + 300, sunY, 34, 0, Math.PI * 2); g.fill();
+  if (d > 0.75) { g.globalAlpha = clamp((d - 0.75) / 0.2); g.fillStyle = "#f4f1e6"; g.beginPath(); g.arc(wx + 110, wy + 70, 22, 0, Math.PI * 2); g.fill();
+    for (let s = 0; s < 14; s++) { g.fillRect(wx + hash(s) * ww, wy + hash(s + 9) * wh * 0.5, 2.5, 2.5); } g.globalAlpha = 1; }
+  // town: halls, a chimney
+  g.fillStyle = mix("#9fb3c4", "#151a2c", d);
+  for (let k = 0; k < 7; k++) { const bx = wx + k * 64 - 10, bh = 60 + hash(k + 2) * 90; g.fillRect(bx, wy + wh - bh, 58, bh); }
+  g.fillRect(wx + 250, wy + wh - 230, 22, 230);
+  // windows of the town light up at night
+  if (d > 0.6) { g.fillStyle = `rgba(255,214,120,${clamp((d - 0.6) * 2.5)})`; for (let k = 0; k < 18; k++) g.fillRect(wx + hash(k * 3) * ww, wy + wh - 20 - hash(k * 5) * 110, 6, 8); }
+  g.restore();
+  g.strokeStyle = "#ffffff"; g.lineWidth = 14; rr(wx, wy, ww, wh, 6); g.stroke();
+  g.lineWidth = 8; g.beginPath(); g.moveTo(wx + ww / 2, wy); g.lineTo(wx + ww / 2, wy + wh); g.moveTo(wx, wy + wh * 0.55); g.lineTo(wx + ww, wy + wh * 0.55); g.stroke();
+  g.fillStyle = "#ffffff"; g.fillRect(wx - 20, wy + wh + 4, ww + 40, 14);
+  // the clock
+  clock(1710, 150, 64, hourAt(t));
+  // a plant on the floor, a poster
+  const pu = PART === "open" ? t - T.POSTER : -1;
+  const ang = pu > 0 ? -0.66 * (1 - Math.exp(-pu * 3.2) * Math.cos(pu * 11)) : 0;
+  g.save(); g.translate(1750, 330); g.rotate(ang);   // it hangs from its top-right corner
+  g.fillStyle = mix("#ffffff", "#e8e4ec", d); g.shadowColor = "rgba(0,0,0,.12)"; g.shadowBlur = 10; rr(-230, 0, 230, 300, 6); g.fill(); g.shadowBlur = 0;
+  g.fillStyle = K.purple; g.globalAlpha = 0.85; rr(-205, 25, 180, 120, 4); g.fill(); g.globalAlpha = 1;
+  font(26, 800, "SofiaCond"); g.fillStyle = K.ink; g.fillText("ZERO DEFECTS", -202, 185);
+  font(20, 500); g.fillStyle = K.sub; g.fillText("it starts with you", -202, 215);
+  g.fillStyle = "rgba(255,240,180,.8)"; g.fillRect(-22, -8, 30, 18);
+  g.restore();
+  if (pu <= 0) { g.fillStyle = "rgba(255,240,180,.8)"; g.fillRect(1512, 322, 30, 18); }
+  const wilt = PART === "open" ? stressAt(t) : 0;
+  plant(1840, FLOOR_Y + 40, wilt, PART === "close" ? easeOut((t - T.PARTY - 0.2) / 0.5) : 0);
+
+}
+function clock(x, y, r, hour) {
+  g.fillStyle = "#ffffff"; g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
+  g.strokeStyle = K.ink; g.lineWidth = 6; g.stroke();
+  for (let k = 0; k < 12; k++) { const a = k / 12 * Math.PI * 2; g.lineWidth = 3; g.beginPath(); g.moveTo(x + Math.cos(a) * r * 0.78, y + Math.sin(a) * r * 0.78); g.lineTo(x + Math.cos(a) * r * 0.9, y + Math.sin(a) * r * 0.9); g.stroke(); }
+  const hA = (hour % 12) / 12 * Math.PI * 2 - Math.PI / 2, mA = (hour % 1) * Math.PI * 2 - Math.PI / 2;
+  g.lineCap = "round"; g.lineWidth = 7; g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(hA) * r * 0.5, y + Math.sin(hA) * r * 0.5); g.stroke();
+  g.lineWidth = 4; g.strokeStyle = K.red; g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(mA) * r * 0.78, y + Math.sin(mA) * r * 0.78); g.stroke();
+  g.fillStyle = K.ink; g.beginPath(); g.arc(x, y, 6, 0, Math.PI * 2); g.fill();
+}
+function plant(x, y, wilt = 0, bloom = 0) {
+  // wilts with the stress (leaves droop and go brown); blooms when we cheer
+  g.fillStyle = mix("#2fb57a", "#9a8a4a", wilt);
+  [[0, -150, 46], [-40, -110, 36], [42, -105, 38], [-10, -200, 34], [30, -185, 28]].forEach(([dx, dy, r], i) => { g.beginPath(); g.arc(x + dx * (1 + wilt * 0.9), y + dy * (1 - wilt * 0.55) + wilt * 20, r * (1 - wilt * 0.25), 0, Math.PI * 2); g.fill(); });
+  if (bloom > 0) [[-12, -212], [34, -190], [-44, -128], [44, -116]].forEach(([dx, dy], i) => {
+    const r = 20 * back(clamp(bloom * 1.4 - i * 0.12));
+    if (r <= 0) return;
+    g.fillStyle = ["#f06aa0", "#f2c230", "#f06aa0", "#f2c230"][i];
+    for (let k = 0; k < 5; k++) { const a = k / 5 * Math.PI * 2; g.beginPath(); g.arc(x + dx + Math.cos(a) * r * 0.6, y + dy + Math.sin(a) * r * 0.6, r * 0.5, 0, Math.PI * 2); g.fill(); }
+    g.fillStyle = "#ffffff"; g.beginPath(); g.arc(x + dx, y + dy, r * 0.35, 0, Math.PI * 2); g.fill();
+  });
+  g.fillStyle = "#d6cbb8"; rr(x - 50, y - 90, 100, 90, [6, 6, 16, 16]); g.fill();
+}
+// the day after: a fire extinguisher by the desk, a little sticker on it
+function extinguisher(x, y) {
+  g.fillStyle = "#d8332f"; rr(x - 26, y - 130, 52, 130, [22, 22, 8, 8]); g.fill();
+  g.fillStyle = "#30343b"; rr(x - 10, y - 150, 20, 22, 4); g.fill(); g.fillRect(x + 4, y - 148, 34, 8);
+  g.fillStyle = "#ffffff"; rr(x - 18, y - 90, 36, 30, 4); g.fill();
+  font(15, 800, "SofiaCond"); g.fillStyle = K.ink; g.textAlign = "center"; g.fillText("USED", x, y - 70); g.textAlign = "left";
+}
+// flames, licking upward from a base line
+function flames(x, y, w, h, t, a) {
+  if (a <= 0) return;
+  const n = 7;
+  [["#f07a3a", 1], ["#f2c230", 0.6], ["#fff4c2", 0.3]].forEach(([col, k]) => {
+    g.fillStyle = col;
+    for (let i = 0; i < n; i++) {
+      const fx = x + (i / (n - 1) - 0.5) * w * 0.9, wk = w / n * 0.9 * k + 6;
+      const hk = h * a * k * (0.55 + 0.45 * hash(i)) * (0.8 + 0.25 * Math.sin(t * 13 + i * 2.1));
+      const sway = Math.sin(t * 9 + i * 1.7) * wk * 0.6;
+      g.beginPath(); g.moveTo(fx - wk, y); g.quadraticCurveTo(fx - wk, y - hk * 0.55, fx + sway, y - hk); g.quadraticCurveTo(fx + wk, y - hk * 0.55, fx + wk, y); g.closePath(); g.fill();
+    }
+  });
+}
+function smoke(x, y, t, t0, a) {
+  if (a <= 0) return;
+  for (let i = 0; i < 14; i++) {
+    const age = ((t - t0) * 0.9 + i / 14 * 2.2) % 2.2;
+    if (t - t0 < i / 14 * 2.2 / 0.9 * 0 ) continue;
+    const r = 18 + age * 38, yy = y - age * 170, xx = x + Math.sin(i * 2.3 + age * 2) * 24 + age * 30;
+    g.fillStyle = `rgba(70,70,78,${0.32 * a * (1 - age / 2.2)})`; g.beginPath(); g.arc(xx, yy, r, 0, Math.PI * 2); g.fill();
+  }
+}
+// a problem card, in the product's label style
+function card(x, y, title, sub, col, s = 1, rot = 0, a = 1) {
+  if (a <= 0 || s <= 0) return;
+  g.save(); g.globalAlpha *= a; g.translate(x, y); g.rotate(rot); g.scale(s, s);
+  font(26, 800, "SofiaCond"); const tw = g.measureText(title).width;
+  font(22, 500); const sw = g.measureText(sub).width;
+  const w = Math.max(tw + 56, sw + 36), h = 78;
+  g.fillStyle = "rgba(0,0,0,.12)"; rr(-w / 2 + 3, -h / 2 + 6, w, h, 10); g.fill();
+  g.fillStyle = "#ffffff"; rr(-w / 2, -h / 2, w, h, 10); g.fill();
+  g.fillStyle = col; rr(-w / 2, -h / 2, 8, h, [10, 0, 0, 10]); g.fill();
+  g.fillStyle = col; rr(-w / 2 + 20, -h / 2 + 15, 14, 14, 3); g.fill();
+  font(26, 800, "SofiaCond"); g.fillStyle = K.ink; g.textBaseline = "middle"; g.fillText(title, -w / 2 + 42, -h / 2 + 23);
+  font(22, 500); g.fillStyle = K.sub; g.fillText(sub, -w / 2 + 20, -h / 2 + 55);
+  // a strip of tape
+  g.fillStyle = "rgba(255,240,180,.75)"; g.save(); g.translate(0, -h / 2); g.rotate(-0.05); g.fillRect(-28, -10, 56, 20); g.restore();
+  g.textBaseline = "alphabetic"; g.restore();
+}
+function cardState(c, t) {
+  const from = [LAPTOP.x, LAPTOP.y - 90];
+  const t0 = c.t, t1 = t0 + c.fly, t2 = t1 + c.read, t3 = t2 + (c.hero ? 0.35 : 0);
+  if (t < t0) return null;
+  const mid = [960, 175];
+  if (c.hero) {
+    if (t < t1) { const u = easeOut((t - t0) / c.fly); return { x: lerp(from[0], mid[0], u), y: lerp(from[1], mid[1], u) - Math.sin(Math.PI * u) * 60, s: lerp(0.3, 1.55, back(u)), rot: 0 }; }
+    if (t < t2) return { x: mid[0], y: mid[1] + Math.sin((t - t1) * 3) * 3, s: 1.55, rot: 0 };
+    const u = ease((t - t2) / (t3 - t2));
+    return { x: lerp(mid[0], c.x, u), y: lerp(mid[1], c.y, u), s: lerp(1.55, 0.9, u), rot: lerp(0, c.rot, u) };
+  }
+  const u = easeOut((t - t0) / c.fly);
+  return { x: lerp(from[0], c.x, u), y: lerp(from[1], c.y, u) - Math.sin(Math.PI * u) * 120, s: lerp(0.3, 0.85, u), rot: lerp(0, c.rot, u) * (1 + (1 - u) * 6) };
+}
+function wallCards(t, front) {
+  CARDS.forEach(c => {
+    const st = cardState(c, t); if (!st) return;
+    const flying = t < c.t + c.fly + c.read + (c.hero ? 0.35 : 0);
+    if (flying !== front) return;
+    if (c.done && t > c.done) {
+      // handled: turns green, then lifts off the wall
+      const u = easeIn((t - c.done - 0.7) / 0.6);
+      card(st.x, st.y - u * 140, c.title, "Handled", K.green, st.s * (1 + 0.15 * Math.sin(Math.PI * clamp((t - c.done) / 0.3))), st.rot * (1 - u), 1 - u);
+      return;
+    }
+    card(st.x, st.y, c.title, c.sub, c.col, st.s, st.rot);
+    // late in the rush, some cards arrive already burning
+    if (PART === "open" && !c.hero && c.t > T.FIRE && hash(c.t * 7) > 0.4) {
+      g.save(); g.translate(st.x, st.y); g.rotate(st.rot); flames(-40, -34, 90 * st.s, 90 * st.s, t + c.t, 1); g.restore();
+    }
+  });
+}
+// ---------- Melike: standing, coat and scarf, a coffee mug ----------
+function melike(t, x, opts = {}) {
+  const hop = PART === "close" && t > T.PARTY && t < T.PARTY + 1.6 ? -Math.abs(Math.sin((t - T.PARTY) * Math.PI * 2.5)) * 70 : 0;
+  g.save(); g.translate(0, hop); melikeBody(t, x, opts); g.restore();
+}
+function melikeBody(t, x, opts = {}) {
+  const st = stressAt(t);
+  const walkU = opts.walk ?? 1;
+  const step = walkU < 1 ? Math.abs(Math.sin(walkU * Math.PI * 5)) : 0;
+  const talk = talking("m", t) ? Math.sin(t * 24) * 3 : 0;
+  const sag = st * 26;
+  const fy = M.faceY + sag - step * 14 + talk;
+  const sh = fy + M.F * 0.95;              // shoulder line
+  // legs
+  g.fillStyle = "#2a2a30";
+  const lw = 34, legY = 870;
+  [-1, 1].forEach(s => { const sw = walkU < 1 ? Math.sin(walkU * Math.PI * 5 + (s > 0 ? Math.PI : 0)) * 18 : 0; rr(x + s * 26 - lw / 2 + sw, legY - 20, lw, FLOOR_Y + 210 - legY, 12); g.fill(); });
+  g.fillStyle = "#1c1c20"; [-1, 1].forEach(s => { const sw = walkU < 1 ? Math.sin(walkU * Math.PI * 5 + (s > 0 ? Math.PI : 0)) * 18 : 0; rr(x + s * 26 - 30 + sw + s * 8, FLOOR_Y + 186, 60, 26, 12); g.fill(); });
+  // coat
+  g.fillStyle = K.coat;
+  g.beginPath(); g.moveTo(x - 92 + sag * 0.6, sh); g.quadraticCurveTo(x, sh - 26, x + 92 - sag * 0.6, sh);
+  g.lineTo(x + 112, legY + 10); g.lineTo(x - 112, legY + 10); g.closePath(); g.fill();
+  g.fillStyle = K.coatD; g.fillRect(x - 3, sh + 20, 6, legY - sh - 10);
+  // scarf: a loop at the neck and two ends hanging
+  g.fillStyle = K.scarf; rr(x - 70, sh - 34, 140, 62, 30); g.fill();
+  g.fillStyle = K.scarfD; rr(x - 30, sh + 10, 44, 240 + sag, 14); g.fill();
+  g.fillStyle = K.scarf; rr(x + 2, sh + 14, 40, 200 + sag, 14); g.fill();
+  // arms: the right one holds a mug in front, the left hangs (and droops with stress)
+  const mugX = x + 70 - st * 30, mugY = sh + 150 + st * 80;
+  arm(x + 84 - sag * 0.6, sh + 18, mugX - 10, mugY + 10, K.coat);
+  arm(x - 84 + sag * 0.6, sh + 18, x - 106, sh + 230 + st * 30, K.coat);
+  g.fillStyle = K.skin; g.beginPath(); g.arc(x - 106, sh + 236 + st * 30, 17, 0, Math.PI * 2); g.fill();
+  const drop = PART === "open" ? t - T.MUGDROP : -1;
+  if (drop < 0) mug(mugX, mugY, st > 0.6 ? 0 : 1, t);
+  else {
+    // the mug falls, spins, breaks; a puddle spreads
+    const u = clamp(drop / 0.45), gx = mugX + 90 * u, gy = mugY + (FLOOR_Y + 170 - mugY) * u * u;
+    g.fillStyle = K.skin; g.beginPath(); g.arc(mugX - 18, mugY + 4, 17, 0, Math.PI * 2); g.fill();
+    if (u < 1) { g.save(); g.translate(gx, gy); g.rotate(u * 5); g.fillStyle = "#ffffff"; rr(-26, -34, 52, 60, [4, 4, 12, 12]); g.fill(); g.fillStyle = K.purple; g.fillRect(-26, -14, 52, 10); g.restore();
+      g.fillStyle = "#6b4426"; for (let k = 0; k < 6; k++) { g.beginPath(); g.arc(gx - 20 + k * 8, gy - 30 - u * 40 + hash(k) * 30, 6, 0, Math.PI * 2); g.fill(); } }
+    else {
+      const p = easeOut((drop - 0.45) / 0.8);
+      g.fillStyle = "rgba(107,68,38,.85)"; g.beginPath(); g.ellipse(mugX + 90, FLOOR_Y + 190, 30 + 90 * p, 8 + 18 * p, 0, 0, Math.PI * 2); g.fill();
+      g.fillStyle = "#ffffff"; [[-30, -6, 0.4], [10, -12, -0.6], [40, -4, 1.2]].forEach(([dx, dy, r]) => { g.save(); g.translate(mugX + 90 + dx, FLOOR_Y + 182 + dy); g.rotate(r); rr(-14, -10, 28, 20, 4); g.fill(); g.restore(); });
+    }
+  }
+  // the head on top
+  const f = faceAt(FACES.m, t);
+  head(f.name, x, fy, M.F, Math.sin(t * 1.7) * 0.03 + (talk ? 0.02 : 0) - st * 0.07, f.pop);
+}
+function arm(x0, y0, x1, y1, col) { g.strokeStyle = col; g.lineCap = "round"; g.lineWidth = 46; g.beginPath(); g.moveTo(x0, y0); g.quadraticCurveTo((x0 + x1) / 2 + 14, (y0 + y1) / 2 + 30, x1, y1); g.stroke(); }
+function mug(x, y, steam, t) {
+  g.fillStyle = "#ffffff"; rr(x - 26, y - 34, 52, 60, [4, 4, 12, 12]); g.fill();
+  g.strokeStyle = "#ffffff"; g.lineWidth = 8; g.beginPath(); g.arc(x + 28, y - 4, 14, -1.3, 1.3); g.stroke();
+  g.fillStyle = K.purple; g.fillRect(x - 26, y - 14, 52, 10);
+  g.fillStyle = K.skin; g.beginPath(); g.arc(x - 18, y + 4, 17, 0, Math.PI * 2); g.fill();
+  if (steam > 0) { g.strokeStyle = "rgba(160,160,160,.5)"; g.lineWidth = 4; for (let k = 0; k < 2; k++) { g.beginPath(); for (let j = 0; j < 12; j++) { const yy = y - 40 - j * 6, xx = x - 8 + k * 16 + Math.sin(t * 4 + j * 0.6 + k) * 5; j ? g.lineTo(xx, yy) : g.moveTo(xx, yy); } g.stroke(); } }
+}
+// ---------- Atahan: seated behind the desk, khaki jacket ----------
+function atahanBody(t, pose) {
+  const st = stressAt(t);
+  const talk = talking("a", t) ? Math.sin(t * 22) * 3 : 0;
+  const type = pose.typing ? Math.sin(t * 30) * 4 : 0;
+  const jump = pose.cheer ? -Math.abs(Math.sin(t * 7)) * 26 * pose.cheer : 0;
+  const fy = A.faceY + st * 30 + talk + jump, x = A.x;
+  const sh = fy + A.F * 0.98;
+  // chair back
+  g.fillStyle = "#3a3d44"; rr(x - 170, sh - 40, 340, 330, 40); g.fill();
+  // torso
+  g.fillStyle = K.jacket; g.beginPath(); g.moveTo(x - 135, sh + 10); g.quadraticCurveTo(x, sh - 30, x + 135, sh + 10); g.lineTo(x + 150, DESK.y + 20); g.lineTo(x - 150, DESK.y + 20); g.closePath(); g.fill();
+  g.fillStyle = K.jacketD; g.fillRect(x - 3, sh + 10, 6, DESK.y - sh);
+  // arms: typing (hands at the laptop), or hands up on the head (despair), or a thumbs-up
+  const up = pose.handsUp || 0, thumb = pose.thumb || 0;
+  [-1, 1].forEach(s => {
+    const sx = x + s * 125, sy = sh + 30;
+    const typeX = x + s * 110, typeY = DESK.y + 4 + (s > 0 ? type : -type);
+    const headX = x + s * A.F * 0.62, headY = fy + 10;
+    let ex = lerp(typeX, headX, up), ey = lerp(typeY, headY, up);
+    if (s > 0 && thumb) { ex = lerp(ex, x + 230, thumb); ey = lerp(ey, sh - 20, thumb); }
+    const ch = pose.cheer || 0;
+    if (ch) { ex = lerp(ex, x + s * (190 + Math.sin(t * 14) * 14), ch); ey = lerp(ey, fy - 170 + Math.cos(t * 14 + s) * 12, ch); }
+    arm(sx, sy, ex, ey, K.jacket);
+    if (ch > 0.5) { g.fillStyle = K.skin; g.beginPath(); g.arc(ex, ey, 26, 0, Math.PI * 2); g.fill(); }
+    if (s > 0 && thumb > 0.5) thumbsUp(ex, ey);
+  });
+  return { fy, talk };
+}
+// a fist seen from the side, thumb up
+function thumbsUp(x, y) {
+  g.save(); g.translate(x, y - 6);
+  g.fillStyle = K.skin; g.strokeStyle = "#c48f6a"; g.lineWidth = 3;
+  rr(-30, -26, 60, 54, 16); g.fill();                        // the fist
+  for (let k = 0; k < 3; k++) { g.beginPath(); g.moveTo(4, -12 + k * 14); g.lineTo(28, -12 + k * 14); g.stroke(); }  // curled fingers
+  g.save(); g.translate(-14, -22); g.rotate(-0.25); rr(-11, -46, 24, 52, 12); g.fill(); g.restore();  // the thumb, leaning back
+  g.restore();
+}
+function atahanHead(t, b, pose) {
+  const st = stressAt(t);
+  const f = faceAt(FACES.a, t);
+  head(f.name, A.x, b.fy, A.F * (f.name === "atahan_despair" ? 1.12 : 1), Math.sin(t * 1.5 + 1) * 0.03 + st * 0.05 + (pose.shake ? Math.sin(t * 40) * 0.02 * pose.shake : 0), f.pop);
+}
+function desk(t) {
+  // top and the front panel
+  g.fillStyle = "#ffffff"; rr(DESK.x0, DESK.y, DESK.x1 - DESK.x0, 30, 6); g.fill();
+  g.fillStyle = "#ece8e1"; g.fillRect(DESK.x0 + 20, DESK.y + 30, DESK.x1 - DESK.x0 - 40, 200);
+  g.fillStyle = "#e0dbd2"; g.fillRect(DESK.x0 + 20, DESK.y + 30, DESK.x1 - DESK.x0 - 40, 10);
+  g.fillStyle = "#d2ccc1"; [DESK.x0 + 30, DESK.x1 - 70].forEach(lx => g.fillRect(lx, DESK.y + 230, 40, FLOOR_Y + 200 - DESK.y - 230));
+}
+function laptop(t) {
+  const { x, y, w, h } = LAPTOP;
+  g.fillStyle = "#3a3d44"; rr(x - w / 2, y - h, w, h, 10); g.fill();
+  g.fillStyle = "#4a4e57"; g.beginPath(); g.arc(x, y - h / 2, 16, 0, Math.PI * 2); g.fill();
+  g.fillStyle = "#2b2e33"; rr(x - w / 2 - 20, y - 6, w + 40, 12, 4); g.fill();
+}
+// things on the desk: a phone that rings, mugs that pile up, a stack of paper that grows
+function deskStuff(t) {
+  const PH = PART === "open";
+  const ring = PH && t > T.RUSH && t < T.FREEZE ? Math.sin(t * 60) * 5 * (Math.sin(t * 6) > 0 ? 1 : 0) : 0;
+  g.save(); g.translate(1560 + ring, DESK.y - 8); g.rotate(ring * 0.01);
+  g.fillStyle = "#30343b"; rr(-60, -26, 120, 34, 8); g.fill(); g.fillStyle = "#4a4e57"; rr(-48, -50, 96, 28, 14); g.fill(); g.restore();
+  if (ring && Math.sin(t * 6) > 0) { g.strokeStyle = K.red; g.lineWidth = 4; [0, 1].forEach(k => { g.beginPath(); g.arc(1560, DESK.y - 40, 80 + k * 24, -2.4, -0.7); g.stroke(); }); }
+  const mugs = PH ? Math.floor(1 + dayAt(t) * 4) : 1;
+  for (let k = 0; k < mugs; k++) { const mx = 920 + k * 64, my = DESK.y - 4; g.fillStyle = "#ffffff"; rr(mx - 22, my - 50, 44, 50, [4, 4, 10, 10]); g.fill(); g.fillStyle = [K.purple, K.orange, K.teal, K.gold, K.green][k]; g.fillRect(mx - 22, my - 34, 44, 8); }
+  if (!PH) extinguisher(775, FLOOR_Y + 195);
+  if (PH) {
+    const sheets = Math.floor(clamp((t - T.RUSH) / (T.FREEZE - T.RUSH)) * 26);
+    for (let k = 0; k < sheets; k++) { g.fillStyle = k % 2 ? "#ffffff" : "#f4f1ea"; g.save(); g.translate(1420 + (hash(k) - 0.5) * 30, DESK.y - 6 - k * 7); g.rotate((hash(k + 3) - 0.5) * 0.2); g.fillRect(-70, -5, 140, 8); g.restore(); }
+    const fireA = easeOut((t - T.FIRE) / 1.2), top = DESK.y - 6 - sheets * 7;
+    smoke(LAPTOP.x + 60, LAPTOP.y - LAPTOP.h, t, T.SMOKE, clamp((t - T.SMOKE) / 0.8));
+    smoke(1420, top - 40, t, T.FIRE, fireA);
+    flames(1420, top + 4, 170, 210, t, fireA);
+    // the bin by the desk catches too
+    g.fillStyle = "#8a8f99"; rr(1735, FLOOR_Y + 80, 80, 110, [4, 4, 10, 10]); g.fill();
+    flames(1775, FLOOR_Y + 84, 90, 130, t + 0.7, easeOut((t - T.FIRE - 0.9) / 1.0));
+  }
+}
+// a speech bubble from (ax, ay); side -1 left of the speaker, +1 right
+function speech(t) {
+  LINES.forEach(([t0, t1, who, text], i) => {
+    if (t < t0 || t > t1 + 0.25 || who === "n") return;
+    const a = clamp((t1 + 0.25 - t) / 0.25), s = back((t - t0) / 0.3);
+    const big = i === LINES.length - 1 && PART === "open";
+    if (big) return; // the last line of the opening is a caption, drawn by the camera layer
+    const m = who === "m";
+    const ax = m ? M.x - 60 : A.x + 120, ay = m ? M.faceY - 110 : A.faceY - 80;
+    const bx = m ? 380 : 1610, by = m ? 120 : 250;
+    font(40, 700); const words = text.split(" "), linesOut = []; let cur = "";
+    words.forEach(w => { const tryL = cur ? cur + " " + w : w; if (g.measureText(tryL).width > 520 && cur) { linesOut.push(cur); cur = w; } else cur = tryL; });
+    linesOut.push(cur);
+    const tw = Math.max(...linesOut.map(l => g.measureText(l).width)), bw = tw + 60, bh = linesOut.length * 50 + 34;
+    g.save(); g.globalAlpha = a; g.translate(bx, by); g.scale(s, s);
+    g.fillStyle = "rgba(0,0,0,.10)"; rr(-bw / 2 + 4, -bh / 2 + 7, bw, bh, 28); g.fill();
+    g.fillStyle = "#ffffff"; rr(-bw / 2, -bh / 2, bw, bh, 28); g.fill();
+    g.beginPath(); const tx = (ax - bx) * 0.35, ty = bh / 2 - 4; g.moveTo(tx - 22, ty); g.lineTo(tx + 22, ty); g.lineTo((ax - bx) / s, (ay - by) / s); g.closePath(); g.fill();
+    g.fillStyle = K.ink; g.textAlign = "center"; g.textBaseline = "middle";
+    linesOut.forEach((l, k) => g.fillText(l, 0, -bh / 2 + 17 + 25 + k * 50));
+    g.restore(); g.textAlign = "left"; g.textBaseline = "alphabetic";
+  });
+}
+function spaced(text, x, y, px, col, spacing, a = 1) {
+  if (a <= 0) return;
+  g.save(); g.globalAlpha = a; font(px, 800);
+  const chars = [...text], widths = chars.map(c => g.measureText(c).width);
+  const total = widths.reduce((s, w) => s + w, 0) + spacing * (chars.length - 1);
+  g.translate(x, y); g.transform(1, 0, -0.2, 1, 0, 0);
+  let cx = -total / 2;
+  chars.forEach((c, i) => { g.fillStyle = "rgba(0,0,0,.10)"; g.fillText(c, cx + 3, 5); g.fillStyle = col; g.fillText(c, cx, 0); cx += widths[i] + spacing; });
+  g.restore();
+}
+
+// =====================================================================================
+// the two parts
+// =====================================================================================
+function office(t, pose) {
+  wallAndWindow(t);
+  wallCards(t, false);
+  const walk = PART === "open" ? clamp((t - 0.0) / 0.9) : clamp((t - 0.6) / 0.9);
+  const mx = lerp(-260, M.x, easeOut(walk));
+  const b = atahanBody(t, pose);
+  laptop(t);
+  atahanHead(t, b, pose);
+  desk(t);
+  deskStuff(t);
+  melike(t, mx, { walk });
+  wallCards(t, true);
+}
+function renderOpen(t) {
+  const tf = Math.min(t, T.FREEZE);   // the world stops at the freeze
+  const pose = {
+    typing: tf > T.CHECK && tf < T.DESPAIR ? 1 : 0,
+    handsUp: easeOut((tf - T.DESPAIR) / 0.35),
+    shake: stressAt(tf),
+  };
+  g = BUF.getContext("2d"); g.setTransform(1, 0, 0, 1, 0, 0);
+  office(tf, pose);
+  // stress: the room closes in
+  const st = stressAt(tf);
+  if (st > 0) { const v = g.createRadialGradient(W / 2, H / 2, 300, W / 2, H / 2, 1200); v.addColorStop(0, "rgba(40,20,30,0)"); v.addColorStop(1, `rgba(40,20,30,${0.45 * st})`); g.fillStyle = v; g.fillRect(0, 0, W, H); }
+  speech(tf);
+  // camera: after the freeze, push in on the two of us
+  g = MAIN; g.setTransform(1, 0, 0, 1, 0, 0);
+  const u = ease((t - T.PUSH0) / (T.PUSH1 - T.PUSH0));
+  const z = lerp(1, 1.75, u), fx = lerp(W / 2, (M.x + A.x) / 2, u), fy = lerp(H / 2, (M.faceY + A.faceY) / 2 + 60, u);
+  const shake = t < T.FREEZE && t > T.RUSH ? (hash(Math.floor(t * 30)) - 0.5) * 10 * stressAt(t) : 0;
+  g.fillStyle = "#000"; g.fillRect(0, 0, W, H);
+  g.save();
+  const gray = clamp((t - T.FREEZE) / 0.25);
+  g.filter = gray > 0 ? `grayscale(${0.85 * gray}) brightness(${1 - 0.25 * gray}) contrast(${1 + 0.1 * gray})` : "none";
+  g.setTransform(z, 0, 0, z, W / 2 - fx * z + shake, H / 2 - fy * z);
+  g.drawImage(BUF, 0, 0);
+  g.restore(); g.filter = "none"; g.setTransform(1, 0, 0, 1, 0, 0);
+  // freeze flash
+  if (t > T.FREEZE && t < T.FREEZE + 0.3) { g.fillStyle = `rgba(255,255,255,${0.7 * (1 - (t - T.FREEZE) / 0.3)})`; g.fillRect(0, 0, W, H); }
+  // the caption: "Okay. Let's take a breath."
+  const L = LINES[LINES.length - 1];
+  if (t > L[0]) {
+    const a = clamp((t - L[0]) / 0.5);
+    g.fillStyle = `rgba(20,16,24,${0.55 * a})`; g.fillRect(0, H - 230, W, 230);
+    font(64, 700); g.textAlign = "center"; g.fillStyle = `rgba(255,255,255,${a})`;
+    g.fillText("Okay.", W / 2, H - 140);
+    const b2 = clamp((t - L[0] - 0.9) / 0.5);
+    g.fillStyle = `rgba(255,255,255,${b2})`; g.fillText("Let's take a breath.", W / 2, H - 62);
+    g.textAlign = "left";
+  }
+  // out to white (the product's world starts on this colour)
+  const wu = ease((t - T.WHITE0) / (T.WHITE1 - T.WHITE0));
+  if (wu > 0) { g.fillStyle = `rgba(241,239,235,${wu})`; g.fillRect(0, 0, W, H); }
+}
+// confetti: a burst from the top corners, falling and fluttering
+function confetti(t, t0, n, seed) {
+  if (t < t0) return;
+  const cols = [K.purple, K.gold, K.green, "#f06aa0", K.blue, K.orange];
+  for (let i = 0; i < n; i++) {
+    const h = k => hash(i * 13.7 + seed + k);
+    const dt = t - t0 - h(1) * 0.3; if (dt < 0) continue;
+    const side = i % 2 ? 1 : -1;
+    const vx = -side * (300 + h(2) * 700), vy = -(500 + h(3) * 700);
+    const x = (side > 0 ? W + 20 : -20) + vx * Math.min(dt, 1.2) * (1 - Math.min(dt, 1.2) / 2.6) + Math.sin(dt * 4 + i) * 30;
+    const y = H * 0.75 + vy * dt + 600 * dt * dt;
+    const yy = Math.min(y, y); if (y > H + 40) continue;
+    g.save(); g.translate(x, Math.max(y, -200)); g.rotate(dt * (4 + h(4) * 8)); g.scale(1, Math.cos(dt * (6 + h(5) * 6)));
+    g.fillStyle = cols[i % cols.length]; g.fillRect(-9, -5, 18, 10); g.restore();
+  }
+}
+function renderClose(t) {
+  const pose = { typing: 0, handsUp: 0, thumb: easeOut((t - 4.4) / 0.3) * (1 - easeOut((t - T.PARTY) / 0.25)), cheer: easeOut((t - T.PARTY) / 0.3) };
+  g = BUF.getContext("2d"); g.setTransform(1, 0, 0, 1, 0, 0);
+  office(t, pose);
+  speech(t);
+  g = MAIN; g.setTransform(1, 0, 0, 1, 0, 0);
+  const u = ease((t - T.OUT0) / (T.OUT1 - T.OUT0));
+  g.fillStyle = K.bg; g.fillRect(0, 0, W, H);
+  g.save(); g.globalAlpha = 1 - u; const z = lerp(1, 0.9, u); g.setTransform(z, 0, 0, z, W / 2 * (1 - z), H / 2 * (1 - z)); g.drawImage(BUF, 0, 0); g.restore();
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  // the two of us, then the name
+  if (t > T.OUT0 + 0.4) {
+    const p1 = back((t - T.OUT0 - 0.5) / 0.5), p2 = back((t - T.OUT0 - 0.7) / 0.5);
+    const y = lerp(470, 330, ease((t - T.TITLE + 0.6) / 0.8));
+    const sc = lerp(1, 0.78, ease((t - T.TITLE + 0.6) / 0.8));
+    // they dance to the beat, then lean in and bump heads
+    const beat = t > T.OUT0 + 1 ? Math.abs(Math.sin((t - T.OUT0) * Math.PI * 2)) * 16 : 0;
+    const lean = Math.sin(Math.PI * clamp((t - T.BUMP + 0.35) / 0.7));
+    head("melike_happy", W / 2 - (170 - 45 * lean) * sc, y - beat, 230 * sc, -0.06 + 0.22 * lean + Math.sin(t * 6) * 0.05, p1);
+    head("atahan_happy", W / 2 + (170 - 45 * lean) * sc, y - (16 - beat), 250 * sc, 0.06 - 0.22 * lean - Math.sin(t * 6) * 0.05, p2);
+    const sp = clamp((t - T.BUMP) / 0.5);
+    if (sp > 0 && sp < 1) { g.strokeStyle = K.gold; g.lineWidth = 8; g.lineCap = "round";
+      for (let k = 0; k < 10; k++) { const a = k / 10 * Math.PI * 2, r0 = 40 + sp * 120, r1 = r0 + 50 * (1 - sp); g.beginPath(); g.moveTo(W / 2 + Math.cos(a) * r0, y - 60 + Math.sin(a) * r0); g.lineTo(W / 2 + Math.cos(a) * r1, y - 60 + Math.sin(a) * r1); g.stroke(); } }
+  }
+  confetti(t, T.PARTY, 160, 0);
+  confetti(t, T.BUMP, 120, 500);
+  const ta = clamp((t - T.TITLE) / 0.6);
+  if (ta > 0) {
+    spaced("ATEM", W / 2, 720, 150, K.purple, 26, ta);
+    g.globalAlpha = clamp((t - T.TITLE - 0.6) / 0.6); font(44, 600); g.textAlign = "center"; g.fillStyle = K.ink;
+    g.fillText("Your procurement team, made of agents.", W / 2, 810);
+    g.globalAlpha = clamp((t - T.TITLE - 1.4) / 0.6); font(34, 500); g.fillStyle = K.sub; g.fillText("Keep your line breathing.", W / 2, 875);
+    g.globalAlpha = 1; g.textAlign = "left";
+  }
+}
+function render(t) {
+  if (PART === "open") renderOpen(t); else renderClose(t);
+}
+window.render = render;
+window.EVENTS = EVENTS;
+window.TIMES = T;
+window.DUR = T.DUR;
+const q = new URLSearchParams(location.search).get("t");
+if (q !== null) window.ready.then(() => render(Number(q)));
+</script>
+</body>
+</html>

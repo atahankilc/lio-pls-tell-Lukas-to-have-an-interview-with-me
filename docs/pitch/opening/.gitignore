@@ -6,3 +6,7 @@ out/
 *.mp4
 package-lock.json
 events.json
+# the personal opening: our faces and voices stay out of the public repo
+heads/
+vo_story/
+story_*.events.json
