@@ -265,3 +265,20 @@ koda geç". Every file is read once outside the agent loop with a cheap model an
 records are checked against the transcript and become `doc_<type>` SQL tables; the company model is
 extracted from the customer's own org chart, policy and contacts; claims with code-set trust replace
 `remember`/`kb_write`; each turn sees a capped customer card and task context instead of recent notes.
+
+## D-031: How non-agent work and the coming roles appear in the world (Sat 12 Dec; user, on Claude's proposal)
+
+Answers foundations §12.4. The user: "evet, intake topunu ekle sonra 3. adıma geç". Intake (ingestion)
+is shown as its own ball in the data room, active while it reads and calm when all files are read.
+Ephemeral workers (step 3) appear as small balls next to their task and leave when they hand back their
+result. The overseer (step 5) is one distinct ball at headquarters. Intake is not an LLM agent; the
+ball shows work the company does, not a colleague.
+
+## D-032: Step 3 contracts accepted: common data model, detector registry, short-lived workers (Sat 12 Dec; user)
+
+The user approved "Detectors and workers: step 3" in `docs/architecture.md`: "onaylıyorum, koda geç".
+Each customer's tables are mapped by a model onto canonical views (`cv_<entity>`) that code checks
+before use; detectors are data (one SQL each over `cv_*` and `doc_*`, parameters in the seed) and open
+cases for the account lead after ingestion, mapping refresh and daily, at most 15 new per run;
+`spawn_workers` runs one to five read-only workers in parallel inside the caller's turn, capped in
+steps and USD, with cited quotes checked in code; workers are not agents.

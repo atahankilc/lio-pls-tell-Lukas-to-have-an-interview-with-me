@@ -180,6 +180,8 @@ function roundedRect(w: number, h: number, r: number): THREE.Shape {
   return s;
 }
 
+const INTAKE_ID = "intake";
+
 export class World {
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
@@ -419,6 +421,7 @@ export class World {
   /* ---------- agents ---------- */
 
   private sizeOf(a: AgentState, state: WorldState): number {
+    if (a.role === "worker") return BODY_R * 0.55;
     const boss = /ceo|chief exec/.test(a.role.toLowerCase()) || (!a.managerId && Object.values(state.agents).some((o) => o.managerId === a.id));
     return BODY_R * (TIER_SIZE[a.tier] ?? 1) * (boss ? 1.5 : 1);
   }
@@ -486,6 +489,35 @@ export class World {
     ch.thinking = a.thinking;
     ch.sizeTo = this.sizeOf(a, state);
     ch.setLook(a.role, a.accessory, a.color);
+  }
+
+  /* ---------- intake (D-031): reading the customer's files, shown as its own ball in the data room ---------- */
+
+  /** Not an agent: a stand-in built from the ingestion progress, for drawing only. */
+  private intakeOf(state: WorldState): AgentState | null {
+    const all = Object.values(state.intake).filter((i) => i.indexed + i.pending + i.failed > 0);
+    if (!all.length) return null;
+    const pending = all.reduce((n, i) => n + i.pending, 0);
+    const read = all.reduce((n, i) => n + i.indexed, 0);
+    const total = read + pending + all.reduce((n, i) => n + i.failed, 0);
+    const last = all.map((i) => i.last).filter(Boolean).sort((a, b) => (a!.at < b!.at ? 1 : -1))[0];
+    const file = last?.path.split("/").pop() ?? "";
+    return {
+      id: INTAKE_ID, name: "Intake", title: `reads every file once · ${read}/${total}`, role: "intake", tier: "junior",
+      model: null, managerId: null, accessory: "visor", color: "#7d8a99", version: 1, location: "archive",
+      activity: pending ? (file ? `Reading ${file}` : "Reading the customer's files") : "",
+      thinking: pending > 0, tool: pending ? "read_document" : null, hiredBy: "", costUsd: 0, turns: 0, traceUrl: null,
+    };
+  }
+
+  private syncIntake(state: WorldState) {
+    const a = this.intakeOf(state);
+    if (!a) {
+      if (this.chars.has(INTAKE_ID)) this.removeChar(INTAKE_ID, "fade");
+      return;
+    }
+    if (!this.chars.has(INTAKE_ID)) this.addChar(a, state).appear(true);
+    else this.syncTag(a, state);
   }
 
   private removeChar(id: string, how: "now" | "fade") {
@@ -629,8 +661,42 @@ export class World {
         break;
       }
       case "approval.requested":
-        if (id) this.stamp(id, "Needs a human", "signal", 4.2);
+        if (id) this.stamp(id, "Decision request sent", "signal", 4.2);
         break;
+      case "worker.started": {
+        // a short-lived worker (D-031): a small ball next to what its task is about, gone when it reports back
+        const wid = String(p.worker_id ?? "");
+        if (!wid || this.chars.has(wid)) break;
+        const c = typeof p.case_id === "number" ? after.cases[p.case_id] : undefined;
+        const parentLoc = id && after.agents[id] ? after.agents[id].location : "hq";
+        const where = c ? placeOfCase(after, c) : parentLoc;
+        const w: AgentState = {
+          id: wid, name: "Worker", title: clip(p.objective, 60), role: "worker", tier: "junior", model: null,
+          managerId: id ?? null, accessory: "antenna", color: "#a7b4c2", version: 1, location: where,
+          activity: clip(p.objective, 60), thinking: true, tool: "read_document", hiredBy: id ?? "", costUsd: 0, turns: 0,
+          traceUrl: null,
+        };
+        const ch = this.addChar(w, after);
+        ch.appear(false);
+        if (id) this.beam(id, wid, 1.2, false);
+        break;
+      }
+      case "worker.finished": {
+        const wid = String(p.worker_id ?? "");
+        if (!this.chars.has(wid)) break;
+        this.stamp(wid, p.status === "done" ? "Reported back" : String(p.status || "stopped"), p.status === "done" ? "good" : "signal", 1.6);
+        if (id && this.chars.has(id)) this.beam(wid, id, 1.2, p.status !== "done");
+        this.after(1.4, () => this.removeChar(wid, "fade"));
+        break;
+      }
+      case "document.indexed": {
+        const ch = this.chars.get(INTAKE_ID);
+        if (!ch) break;
+        ch.talk(0.5);
+        if (Number(p.unverified) > 0) this.stamp(INTAKE_ID, `${p.unverified} record${Number(p.unverified) > 1 ? "s" : ""} not in the source`, "signal", 3.2);
+        else if (p.via === "vision") this.stamp(INTAKE_ID, "Scan read", "plain", 2.2);
+        break;
+      }
       case "approval.decided":
         if (id) this.stamp(id, String(p.status || "decided"), p.status === "approved" ? "good" : "signal", 3.6);
         break;
@@ -971,6 +1037,7 @@ export class World {
       instant,
     );
     this.syncKnowledge(state, instant);
+    this.syncIntake(state);
 
     // open cases: pins over the place each one is about, and a count on its label
     const want = new Map<number, string>();
@@ -1584,7 +1651,8 @@ export class World {
       const caseId = mark.object.userData.caseId;
       if (typeof caseId === "number") return this.hooks.onOpen?.({ kind: "story", caseId });
     }
-    if (id) {
+    if (id === INTAKE_ID || id?.startsWith("worker-")) this.chars.get(id)?.hop(); // not agents: nothing to open
+    else if (id) {
       this.chars.get(id)?.hop();
       this.hooks.onSelect(id);
     } else this.hooks.onSelect(null);

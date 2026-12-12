@@ -9,6 +9,9 @@ import os
 os.environ.setdefault("DATABASE_URL", "postgresql+psycopg://company:company@localhost:5433/company_test")
 os.environ["MOCK_WORLD"] = "0"
 os.environ.setdefault("MAIL_DRY_RUN", "1")
+# Background ingestion and detection stay off; tests call them directly.
+os.environ.setdefault("INGEST_AUTO", "0")
+os.environ.setdefault("DETECT_AUTO", "0")
 # Tests never send traces to the real Langfuse project (the live evaluators would score them).
 os.environ["LANGFUSE_PUBLIC_KEY"] = ""
 os.environ["LANGFUSE_SECRET_KEY"] = ""
@@ -46,6 +49,8 @@ def clean_db():
     cases.seed_policies()
     from app.knowledge import ingest
     ingest.seed_doc_types()
+    from app.detect import detectors
+    detectors.seed_detectors()
     yield
 
 

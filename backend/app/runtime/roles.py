@@ -85,6 +85,28 @@ def ensure_account_lead(customer_id: str) -> str | None:
     return a.id
 
 
+def sync_account_leads() -> list[str]:
+    """Bring existing account leads in line with the role template (prompt, tools, tier, steps): the template in the
+    repository is the source of truth, so a change to it reaches the running company as a new agent version."""
+    meta, body = load(ACCOUNT_LEAD)
+    changed = []
+    with session() as s:
+        leads = [(a.id, (a.scope or {}).get("customer")) for a in s.scalars(
+            select(Agent).where(Agent.role == ACCOUNT_LEAD, Agent.status == "active"))]
+        names = {c.id: c.name for c in s.scalars(select(Customer))}
+    for aid, cid in leads:
+        if cid not in names:
+            continue
+        want = {"system_prompt": body.format(customer_name=names[cid], customer_id=cid), "tools": list(meta.get("tools", [])),
+                "tier": meta.get("tier", "mid"), "max_steps": meta.get("max_steps")}
+        try:
+            registry.update_agent(aid, want, by="system", reason=f"role template {ACCOUNT_LEAD}@{template_version(ACCOUNT_LEAD)}")
+            changed.append(aid)
+        except ValueError:
+            continue
+    return changed
+
+
 def ensure_account_leads() -> list[str]:
     with session() as s:
         ids = list(s.scalars(select(Customer.id)))

@@ -335,6 +335,93 @@ vacancies, authority rules), claims by kind and trust, ingestion cost.
 | `document.indexed` | `path`, `doc_type`, `records`, `unverified`, `via` (text/vision/table), `cost_usd` | knowledge |
 | `knowledge.updated` | `what` (claim/person/position/authority_rule), `op` (added/confirmed/superseded), `subject`, `source` | knowledge |
 
+## Detectors and workers: step 3 (foundations §5, §10 step 3)
+
+Proactivity comes from detectors, not from agents looking for work; parallel reading comes from
+short-lived workers, not from more colleagues. Nothing here knows a customer: detectors run on a
+common data model that each customer's tables are mapped onto.
+
+### Common data model: canonical views per customer
+
+Detectors cannot rely on a customer's file layout (two order exports with different formats
+are normal). So each customer's tables are mapped once onto a small set of canonical entities,
+and detectors read only those.
+
+- **Entities** (seed `app/detect/seeds/entities.json`, data): `purchase_order_line` (order, line,
+  supplier, part, quantity, unit, unit_price, currency, price_unit, order_date, requested_date,
+  promised_date, status, open_quantity), `goods_receipt` (receipt, order, line, part, quantity,
+  date, delivery_note, remark), `stock` (part, lot, quantity, safety_stock, location),
+  `supplier` (supplier, name, country, category), `part_price` (part, supplier, price, currency,
+  price_unit, valid_from, valid_to, source). Plus, without mapping, the `doc_<type>` tables from
+  ingestion (their fields are already canonical).
+- **Tables are loaded by intake.** Ingestion also loads every table file into the customer's
+  table database (`load_table`, no model), so the mapping sees all of them.
+- **Mapping** (`app/detect/mapping.py`): one model call (tier mid) per entity gets the table
+  profiles (columns, types, sample values, row counts) and returns a SQL `SELECT` per source
+  table that produces the entity's columns, with normalising (date formats, decimal marks,
+  status words to `open|closed|cancelled`, id formats). Several sources become a `UNION ALL`.
+  **Checked in code before use:** the view compiles; every required column is filled in at
+  least 90 % of rows; dates and numbers parse in at least 95 %; keys join across entities
+  (receipts to order lines) in a stated share. Columns that fail stay NULL with the reason.
+  The result is the DuckDB view `cv_<entity>`, stored with its SQL, checks and model version in
+  `entity_mappings`; re-run when a source table's fingerprint changes. Agents can read
+  `cv_*` views with `sql` like any table.
+
+### Detectors: a registry of checks (data)
+
+`detectors`, seeded from `app/detect/seeds/detectors.json`. Each detector has a key, the case
+type it opens, the entities and columns it needs (a detector whose inputs are not mapped is
+skipped and says why), parameters (tolerances, horizons; values in the seed, not in code), and
+one SQL query over `cv_*` and `doc_*` that returns findings: `dedupe_key`, subject (order,
+line, part, supplier), `amount` and `currency` at stake, `due_at` if any, and evidence (source
+table and key, or document path and quote).
+
+Seed detectors (portable): prices above contract or master price; confirmation differs from
+the order (price, quantity, date); open order lines due soon without a confirmation; late
+receipts where the contract has a penalty clause; short receipts on closed lines; delivery-note
+quantity differs from the booked receipt; failed inspection lot still in stock; contract
+expiring with open orders after the expiry; supplier notice with a response deadline or
+effective date ahead; internal directive with a due date ahead.
+
+**Runs** after an ingestion batch that changed anything once no file is left to read (on
+half-read data a detector would open false cases), and once a day; also
+`POST /api/detect/{customer_id}/run`. The mapping is refreshed first when the tables changed. Per finding:
+- New `dedupe_key`: a case of the detector's type in stage `detected`, owned by the account
+  lead, with evidence and amount, `next_action` "review the finding" due now (wakes the owner).
+- Key already on an open case: evidence and amount updated when they changed; nothing new.
+- Key on a case closed as `invalid`: not reopened (the owner's dismissal is the precision
+  signal); a case closed otherwise is reopened only if the amount grew.
+- A finding that no longer appears on a later run: noted on the case as "condition no longer in
+  the data"; the owner decides (it can be the proof for a close).
+
+At most `DETECT_MAX_NEW` new cases per run (default 15), the largest amounts first; the rest wait
+for the next run. Every finding is stored in `detector_findings` (detector, key, run, case,
+outcome), which is what step 4 scores precision and recall on.
+
+### Workers: short-lived, read-only, parallel
+
+Base tool for case owners and the account lead: `spawn_workers(tasks)`, one to five tasks, each
+`{objective, inputs (paths, tables, case id), output_fields, tier junior|mid}`. Workers run in
+parallel inside the caller's turn and return before it continues.
+
+- A worker is a small tool loop with **read-only tools** (`list_files`, `search_documents`,
+  `read_document`, `extract_fields`, `sql`, `describe_tables`, `knowledge`), at most 8 steps,
+  a USD cap per worker (`WORKER_BUDGET_USD`, default 0.10), and a timeout. It cannot mail,
+  message, open or close cases or write claims; the owner is the checkpoint.
+- It answers with the requested fields as JSON, each value with its source (path and quote, or
+  table and key); code checks that the cited quotes exist in the cited documents and marks the
+  ones that do not.
+- Stored in `worker_runs` (parent agent, parent turn, case, objective, tier, steps, cost, status,
+  result); traced as child observations of the parent turn.
+- Not agents: no row in `agents`, not in colleague lists or team metrics.
+
+### World view (D-031)
+
+Events `worker.started` (`worker_id`, `parent`, `case_id`, `place`, `objective`) and
+`worker.finished` (`worker_id`, `status`, `cost_usd`) draw a small ball next to the place the
+task is about, which leaves when it finishes. `detector.ran` (`customer_id`, `findings`,
+`new_cases`, `skipped`) shows on the Intake/data room line.
+
 ## Events added by step 1
 
 | Type | Payload | Emitted by |

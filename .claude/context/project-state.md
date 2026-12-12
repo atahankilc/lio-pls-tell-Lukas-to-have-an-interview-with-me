@@ -82,6 +82,22 @@ availability claims and do not count as answers; the layered briefing (customer 
 columns added, the empty knowledge tables recreated). Run: full ingestion of the portal data, then the
 company runs on it.
 
+**Sat 12 Dec, foundations step 3 (detectors and workers) built, D-032.** Contract in
+`docs/architecture.md` ("Detectors and workers: step 3"). `app/detect/`: canonical views `cv_<entity>`
+mapped per customer by a model and checked in code (`mapping.py`, seed `entities.json`); detector registry
+(`detectors.py`, seed `detectors.json`, 10 portable checks) that opens cases in stage `detected` for the
+account lead, deduplicated by `cases.detector_key`, at most 15 new per run, only once intake has caught
+up; `spawn_workers` (read-only, parallel, capped, quotes checked; `worker_runs`); intake loads every table
+file; SQL macros `nk()`, `num()`, `dt()`; existing account leads follow the role template
+(`roles.sync_account_leads`). UI: Intake ball (D-031), worker balls, detector narration. Tests: 251 green.
+First live run: the mapping unified both order exports (913 lines, 99.7 % of receipts join); the first
+detector run fired from the daily loop while intake was re-reading (gate added since, not yet live);
+15 cases (8 price above master price, 4 short receipts, 1 delivery-note vs booking, 2 directives); the
+account lead closed the 3 that duplicated its own cases with proof. Mail: the live company runs on Resend since
+12 Dec 09:52 (user: "evet resend'e geç"): `MAIL_PROVIDER=resend`, inbox `procurement@team.atem-lab.com`
+(registered in the portal), daily cap 80 sent+received; old AgentMail threads still poll and answer.
+Detection gate for the daily loop is live with this restart.
+
 Earlier notes (before the retrospective):
 
 **The user's direction (Sat 00:30): the app is far from done; improve the product before any

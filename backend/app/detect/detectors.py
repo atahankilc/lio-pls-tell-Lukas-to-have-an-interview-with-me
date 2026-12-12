@@ -1,0 +1,232 @@
+"""Detectors (D-032): checks over the common data model that open cases for the account lead.
+
+Each detector is a row of data (key, case type, required views, parameters, one SQL). A run executes
+every active detector whose inputs exist and are usable, and turns findings into cases: new ones
+opened (capped per run, largest amounts first), known ones updated, dismissed ones left alone.
+"""
+import json
+import logging
+import os
+import re
+import uuid
+from datetime import UTC, date, datetime
+from pathlib import Path
+
+from sqlalchemy import select
+
+from app.core import events
+from app.core.db import session
+from app.core.models import Case, now
+from app.detect.models import Detector, DetectorFinding
+
+log = logging.getLogger("detect")
+
+SEEDS = Path(__file__).parent / "seeds"
+COLUMNS = ("dedupe_key", "title", "summary", "supplier", "order_no", "part", "amount", "currency", "due_at", "evidence")
+GONE_NOTE = "condition no longer in the data"
+
+
+def max_new() -> int:
+    return int(os.environ.get("DETECT_MAX_NEW") or 15)
+
+
+def seed_detectors() -> int:
+    data = json.loads((SEEDS / "detectors.json").read_text())
+    version = int(data.get("version", 1))
+    n = 0
+    with session() as s:
+        for d in data["detectors"]:
+            row = s.get(Detector, d["key"])
+            if row is not None and (row.created_by != "seed" or row.version >= version):
+                continue
+            if row is None:
+                row = Detector(key=d["key"])
+                s.add(row)
+            row.case_type, row.description, row.requires = d["case_type"], d["description"], list(d["requires"])
+            row.params, row.sql, row.version, row.created_by, row.active = dict(d["params"]), d["sql"], version, "seed", True
+            n += 1
+    return n
+
+
+def render(sql: str, params: dict, today: date) -> str:
+    """Fill {today} and numeric parameters. Only numbers are substituted, so nothing reaches SQL as text."""
+    values = {"today": f"DATE '{today.isoformat()}'"}
+    for k, v in params.items():
+        if not isinstance(v, (int, float)) or isinstance(v, bool):
+            raise ValueError(f"parameter {k} must be a number")
+        values[k] = repr(float(v)) if isinstance(v, float) else str(int(v))
+
+    def sub(m):
+        if m.group(1) not in values:
+            raise ValueError(f"unknown parameter {m.group(1)}")
+        return values[m.group(1)]
+    return re.sub(r"\{([a-z_]+)\}", sub, sql)
+
+
+def _usable(customer_id: str, requires: list[str]) -> str:
+    """Empty if every input exists and is usable; else why not."""
+    from app.detect import mapping
+    from app.workspace import tables
+    maps = mapping.status(customer_id)
+    for r in requires:
+        if r.startswith("cv_"):
+            m = maps.get(r[3:])
+            if m is None or m.status in ("none", "failed"):
+                return f"{r} is {'not mapped' if m is None else m.status}" + (f": {'; '.join(m.notes[:2])}" if m and m.notes else "")
+        elif not tables.has_table(customer_id, r):
+            return f"{r} does not exist yet"
+    return ""
+
+
+def _clean(v):
+    if isinstance(v, float):
+        return round(v, 2)
+    if isinstance(v, (date, datetime)):
+        return v.isoformat()
+    return v
+
+
+def run_detector(customer_id: str, d: Detector, today: date) -> list[dict]:
+    from app.workspace import tables
+    rows = tables.fetch_dicts(customer_id, render(d.sql, d.params, today))
+    out = []
+    for r in rows:
+        if not r.get("dedupe_key"):
+            continue
+        f = {k: _clean(r.get(k)) for k in COLUMNS}
+        f["detector"], f["case_type"] = d.key, d.case_type
+        out.append(f)
+    return out
+
+
+def _evidence(f: dict) -> list[dict]:
+    items = []
+    for part in str(f.get("evidence") or "").split(" || "):
+        part = part.strip()
+        if not part:
+            continue
+        m = re.match(r'^([^:]+?\.[a-z0-9]{2,5}): "(.*)"', part, re.S)
+        items.append({"source": m.group(1), "quote": m.group(2)[:500]} if m else {"source": part[:300], "quote": ""})
+    items.append({"source": f"detector:{f['detector']}", "quote": f.get("summary") or ""})
+    return items
+
+
+def _subject(f: dict) -> dict:
+    return {k: f[k] for k in ("supplier", "order_no", "part") if f.get(k)}
+
+
+def _open(customer_id: str, owner: str, f: dict, run_id: str) -> int:
+    from app.runtime import cases
+    with session() as s:
+        c = Case(customer_id=customer_id, type=f["case_type"], title=str(f["title"])[:300], summary=f.get("summary") or "",
+                 evidence=_evidence(f), value_amount=f.get("amount"), value_currency=f.get("currency") or None,
+                 subject=_subject(f), stage="detected", owner_agent_id=owner, created_by=f"detector:{f['detector']}",
+                 next_action="Review the detector's finding: confirm it against the data and documents, then act, or "
+                             "close it as invalid with the reason",
+                 next_action_at=now(), deadline_at=cases.parse_when(f.get("due_at")) if f.get("due_at") else None,
+                 detector_key=f["dedupe_key"], status="open")
+        s.add(c)
+        s.flush()
+        cid = c.id
+    events.emit("case.opened", agent_id=owner, customer_id=customer_id, case_id=cid, case_type=f["case_type"],
+                title=str(f["title"])[:300], value_amount=f.get("amount"), value_currency=f.get("currency"), owner=owner,
+                by=f"detector:{f['detector']}", run_id=run_id)
+    return cid
+
+
+async def run(customer_id: str, today: date | None = None) -> dict:
+    """Run every usable detector for one customer and act on the findings."""
+    import asyncio
+
+    from app.runtime import roles
+    today = today or datetime.now(UTC).date()
+    run_id = f"{datetime.now(UTC):%Y%m%dT%H%M%S}-{uuid.uuid4().hex[:6]}"
+    owner = roles.account_lead_of(customer_id)
+    with session() as s:
+        dets = [d for d in s.scalars(select(Detector).where(Detector.active.is_(True)).order_by(Detector.key))
+                if d.customer_id in (None, customer_id)]
+    findings, skipped, errors = [], {}, {}
+    for d in dets:
+        why = await asyncio.to_thread(_usable, customer_id, d.requires)
+        if why:
+            skipped[d.key] = why
+            continue
+        try:
+            findings += await asyncio.to_thread(run_detector, customer_id, d, today)
+        except Exception as e:  # noqa: BLE001  one broken detector must not stop the others
+            errors[d.key] = str(e).split("\n")[0][:300]
+    with session() as s:
+        by_key = {c.detector_key: c for c in s.scalars(select(Case).where(
+            Case.customer_id == customer_id, Case.detector_key.is_not(None)).order_by(Case.id))}
+    seen = set()
+    new = sorted((f for f in findings if f["dedupe_key"] not in by_key), key=lambda f: -(abs(f.get("amount") or 0)))
+    opened, updated, deferred = [], 0, 0
+    records = []
+    for f in findings:
+        if f["dedupe_key"] in seen:
+            continue
+        seen.add(f["dedupe_key"])
+        c = by_key.get(f["dedupe_key"])
+        outcome, case_id = "unchanged", c.id if c else None
+        if c is None:
+            if owner and len(opened) < max_new() and f in new:
+                case_id = await asyncio.to_thread(_open, customer_id, owner, f, run_id)
+                opened.append(case_id)
+                outcome = "opened"
+            else:
+                outcome, deferred = "deferred", deferred + 1
+        elif c.status in ("resolved", "dropped") and c.resolution == "invalid":
+            outcome = "dismissed"
+        else:
+            outcome = await asyncio.to_thread(_update, c.id, f)
+            updated += outcome == "updated"
+        records.append(DetectorFinding(customer_id=customer_id, run_id=run_id, detector=f["detector"],
+                                       dedupe_key=f["dedupe_key"], title=str(f["title"])[:300], amount=f.get("amount"),
+                                       currency=f.get("currency") or "", data=f, case_id=case_id, outcome=outcome))
+    gone = await asyncio.to_thread(_mark_gone, customer_id, seen, {d.key for d in dets if d.key not in skipped and d.key not in errors})
+    with session() as s:
+        s.add_all(records)
+    result = {"run_id": run_id, "findings": len(seen), "new_cases": len(opened), "updated": updated, "deferred": deferred,
+              "gone": gone, "skipped": skipped, "errors": errors, "owner": owner}
+    events.emit("detector.ran", customer_id=customer_id, **{k: result[k] for k in (
+        "run_id", "findings", "new_cases", "updated", "deferred", "gone")}, skipped=len(skipped), errors=len(errors))
+    return result
+
+
+def _update(case_id: int, f: dict) -> str:
+    """Refresh a known case when the amount changed; reopen a non-dismissed closed case only if the amount grew."""
+    from app.runtime import cases
+    with session() as s:
+        c = s.get(Case, case_id)
+        old = c.value_amount or 0
+        amount = f.get("amount") or 0
+        if abs(amount - old) < 0.01 and GONE_NOTE not in (c.wait_reason or ""):
+            return "unchanged"
+        if c.status in ("resolved", "dropped"):
+            if amount <= old:
+                return "unchanged"
+            c.stage, c.resolution, c.closed_at = "detected", None, None
+            c.next_action, c.next_action_at = "The detector found this again with a larger amount; review it", now()
+        c.value_amount = amount
+        c.evidence = list(c.evidence or []) + [{"source": f"detector:{f['detector']}", "quote": f.get("summary") or "",
+                                                "at": now().isoformat()}]
+        if GONE_NOTE in (c.wait_reason or ""):
+            c.wait_reason = ""
+        c.status = cases.derive_status(c.stage, c.waiting_on, c.resolution)
+    return "updated"
+
+
+def _mark_gone(customer_id: str, seen: set[str], ran: set[str]) -> int:
+    """Open detector cases whose finding no longer appears get a note; the owner decides."""
+    n = 0
+    with session() as s:
+        for c in s.scalars(select(Case).where(Case.customer_id == customer_id, Case.detector_key.is_not(None),
+                                              Case.status.not_in(("resolved", "dropped")))):
+            det = (c.created_by or "").removeprefix("detector:")
+            if det not in ran or c.detector_key in seen or GONE_NOTE in (c.wait_reason or ""):
+                continue
+            c.evidence = list(c.evidence or []) + [{"source": f"detector:{det}", "quote": f"The {GONE_NOTE} on "
+                                                    f"{now().date().isoformat()}; it may be fixed (proof for a close)"}]
+            c.wait_reason = (c.wait_reason + "; " if c.wait_reason else "") + GONE_NOTE
+            n += 1
+    return n

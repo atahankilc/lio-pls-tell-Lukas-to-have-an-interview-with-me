@@ -30,6 +30,7 @@ def startup() -> None:
         log.info("seeded %d case types and %d autonomy policies", n, m)
     if not settings.mock_world:
         roles.ensure_account_leads()
+        roles.sync_account_leads()
     scheduler.startup()
 
 

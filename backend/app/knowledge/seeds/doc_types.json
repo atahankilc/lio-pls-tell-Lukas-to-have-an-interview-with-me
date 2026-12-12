@@ -1,39 +1,162 @@
 {
-  "version": 1,
-  "note": "Portable document types (foundations §4.1). One record per the unit named in 'record'. Field names become SQL columns of doc_<type>.",
+  "version": 2,
+  "note": "Portable document types (foundations \u00a74.1). One record per the unit named in 'record'. Field names become SQL columns of doc_<type>.",
   "types": [
-    {"key": "order_confirmation", "description": "A supplier's confirmation of a purchase order: confirmed quantities, prices and dates, often with footnotes that change terms.",
-     "record": "one per order line, plus one per footnote or condition that changes terms",
-     "fields": ["order_number", "line", "part_number", "supplier_part_number", "quantity", "unit", "unit_price", "currency", "price_unit", "confirmed_date", "delivery_terms", "drawing_revision", "note"]},
-    {"key": "delivery_note", "description": "A delivery note or packing slip that came with goods, often scanned, sometimes with handwritten corrections.",
-     "record": "one per delivered line",
-     "fields": ["delivery_note_number", "order_number", "part_number", "quantity", "unit", "delivery_date", "lot", "correction"]},
-    {"key": "contract", "description": "A framework, supply or quality agreement with a supplier, including annexes and price tables.",
-     "record": "one per clause or price-table row that sets a term",
-     "fields": ["contract_number", "clause", "kind", "summary", "part_number", "price", "currency", "valid_from", "valid_to", "notice_period", "rate"]},
-    {"key": "supplier_notice", "description": "A notice from a supplier: price increase, surcharge, downtime, allocation, change of terms.",
-     "record": "one per announced change",
-     "fields": ["kind", "part_number", "change", "old_value", "new_value", "currency", "effective_date", "response_deadline", "reason"]},
-    {"key": "inspection_report", "description": "An incoming inspection or quality report on a delivered lot.",
-     "record": "one per inspected lot",
-     "fields": ["lot", "order_number", "part_number", "quantity", "result", "defect", "disposition", "date"]},
-    {"key": "internal_directive", "description": "An internal memo, directive or engineering change that asks for something by a date.",
-     "record": "one per ask",
-     "fields": ["owner", "ask", "part_number", "due_date", "affected_suppliers", "revision"]},
-    {"key": "org_chart", "description": "The customer's organisation chart: positions, holders, reporting lines, vacancies.",
-     "record": "one per position",
-     "fields": ["position", "holder", "reports_to", "deputy", "status", "valid_from"]},
-    {"key": "policy", "description": "An internal policy, for example approval or purchasing authority by value and type of action.",
-     "record": "one per rule",
-     "fields": ["section", "action_type", "role", "threshold", "currency", "rule"]},
-    {"key": "contact_list", "description": "A list of people with roles, emails and phone numbers.",
-     "record": "one per person",
-     "fields": ["name", "role", "organisation", "email", "phone", "note"]},
-    {"key": "company_profile", "description": "A description of the customer company: sites, products, systems, volumes, ways of working.",
-     "record": "one per stated fact that matters for procurement",
-     "fields": ["topic", "fact"]},
-    {"key": "other", "description": "Anything that fits no other type.",
-     "record": "none",
-     "fields": []}
+    {
+      "key": "order_confirmation",
+      "description": "A supplier's confirmation of a purchase order: confirmed quantities, prices and dates, often with footnotes that change terms.",
+      "record": "one per order line, plus one per footnote or condition that changes terms",
+      "fields": [
+        "supplier",
+        "order_number",
+        "line",
+        "part_number",
+        "supplier_part_number",
+        "quantity",
+        "unit",
+        "unit_price",
+        "currency",
+        "price_unit",
+        "confirmed_date",
+        "delivery_terms",
+        "drawing_revision",
+        "note"
+      ]
+    },
+    {
+      "key": "delivery_note",
+      "description": "A delivery note or packing slip that came with goods, often scanned, sometimes with handwritten corrections.",
+      "record": "one per delivered line",
+      "fields": [
+        "supplier",
+        "delivery_note_number",
+        "order_number",
+        "part_number",
+        "quantity",
+        "unit",
+        "delivery_date",
+        "lot",
+        "correction"
+      ]
+    },
+    {
+      "key": "contract",
+      "description": "A framework, supply or quality agreement with a supplier, including annexes and price tables.",
+      "record": "one per clause or price-table row that sets a term",
+      "fields": [
+        "supplier",
+        "contract_number",
+        "clause",
+        "kind",
+        "summary",
+        "part_number",
+        "price",
+        "currency",
+        "valid_from",
+        "valid_to",
+        "notice_period",
+        "rate"
+      ]
+    },
+    {
+      "key": "supplier_notice",
+      "description": "A notice from a supplier: price increase, surcharge, downtime, allocation, change of terms.",
+      "record": "one per announced change",
+      "fields": [
+        "supplier",
+        "kind",
+        "part_number",
+        "change",
+        "old_value",
+        "new_value",
+        "currency",
+        "effective_date",
+        "response_deadline",
+        "reason"
+      ]
+    },
+    {
+      "key": "inspection_report",
+      "description": "An incoming inspection or quality report on a delivered lot.",
+      "record": "one per inspected lot",
+      "fields": [
+        "supplier",
+        "lot",
+        "order_number",
+        "part_number",
+        "quantity",
+        "result",
+        "defect",
+        "disposition",
+        "date"
+      ]
+    },
+    {
+      "key": "internal_directive",
+      "description": "An internal memo, directive or engineering change that asks for something by a date.",
+      "record": "one per ask",
+      "fields": [
+        "owner",
+        "ask",
+        "part_number",
+        "due_date",
+        "affected_suppliers",
+        "revision"
+      ]
+    },
+    {
+      "key": "org_chart",
+      "description": "The customer's organisation chart: positions, holders, reporting lines, vacancies.",
+      "record": "one per position",
+      "fields": [
+        "position",
+        "holder",
+        "reports_to",
+        "deputy",
+        "status",
+        "valid_from"
+      ]
+    },
+    {
+      "key": "policy",
+      "description": "An internal policy, for example approval or purchasing authority by value and type of action.",
+      "record": "one per rule",
+      "fields": [
+        "section",
+        "action_type",
+        "role",
+        "threshold",
+        "currency",
+        "rule"
+      ]
+    },
+    {
+      "key": "contact_list",
+      "description": "A list of people with roles, emails and phone numbers.",
+      "record": "one per person",
+      "fields": [
+        "name",
+        "role",
+        "organisation",
+        "email",
+        "phone",
+        "note"
+      ]
+    },
+    {
+      "key": "company_profile",
+      "description": "A description of the customer company: sites, products, systems, volumes, ways of working.",
+      "record": "one per stated fact that matters for procurement",
+      "fields": [
+        "topic",
+        "fact"
+      ]
+    },
+    {
+      "key": "other",
+      "description": "Anything that fits no other type.",
+      "record": "none",
+      "fields": []
+    }
   ]
 }

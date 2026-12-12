@@ -1,0 +1,59 @@
+{
+  "version": 1,
+  "note": "The common data model detectors read (D-032). Each customer's tables are mapped onto these by a model, checked in code. Types: text, number, date. required: the view is unusable without it.",
+  "entities": [
+    {"key": "purchase_order_line", "description": "One line of a purchase order the customer placed with a supplier. All order exports together (old and new systems, every layout).",
+     "columns": [
+       {"name": "order_no", "type": "text", "required": true, "help": "purchase order number, in the form documents and the newest export use"},
+       {"name": "line", "type": "text", "required": true, "help": "line or item number within the order, without leading zeros"},
+       {"name": "supplier", "type": "text", "required": true, "help": "supplier id as the supplier table uses it"},
+       {"name": "part", "type": "text", "required": true, "help": "the customer's part or material number"},
+       {"name": "quantity", "type": "number", "required": true, "help": "ordered quantity"},
+       {"name": "unit_price", "type": "number", "required": false, "help": "price per price unit"},
+       {"name": "price_unit", "type": "number", "required": false, "help": "how many units the price is for; 1 if not stated"},
+       {"name": "currency", "type": "text", "required": false, "help": "ISO currency code"},
+       {"name": "order_date", "type": "date", "required": false, "help": ""},
+       {"name": "requested_date", "type": "date", "required": false, "help": "date the customer asked for"},
+       {"name": "promised_date", "type": "date", "required": false, "help": "date the supplier confirmed or the system shows as promised"},
+       {"name": "status", "type": "text", "required": false, "help": "open, closed or cancelled; map every status word or code onto these three"},
+       {"name": "confirmed", "type": "text", "required": false, "help": "yes if the export marks the line as confirmed by the supplier, no if it marks it unconfirmed, NULL if the export does not say"}
+     ]},
+    {"key": "goods_receipt", "description": "One booked receipt of goods against an order line.",
+     "columns": [
+       {"name": "receipt", "type": "text", "required": true, "help": "receipt or document number"},
+       {"name": "order_no", "type": "text", "required": true, "help": "same form as purchase_order_line.order_no"},
+       {"name": "line", "type": "text", "required": true, "help": "same form as purchase_order_line.line"},
+       {"name": "part", "type": "text", "required": false, "help": ""},
+       {"name": "quantity", "type": "number", "required": true, "help": "quantity booked as received"},
+       {"name": "date", "type": "date", "required": true, "help": "receipt date"},
+       {"name": "delivery_note", "type": "text", "required": false, "help": "the supplier's delivery note number"},
+       {"name": "remark", "type": "text", "required": false, "help": "free text"}
+     ]},
+    {"key": "stock", "description": "Stock on hand per part and lot or batch, from the latest snapshot.",
+     "columns": [
+       {"name": "part", "type": "text", "required": true, "help": ""},
+       {"name": "lot", "type": "text", "required": false, "help": "lot or batch"},
+       {"name": "quantity", "type": "number", "required": true, "help": ""},
+       {"name": "safety_stock", "type": "number", "required": false, "help": ""},
+       {"name": "snapshot_date", "type": "date", "required": false, "help": ""}
+     ]},
+    {"key": "supplier", "description": "One supplier of the customer.",
+     "columns": [
+       {"name": "supplier", "type": "text", "required": true, "help": "supplier id"},
+       {"name": "name", "type": "text", "required": true, "help": "supplier name"},
+       {"name": "country", "type": "text", "required": false, "help": ""},
+       {"name": "category", "type": "text", "required": false, "help": "purchasing category"},
+       {"name": "currency", "type": "text", "required": false, "help": ""}
+     ]},
+    {"key": "part_price", "description": "An agreed or listed price for a part from a supplier: master data, price lists, supplier part lists. Not prices on orders.",
+     "columns": [
+       {"name": "part", "type": "text", "required": true, "help": "the customer's part number"},
+       {"name": "supplier", "type": "text", "required": false, "help": "supplier id, if the source is per supplier"},
+       {"name": "price", "type": "number", "required": true, "help": "price per unit"},
+       {"name": "currency", "type": "text", "required": false, "help": ""},
+       {"name": "valid_from", "type": "date", "required": false, "help": ""},
+       {"name": "valid_to", "type": "date", "required": false, "help": ""},
+       {"name": "kind", "type": "text", "required": false, "help": "master, price_list or announced (a new price a supplier announced, not yet agreed)"}
+     ]}
+  ]
+}

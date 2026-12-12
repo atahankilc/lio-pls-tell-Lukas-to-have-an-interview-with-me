@@ -83,7 +83,15 @@ export function narrate(e: WorldEvent, s: WorldState): Line | null {
     case "agent.updated":
       return line(`${who(p.by)} changed how ${who(id)} works: ${clip(p.reason, 90)}`, 3, "ceo");
     case "approval.requested":
-      return line(`${who(id)} needs your answer: ${clip(p.question, 110)}`, 5, "signal");
+      return line(`${who(id)} asked ${clip(p.approver, 40) || "the customer"} to decide: ${clip(p.question, 100)}`, 5, "signal");
+    case "detector.ran":
+      return p.new_cases
+        ? line(`The checks found ${p.findings} issue${p.findings === 1 ? "" : "s"} in the data and opened ${p.new_cases} new case${p.new_cases === 1 ? "" : "s"}`, 5, "plain", null)
+        : null;
+    case "mapping.updated":
+      return line("The customer's tables were mapped onto the common data model", 3, "plain", null);
+    case "worker.started":
+      return line(`${who(id)} sent a worker: ${clip(p.objective, 100)}`, 3, "plain");
     case "workspace.synced": {
       const n = (p.added || 0) + (p.changed || 0) + (p.removed || 0);
       return n ? line(`New data arrived from the customer: ${n} file${n === 1 ? "" : "s"}`, 4, "plain", null) : null;

@@ -27,6 +27,26 @@ INGEST_MODEL = "junior"
 MAX_TRANSCRIPT_TO_MODEL = 60000
 MAX_STORED_TEXT = 400000
 TABLE_SUFFIXES = {".csv", ".tsv", ".json", ".ndjson", ".jsonl"}
+LOADABLE = TABLE_SUFFIXES | {".xlsx", ".xlsm"}  # loaded as SQL tables at intake (D-032), spreadsheets also read as text
+
+
+def table_name_for(rel: str) -> str:
+    """A table name from the file's path, so files of the same name in different folders do not collide."""
+    from app.workspace import tables
+    stem = rel.rsplit(".", 1)[0]
+    parts = [p for p in stem.split("/") if p]
+    name = tables.norm_name("_".join(parts[-3:]), "table")
+    return name
+
+
+def load_table_file(customer: Customer, rel: str) -> list[str]:
+    """Load a table file into the customer's table database (no model). Returns the table names."""
+    from app.workspace import tables
+    try:
+        return [t.name for t in tables.load(customer, rel, table_name=table_name_for(rel), force=True)]
+    except Exception as e:  # noqa: BLE001  a file that is not a clean table stays a document
+        log.info("not loaded as a table: %s (%s)", rel, str(e)[:200])
+        return []
 IDENTIFIER_KINDS = ("orders", "order_lines", "parts", "delivery_notes", "lots", "contracts", "suppliers", "people",
                     "dates", "amounts")
 _lock = asyncio.Lock()
@@ -155,8 +175,11 @@ async def ingest_file(customer: Customer, rel: str, sha: str) -> dict:
                                                     Document.current.is_(True))):
             old.current = False
 
+    loaded = await asyncio.to_thread(load_table_file, customer, rel) if path.suffix.lower() in LOADABLE else []
     if path.suffix.lower() in TABLE_SUFFIXES:
         head, summary = await asyncio.to_thread(_table_summary, path)
+        if loaded:
+            summary += f" Loaded as table(s): {', '.join(loaded)}."
         with session() as s:
             d = Document(customer_id=customer.id, path=rel, checksum=sha, kind="table", doc_type="table",
                          title=path.name, summary_en=summary, text=head, via="table", status="indexed")
@@ -260,9 +283,19 @@ async def ingest_customer(customer_id: str, limit: int | None = None, budget: fl
         from app.knowledge import company_model
         if touched & company_model.SOURCE_TYPES or (done and company_model.needs_run(customer_id)):
             model_run = await company_model.extract(customer_id)
+        detection = None
+        # Detectors run only once intake has caught up: on half-read data they would open false cases
+        # (an order whose confirmation is simply not read yet looks unconfirmed).
+        if done and not pending(customer_id) and os.environ.get("DETECT_AUTO", "1") != "0":
+            try:
+                from app import detect
+                detection = await detect.after_ingest(customer_id)
+            except Exception as e:  # noqa: BLE001  detection must not undo the ingestion
+                log.warning("detection after ingest failed: %s", e, exc_info=True)
+                detection = {"error": str(e)[:300]}
     left = len(pending(customer_id))
     return {"indexed": done, "failed": failed, "cost_usd": round(spent, 4), "left": left, "stopped": stopped,
-            "tables": tables_written, "company_model": model_run}
+            "tables": tables_written, "company_model": model_run, "detection": detection}
 
 
 # ---------- background ----------

@@ -694,6 +694,56 @@ def refresh_tables(customer: Customer) -> tuple[list[str], list[TableInfo]]:
     return notes, reloaded
 
 
+# Portable normalisers every query can use (knowledge layer and detectors, D-032):
+# nk() makes identifiers comparable across exports, num() reads numbers in any locale, dt() reads common date forms.
+MACROS = [
+    """CREATE OR REPLACE MACRO nk(x) AS NULLIF(regexp_replace(regexp_replace(lower(CAST(x AS VARCHAR)),
+       '[^a-z0-9]', '', 'g'), '^0+([0-9])', '\\1'), '')""",
+    """CREATE OR REPLACE MACRO num(x) AS TRY_CAST(CASE
+       WHEN regexp_full_match(regexp_replace(CAST(x AS VARCHAR), '[^0-9,.-]', '', 'g'), '-?[0-9]{1,3}(\\.[0-9]{3})+(,[0-9]+)?')
+         THEN replace(replace(regexp_replace(CAST(x AS VARCHAR), '[^0-9,.-]', '', 'g'), '.', ''), ',', '.')
+       WHEN regexp_replace(CAST(x AS VARCHAR), '[^0-9,.-]', '', 'g') LIKE '%,%'
+            AND regexp_replace(CAST(x AS VARCHAR), '[^0-9,.-]', '', 'g') NOT LIKE '%.%'
+            AND NOT regexp_full_match(regexp_replace(CAST(x AS VARCHAR), '[^0-9,.-]', '', 'g'), '-?[0-9]{1,3}(,[0-9]{3})+')
+         THEN replace(regexp_replace(CAST(x AS VARCHAR), '[^0-9,.-]', '', 'g'), ',', '.')
+       ELSE replace(regexp_replace(CAST(x AS VARCHAR), '[^0-9,.-]', '', 'g'), ',', '') END AS DOUBLE)""",
+    """CREATE OR REPLACE MACRO dt(x) AS COALESCE(TRY_CAST(x AS DATE), try_strptime(CAST(x AS VARCHAR),
+       ['%d.%m.%Y', '%d/%m/%Y', '%Y%m%d', '%d-%m-%Y', '%d %b %Y', '%d %B %Y', '%b %d, %Y', '%Y/%m/%d'])::DATE)""",
+]
+
+
+def ensure_macros(customer_id: str) -> None:
+    with _connect(customer_id) as con:
+        for m in MACROS:
+            con.execute(m)
+
+
+def execute(customer_id: str, sql: str, *, fetch: bool = False, params: list | None = None) -> list[tuple] | None:
+    """Run one statement with write access (code only: views, macros; never agent SQL)."""
+    with _connect(customer_id) as con:
+        for m in MACROS:
+            con.execute(m)
+        cur = con.execute(sql, params or [])
+        return cur.fetchall() if fetch else None
+
+
+def fetch_dicts(customer_id: str, sql: str, max_rows: int = 5000) -> list[dict]:
+    """Rows as dicts, for code (detectors). Macros are available."""
+    with _connect(customer_id) as con:
+        for m in MACROS:
+            con.execute(m)
+        cur = con.execute(sql)
+        cols = [d[0] for d in cur.description]
+        return [dict(zip(cols, r, strict=True)) for r in cur.fetchmany(max_rows)]
+
+
+def has_table(customer_id: str, name: str) -> bool:
+    if not db_path(customer_id).exists():
+        return False
+    with _connect(customer_id) as con:
+        return bool(con.execute("SELECT count(*) FROM information_schema.tables WHERE table_name = ?", [name]).fetchone()[0])
+
+
 DERIVED_PREFIX = "knowledge:"
 
 

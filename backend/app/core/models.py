@@ -127,6 +127,7 @@ class Case(Base):
     resolution: Mapped[str] = mapped_column(String(64), default="")
     closing_proof: Mapped[dict] = mapped_column(Json, default=dict)
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    detector_key: Mapped[str | None] = mapped_column(String(300), nullable=True, index=True)  # set when a detector opened it
     idle_wakes: Mapped[int] = mapped_column(Integer, default=0)
     created_by: Mapped[str] = mapped_column(String(64), default="system")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)

@@ -586,7 +586,7 @@ export function reduce(s: WorldState, e: WorldEvent): WorldState {
         last: { path: String(p.path ?? ""), docType: String(p.doc_type ?? ""), via: String(p.via ?? ""), at: e.ts },
       };
       const key = `doc:${cid}:${p.path ?? ""}`;
-      s = { ...s, intake: { ...s.intake, [cid]: next } };
+      s = withPlace({ ...s, intake: { ...s.intake, [cid]: next } }, "archive");
       return s.docsRead[key] ? s : { ...s, docsRead: { ...s.docsRead, [key]: true } };
     }
     case "document.read":
@@ -656,7 +656,8 @@ export function seedIntake(s: WorldState, cid: string, c: KnowledgeCoverage): Wo
     indexed: c.indexed, failed: c.failed, pending: c.pending, records: sum("records"), unverified: sum("unverified"),
     cost: c.cost_usd, last,
   };
-  return { ...s, intake: { ...s.intake, [cid]: intake } };
+  const seeded = { ...s, intake: { ...s.intake, [cid]: intake } };
+  return intake.indexed + intake.pending > 0 ? withPlace(seeded, "archive") : seeded;
 }
 
 export function seedCoverage(s: WorldState, c: Coverage): WorldState {

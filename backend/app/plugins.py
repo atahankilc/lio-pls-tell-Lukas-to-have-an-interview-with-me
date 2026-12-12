@@ -13,6 +13,7 @@ MODULES = [
     "app.runtime",      # agent loop, LLM layer, memory, messaging, scheduler
     "app.knowledge",    # knowledge layer: documents, company model, claims (D-020, D-021)
     "app.workspace",    # customer data: files, tables, documents
+    "app.detect",       # common data model, detectors, short-lived workers (D-032)
     "app.mail",         # email in and out
     "app.management",   # CEO loop: reviews, hiring, retuning, evals
     "app.dev.mock_world",  # dev only, active when MOCK_WORLD=1
