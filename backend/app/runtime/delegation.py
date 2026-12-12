@@ -29,7 +29,16 @@ log = logging.getLogger("runtime.delegation")
 
 AUTO = os.environ.get("DELEGATION_AUTO", "1") != "0"  # tests turn the model call off
 MODEL = os.environ.get("DELEGATION_MODEL", "junior")
-VERSION = "standing-v2"
+VERSION = "standing-v3"
+
+HOW_WE_WORK = """How our team works, so you can read their words right: we write to suppliers and to the customer's
+people from our own procurement inbox, never in a customer employee's name. A mail that commits the customer waits
+until a person on the customer's side has approved it. So "I want to see messages before they go out" or "X owns
+the supplier conversation" is met by that approval step: record it as what that person wants to review or own, never
+as a rule that stops us from writing to a supplier or that sends our mail through them. Write it as "<person> owns
+<the topic>; they review our mail on it in the approval step", never as "route/send messages to <person>" or
+"<person> handles supplier messages". An instruction limits what
+we may agree to, accept, spend or claim; it does not forbid asking, checking or chasing."""
 
 SYSTEM = """You read one reply a manager at our customer wrote to a decision request from their procurement team.
 
@@ -44,7 +53,9 @@ Rules:
 - Leave out the choice itself (A, B, "go ahead") and anything that only concerns this case.
 - Leave out mood, jokes and remarks about their day.
 - If the reply has no standing instruction, return an empty list.
-- If one of the instructions already known about this person says the same, leave it out."""
+- If one of the instructions already known about this person says the same, leave it out.
+
+""" + HOW_WE_WORK
 
 SCHEMA = {
     "type": "object",
@@ -177,7 +188,9 @@ in front of them. Merge the lines into at most {keep} short instructions, in thi
 Each instruction is one concrete sentence a colleague can act on, as specific as their words; never fold a
 permission or a named owner into a general sentence. Keep one or two of their quotes, copied exactly from the lines
 you were given, and list the ids of every line it covers. Combine lines that say the same thing; the newer line wins
-when two conflict. A line that only concerned one case may be listed as dropped. Every id must be covered once."""
+when two conflict. A line that only concerned one case may be listed as dropped. Every id must be covered once.
+
+""" + HOW_WE_WORK
 
 MERGE_SCHEMA = {
     "type": "object",
@@ -192,15 +205,15 @@ MERGE_SCHEMA = {
 
 
 async def consolidate(customer_id: str, address: str) -> dict | None:
-    """Merge a person's instructions into a short set once they pile up. Old ones are superseded, not deleted; a
+    """Merge a person's instructions into a short set whenever new ones came in. Old ones are superseded, not deleted; a
     merged instruction whose quotes are not in the lines it covers is not stored, and its lines stay."""
     from app.knowledge.ingest import norm
     from app.knowledge.models import Claim
     from app.knowledge.store import CRITICALITY
     from app.runtime import llm
     have = known(customer_id, address)
-    if len(have) <= KEEP:
-        return None
+    if len(have) < 2 or all(c.recorded_by.endswith(":merge") for c in have):
+        return None  # nothing new to fold in
     by_id = {c.id: c for c in have}
     user = "\n".join(f"#{c.id} [{c.recorded_at:%d %b %H:%M}] {c.statement}" for c in sorted(have, key=lambda c: c.id))
     r = await llm.call(model=MODEL, system=MERGE_SYSTEM.format(keep=KEEP),

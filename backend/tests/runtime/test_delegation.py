@@ -88,3 +88,19 @@ async def test_many_instructions_are_merged_with_their_words_kept(clean_db, monk
     assert any("no spend without me 6" in s for s in statements)  # lines of the refused merge stay
     merged = next(c for c in left if c.statement.startswith("Spend"))
     assert "email:0" in merged.source and "email:5" in merged.source
+
+
+async def test_merge_runs_only_when_there_is_something_new(clean_db, monkeypatch):
+    with session() as s:
+        s.add(Customer(id="t", name="T", workspace_path="/nowhere"))
+    calls = []
+
+    async def fake_call(**kw):
+        calls.append(kw)
+        return SimpleNamespace(text=json.dumps({"merged": [], "dropped": []}), trace_id=None, cost_usd=0.0)
+    monkeypatch.setattr(llm, "call", fake_call)
+    store.add_claim("t", "person", "p@cust.example", "guidance", 'A ("a")', source="email:1", trust="customer_staff")
+    assert await delegation.consolidate("t", "p@cust.example") is None and not calls  # one line: nothing to merge
+    store.add_claim("t", "person", "p@cust.example", "guidance", 'B ("b")', source="email:2", trust="customer_staff")
+    await delegation.consolidate("t", "p@cust.example")
+    assert len(calls) == 1 and "approval step" in calls[0]["system"]  # few lines are still read the way we work

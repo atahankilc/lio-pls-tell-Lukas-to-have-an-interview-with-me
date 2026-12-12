@@ -574,3 +574,10 @@ that fails stays held). Inside a granted scope a decision request asks nobody: t
 recorded as the decision (`approvals.channel = 'auto'`, `decided_by = 'grant:<id>'`), shown on the case as "decided
 itself", and carried out like any decision. Price offers still always wait (drafts now remember `offer`). Decision
 requests already out by mail are left to their deciders. Answers Q-051 and Q-052.
+Follow-up 2 (user: "evet, kural öğrenmeyi düzelt ve yeniden birleştir", 19:00): `standing-v3`. Learned person rules
+reach checker-v6 unattributed, and "X owns the supplier conversation / wants to see messages" was read as "route
+supplier mail through X", blocking supplier mail (fail rate about 24 % before, 60 % after). Learning and merging
+now carry how our team works (own inbox, a person on the customer's side approves committing mail, an instruction
+limits what we agree to, not what we ask or chase), ownership is written as "owns; reviews our mail in the approval
+step", and every person's lines are merged whenever new ones arrive (not only above `DELEGATION_KEEP`). Live rules
+re-merged: Head of Procurement 8, senior buyer 8, logistics planner 7, quality 3.
