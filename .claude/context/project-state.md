@@ -30,8 +30,9 @@ benchmark runs (separate databases, not in the turns table; C's reports).
     experience digest writes behaviour patterns per supplier or person, quote-checked. 37 patterns for 5 suppliers
     and 4 people. They come first in the case briefing (the length cap used to cut them).
   - Experiment `app/evals/experience_ab.py`, draft mode, 12 open cases with patterns hidden vs shown:
-    pointless asks 4/11 → 2/9, fits 64 % → 78 %, no pair worse. Small sample. The 33-case rerun at 22:0x is void
-    (OpenAI failing); rerun once the provider works.
+    pointless asks 4/11 → 2/9, fits 64 % → 78 %, no pair worse. Small sample. Rerun on all 34 open cases
+    at 23:00 (provider back): hidden 3/30 mails pointless (10 %), shown 2/28 (7 %); fits 90 % → 93 %; pairs 2 better,
+    1 worse; USD 3.18. No clear effect at scale: the baseline is already low, so the 12-case result is not claimed.
   - The 3D world (UI session): post office, rulebooks with learned patterns, vault, ships, jury lamp,
     data-room reader, and a timeline in place of Replay.
 - The web UI was reorganised (22:00–23:05, UI session fc21a6, pushed through d715e36). See "What is live",
