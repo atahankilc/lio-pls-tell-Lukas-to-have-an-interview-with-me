@@ -138,20 +138,45 @@ routine work; leakage is 0.5% of spend, of which half can be recovered as cash a
 is avoided going forward; employer cost EUR 68k per operative buyer, EUR 98k per
 strategic buyer, EUR 140k for a head of procurement.
 
-| | Small | Mid | Large |
-|---|---|---|---|
-| Revenue | EUR 40M | EUR 100M | EUR 300M |
-| Spend under management | EUR 20M | EUR 50M | EUR 150M |
-| Procurement team | 2 operative, 1 strategic | 4 operative, 2 strategic | 8 operative, 4 strategic, 1 head |
-| Team cost per year | EUR 234k | EUR 468k | EUR 1,076k |
-| Time value (30%) | EUR 70k | EUR 140k | EUR 323k |
-| Leakage (0.5% of spend) | EUR 100k | EUR 250k | EUR 750k |
-| **Value per year** | **EUR 170k** | **EUR 390k** | **EUR 1,073k** |
-| Tier and fee | Starter, EUR 24k | Growth, EUR 54k | Scale, EUR 96k |
-| Success share (15% of recovered half; negotiated savings not counted) | EUR 7.5k | EUR 19k | EUR 56k |
-| **Customer pays per year** | **EUR 31.5k** | **EUR 73k** | **EUR 152k** |
-| Share of value we capture | 19% | 19% | 14% |
-| Customer's payback | about 2 months | about 2 months | under 2 months |
+### Annual gain per tier
+
+One representative customer per tier. Enterprise is priced custom; the column assumes
+EUR 15k per month as an example. Negotiated savings are not counted (conservative).
+
+**For the customer:**
+
+| | Starter | Growth | Scale | Enterprise (example) |
+|---|---|---|---|---|
+| Revenue | EUR 40M | EUR 100M | EUR 300M | EUR 600M |
+| Spend under management | EUR 20M | EUR 50M | EUR 150M | EUR 300M |
+| Procurement team | 2 operative, 1 strategic | 4 operative, 2 strategic | 8 operative, 4 strategic, 1 head | 16 operative, 8 strategic, 1 head |
+| Team cost per year | EUR 234k | EUR 468k | EUR 1.08M | EUR 2.01M |
+| Time as capacity (30%) | EUR 70k | EUR 140k | EUR 323k | EUR 604k |
+| Money: leakage (0.5% of spend) | EUR 100k | EUR 250k | EUR 750k | EUR 1.5M |
+| **Value per year** | **EUR 170k** | **EUR 390k** | **EUR 1.07M** | **EUR 2.1M** |
+| Annual fee | EUR 24k | EUR 54k | EUR 96k | EUR 180k |
+| Success share (15% of the recovered half) | EUR 7.5k | EUR 19k | EUR 56k | EUR 113k |
+| **Customer pays per year** | **EUR 31.5k** | **EUR 73k** | **EUR 152k** | **EUR 293k** |
+| **Customer's net gain per year** | **EUR 139k** | **EUR 317k** | **EUR 921k** | **EUR 1.81M** |
+| Value per EUR 1 paid | EUR 5.4 | EUR 5.4 | EUR 7.0 | EUR 7.2 |
+| Share of value we capture | 19% | 19% | 14% | 14% |
+| Payback | about 2.2 months | about 2.2 months | about 1.7 months | about 1.7 months |
+| Leakage at which the fee pays for itself | 0.12% of spend | 0.11% | 0.064% | 0.06% |
+
+**For us:**
+
+| | Starter | Growth | Scale | Enterprise (example) |
+|---|---|---|---|---|
+| Revenue per year | EUR 31.5k | EUR 73k | EUR 152k | EUR 293k |
+| Model spend (est.) | EUR 3.6k (EUR 300 a month) | EUR 7.2k (EUR 600) | EUR 12k (EUR 1,000) | EUR 24k (EUR 2,000) |
+| **Gross profit** | **EUR 28k** | **EUR 66k** | **EUR 140k** | **EUR 269k** |
+| Gross margin | 89% | 90% | 92% | 92% |
+
+Support and onboarding are not in these margins.
+
+**Year two:** recoveries shrink as suppliers stop overcharging, so the success share falls.
+The avoided leakage still covers the fee, and negotiated savings (not counted above) become
+the new source of the success share.
 
 Checks:
 - **The fee pays for itself at very low leakage:** the Growth fee is covered if we stop
