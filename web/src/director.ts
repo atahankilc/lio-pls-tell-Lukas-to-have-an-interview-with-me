@@ -458,3 +458,5 @@ export const director = new Director();
 // Development only: play a made-up event through the live view, to see how the world shows it.
 // It never reaches the backend, and the next reload forgets it.
 if (import.meta.env.DEV) (window as unknown as { __play: (e: WorldEvent) => void }).__play = (e) => director.play(e);
+// the pitch recorder (docs/pitch/record) seeks the replay to a moment; dev builds only
+if (import.meta.env.DEV) (window as unknown as { __director: Director }).__director = director;

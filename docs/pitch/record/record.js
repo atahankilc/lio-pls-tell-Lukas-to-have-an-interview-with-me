@@ -55,6 +55,18 @@ async function ready(page) {
   await sleep(2500);
 }
 
+/** Seek the replay to the first event at or after an ISO time, and play (dev build's window.__director). */
+async function seekTo(page, iso) {
+  const i = await page.evaluate((t) => {
+    const d = window.__director;
+    const at = Date.parse(t);
+    const i = d.getHistory().events.findIndex((e) => Date.parse(e.ts) >= at);
+    d.seekIndex(i, true);
+    return i;
+  }, iso);
+  if (i < 0) throw new Error(`no event after ${iso}`);
+}
+
 /** Fold the top-left and top-right HUD cards (clicking the open tab folds its card). */
 async function foldCards(page) {
   await page.evaluate(() => {
@@ -77,6 +89,33 @@ const PARTS = {
     },
     async start(page) {
       await click(page, "From the start");
+    },
+  },
+  // 2. Time-lapse: the first day in four cuts, each starting at a real moment of the event log (UTC).
+  2: {
+    seconds: 35.5, // the voice ends at 34.9 s
+    voice: "02.mp3",
+    async before(page) {
+      await foldCards(page);
+      await click(page, "4x");
+      await click(page, "From the start");
+      await sleep(20000); // part 1 covers these seconds
+      await page.click(".tl-play"); // pause
+    },
+    async start(page) {
+      await click(page, "60x");
+      await page.click(".tl-play"); // play: files read, suppliers appear, first cases and mail
+    },
+    async during(page) {
+      // cut on the voice's sentences (ffmpeg silencedetect on 02.mp3, +0.5 s lead-in)
+      await sleep(17500); // "...every problem becomes a case with an owner"
+      await seekTo(page, "2026-12-12T07:19:40Z"); // a portal sync brings new files
+      await sleep(5500);
+      await click(page, "4x");
+      await seekTo(page, "2026-12-12T12:32:58Z"); // "Nobody designed this org chart": Vera arrives, then hires four case owners (12:33:02-12:33:27, ~7 s at 4x)
+      await sleep(8000);
+      await click(page, "60x");
+      await seekTo(page, "2026-12-12T19:44:40Z"); // "By the evening..."
     },
   },
 };

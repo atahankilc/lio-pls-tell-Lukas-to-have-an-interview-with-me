@@ -2,8 +2,8 @@
 
 _Sat 12 Dec 2026, main session, refactor of Melike's v2 (D-068, D-069). v2 is in git history (commit 0f0fb80).
 Length 5:00. Everything between the opening and the close is a screen recording of the running app on Acme's real
-data, with voice over it. The opening and the close are left open on purpose; Melike's coded opening
-(`docs/pitch/opening/`) is the candidate for the first one. Figures in brackets `[…]` are measured; refresh them
+data, with voice over it. The opening and the close are a paper-cutout film of the two of us
+(`docs/pitch/opening/story.html`), the only illustration in the film. Figures in brackets `[…]` are measured; refresh them
 before recording (table at the end). About 140 spoken words a minute._
 
 **One sentence:** Atem is a procurement team made of AI agents that starts from nothing at a new customer, grows
@@ -14,11 +14,34 @@ timeline and learning as the hours pass. Every scene is a moment on that timelin
 
 ---
 
-## 0. Opening (0:00–0:25) — open, decide later
+## 0. Opening (0:00–0:25): us, losing it
 
-Candidate: Melike's coded scene, cut to about 25 s (`docs/pitch/opening/`, README there): the office passes the
-problem around until the team lead slumps; "Just take a breath"; her laptop opens into Atem's world. Its last shot
-(the empty map) is the first shot of section 1, so the cut is seamless.
+**Built:** `docs/pitch/opening/story.html?part=open`, rendered to `opening/out/story-open.mp4` (28 s, the last
+2 s fade to the product's background colour and overlap section 1). README in `opening/`. Melike's first version
+(`scene.html`, the office passing the problem to the lead) stays as the fallback.
+
+**The idea:** the pain is ours, not a stock office's. A paper-cutout film: our own heads, cut from photos of
+us (happy, shocked, sad, desperate), on drawn bodies in a drawn office. No narrator; we speak to each other.
+
+| Time | On screen | Said (speech bubble and voice) |
+|---|---|---|
+| 0:00 | 9:00, sun in the window. Atahan at his desk, happy. Melike walks in with a coffee, happy. Plucked guitar, birds. | Melike: *"Morning! The pump housings for next week... we're all good, right?"* |
+| 0:05 | Atahan, thumbs-up mood, starts typing. | Atahan: *"Totally. Let me just check."* |
+| 0:07 | A card pops out of his laptop, big in the middle: **NOBODY'S TASK** · confirm delivery date · no owner. It gets taped to the wall. | Atahan: *"Hm. Who owns this one?"* Melike (shocked): *"...I thought you did."* |
+| 0:11 | **FOLLOW-UP** · last chased 23 days ago · no reply. Atahan's face goes to hands-on-head. | Atahan: *"We never followed up?!"* |
+| 0:13 | **CONTRACT § 7.2** · late-delivery penalty · never claimed. Melike sad. | Melike: *"There was a penalty clause?"* |
+| 0:15 | **CONTRACT** · auto-renews in 4 days. | Atahan: *"It renews in FOUR days?!"* |
+| 0:16.5 | The rush: eighteen more cards fly onto the wall, faster and faster; the clock spins to night, coffee mugs pile up, paper stacks up, the phone rings, the room darkens and shakes. Melike pouts. | (sound only: ticking, pops, the phone, a rising drone) |
+| 0:20 | **Freeze.** Hard cut of the sound, the frame goes grey; the camera pushes in on our two faces at their lowest. A heartbeat. | |
+| 0:22 | Caption over the frozen faces. | Melike, quietly: *"Okay. Let's take a breath."* |
+| 0:25 | An inhale and an exhale; the frame fades to the product's background colour, where section 1 starts. | |
+
+The four hero cards are the three pains we heard most: work nobody owns, threads nobody follows up, contract
+clauses nobody reads (the penalty and the renewal). Every card text is a generic example, never portal data.
+
+**Voices:** generated scratch voices for now (ElevenLabs, a different voice for each of us,
+`opening/story_voice.py`). Better: we record the lines ourselves on a phone and drop them in
+`opening/vo_story/own/<id>.wav`; the mix picks them up (`story_audio.py`). Our own voices are the point.
 
 ## 1. Day zero: one agent, one customer, a pile of files (0:25–0:45)
 
@@ -48,7 +71,7 @@ Hold for a beat on the full world.
 > customer. Each time new data lands, they run again, and every problem becomes a case with an owner.
 >
 > Nobody designed this org chart. As the work grew, the overseer hired: one owner for each supplier. By the
-> evening Atem had opened [73] cases and written [362] emails.
+> evening Atem had opened [73] cases.
 
 ## 3. One case, with a human in the loop (1:30–2:20)
 
@@ -161,10 +184,21 @@ back) for about €31k. Estimate.* Footer: *Free one-week scan on read-only expo
 > And the next customer starts smarter. The checks and the data model are built, every new hire inherits its
 > role's playbook, and the judges come already trained. Every customer makes Atem better for the next.
 
-## 9. Close (4:50–5:00) — open, decide later
+## 9. Close (4:50–5:00): the same question, a calm answer
 
-Candidate from v2: *"Every manufacturer that buys its parts lives with this. Acme was the first. Atem. Keep your
-line breathing."* End card: **Atem**, *Your procurement team, made of agents.*, atem-lab.com
+**Built:** `opening/story.html?part=close`, rendered to `opening/out/story-close.mp4` (14.5 s; over the 10 s slot,
+see below).
+
+| Time | On screen | Said |
+|---|---|---|
+| +0:00 | The same office, the next morning. The four cards from the opening are still on the wall; one after the other they turn green, **Handled**, and lift off. | (chimes) |
+| +0:01 | Melike walks in with her coffee, happy. | Melike: *"The pump housings for next week... we're good?"* |
+| +0:04.5 | Atahan, relaxed, thumbs up. | Atahan: *"We're good."* |
+| +0:05.5 | The office fades out; our two happy heads stay, side by side. | Narrator: *"Every manufacturer that buys its parts lives with this. Acme was the first."* |
+| +0:11 | **ATEM** · *Your procurement team, made of agents.* · *Keep your line breathing.* | Narrator: *"Atem. Keep your line breathing."* |
+
+**Length:** 14.5 s against a 10 s slot. Either section 8 gives up 4 s, or the narrator's first sentence goes and
+the close is about 10 s.
 
 ---
 
@@ -201,7 +235,6 @@ line breathing."* End card: **Atem**, *Your procurement team, made of agents.*, 
 | Bracket | Source | Value (Sat 12 Dec, 23:xx, company paused) |
 |---|---|---|
 | Cases opened | `GET /api/runtime/outcomes` → cases.total | 73 |
-| Emails written | outcomes → mail.out | 362 |
 | Supplier asks answered / median reply | `GET /api/runtime/scorecard` → supplier_responsiveness | 84 % / 3.4 min |
 | Standing instructions read | D-056 backfill | 98 from 86 replies |
 | Pointless asks with patterns | `app/evals/experience_ab.py` | 4/11 → 2/9 (n small) |
