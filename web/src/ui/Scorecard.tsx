@@ -70,8 +70,9 @@ function aside(m: Measure): string {
   }
 }
 
-/** What the work is worth beyond money: the measures automotive buyers already use (docs/value-scorecard.md). */
-export function ScorecardPanel({ customerId, name }: { customerId: string; name: string }) {
+/** What the work is worth beyond money: the measures automotive buyers already use (docs/value-scorecard.md),
+    as small tiles: the figure, what it measures, and the parts behind it. */
+export function ScorecardTiles({ customerId, name, many }: { customerId: string; name: string; many?: boolean }) {
   const [sc, setSc] = useState<Scorecard | null>(null);
   const load = useCallback(
     (signal: AbortSignal) => {
@@ -84,27 +85,24 @@ export function ScorecardPanel({ customerId, name }: { customerId: string; name:
   useLive(load, (t) => t === "case.closed" || t.startsWith("approval.") || t === "email.received");
   if (!sc || !sc.cases.total) return null;
   return (
-    <section className="now-group">
-      <h3>Scorecard · {name}</h3>
-      <p className="row-sub">What the work is worth beyond money. A dash or "needs" marks a figure only the customer can give.</p>
-      <table className="jury-table scorecard">
-        <tbody>
-          {sc.measures.map((m) => (
-            <tr key={m.key} title={m.means}>
-              <td>
-                {m.label}
-                <div className="row-sub">{m.value === null && m.needs ? `needs ${m.needs}` : aside(m)}</div>
-              </td>
-              <td>
-                <b>{shown(m)}</b>
-              </td>
-              <td>
-                <span className={`pill${m.baseline !== null ? " ok" : ""}`}>{m.baseline !== null ? "vs baseline" : "no baseline yet"}</span>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+    <section className="hud-sec">
+      <h3>
+        What it is worth{many ? ` · ${name}` : ""} <small>beyond money</small>
+      </h3>
+      <ul className="sc-tiles">
+        {sc.measures.map((m) => {
+          const missing = m.value === null;
+          const sub = missing && m.needs ? `needs ${m.needs}` : aside(m);
+          return (
+            <li key={m.key} className={missing ? "missing" : ""} title={[m.means, sub].filter(Boolean).join("\n\n")}>
+              <b>{shown(m)}</b>
+              <span>{m.label}</span>
+              {sub && <small>{sub}</small>}
+            </li>
+          );
+        })}
+      </ul>
+      {sc.measures.every((m) => m.baseline === null) && <p className="hud-note">No baseline from the customer yet, so these are our own figures, not a before and after.</p>}
     </section>
   );
 }

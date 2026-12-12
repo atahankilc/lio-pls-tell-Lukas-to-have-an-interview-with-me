@@ -181,7 +181,7 @@ export function Inspector({ id, state, live, onClose, onOpen }: { id: string; st
 
         <PerformanceBlock perf={perf} state={perfState} />
 
-        {perf?.mail && <MailBlock mail={perf.mail} state={state} onOpen={onOpen} />}
+        {perf?.mail && <MailBlock mail={perf.mail} state={state} />}
 
         <section>
           <h3>How it got here</h3>
@@ -399,7 +399,7 @@ function PerformanceBlock({ perf, state }: { perf: Performance | null; state: "l
   );
 }
 
-function MailBlock({ mail, state, onOpen }: { mail: NonNullable<Performance["mail"]>; state: WorldState; onOpen: Open }) {
+function MailBlock({ mail, state }: { mail: NonNullable<Performance["mail"]>; state: WorldState }) {
   const a = mail.as_author;
   return (
     <section>
@@ -433,9 +433,7 @@ function MailBlock({ mail, state, onOpen }: { mail: NonNullable<Performance["mai
         <ul className="rejections">
           {a.recent_rejections.map((r) => (
             <li key={r.draft_id}>
-              <button className="linkish plain" onClick={() => onOpen({ kind: "mail", draftId: r.draft_id })}>
-                {r.subject}
-              </button>
+              <b>{r.subject}</b>
               <span>{r.note}</span>
             </li>
           ))}

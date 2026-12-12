@@ -7,6 +7,7 @@ import type { WorldEvent } from "../api";
 import { SPEEDS, director, type Snapshot } from "../director";
 import { caseFamily } from "../state";
 import { Icon } from "./Icon";
+import { RunSwitch } from "./Hud";
 
 type Tone = "signal" | "good" | "money" | "ours" | "plain";
 
@@ -287,6 +288,9 @@ export function Timeline({ snap }: { snap: Snapshot }) {
         <i aria-hidden="true" />
         Live
       </button>
+
+      {/* the real company, not the view of it: whether the agents take (paid) turns */}
+      <RunSwitch snap={snap} />
     </div>
   );
 }

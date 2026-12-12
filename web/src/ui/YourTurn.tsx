@@ -19,7 +19,7 @@ import {
   type NeedsYouSummary,
 } from "../api";
 import { Icon } from "./Icon";
-import { Shell, useLive, type Open } from "./Panels";
+import { useLive, type Open } from "./Panels";
 import "./yourturn.css";
 
 export const NEEDS_YOU_EVENTS = (t: string) =>
@@ -428,39 +428,6 @@ function StuckCard({ c, onDone }: { c: NeedsYouStuck; onDone?: (msg: string) => 
   );
 }
 
-/* ---------------- on the world: a short list by case ---------------- */
-
-export function NeedsYouOverlay({ data, onOpen }: { data: NeedsYouSummary | null; onOpen: Open }) {
-  if (!data || data.total === 0) return null;
-  const shown = data.cases.slice(0, 4);
-  const more = data.cases.length - shown.length;
-  return (
-    <section className="label approvals needs-you" aria-label="What waits for you">
-      <h2>
-        <span className="pulse" aria-hidden="true" />
-        Waiting for you · {data.total}
-      </h2>
-      {shown.map((c) => (
-        <article key={c.case_id}>
-          <button className="ny-row" onClick={() => onOpen({ kind: "story", caseId: c.case_id })}>
-            <span className="q">
-              Case {c.case_id}: {c.title}
-            </span>
-            <span className="who">{countLine(c)}</span>
-          </button>
-        </article>
-      ))}
-      {more > 0 && (
-        <article>
-          <button className="linkish" onClick={() => onOpen({ kind: "inbox" })}>
-            {more} more case{more > 1 ? "s" : ""}
-          </button>
-        </article>
-      )}
-    </section>
-  );
-}
-
 export function countLine(c: { draft: number; decision: number; stuck: number }): string {
   const parts = [];
   if (c.decision) parts.push(`${c.decision} decision${c.decision > 1 ? "s" : ""}`);
@@ -469,26 +436,37 @@ export function countLine(c: { draft: number; decision: number; stuck: number })
   return parts.join(" · ");
 }
 
-/* ---------------- the side panel: by case, what the team may do alone, what it learned ---------------- */
+/* ---------------- the top-right card: what waits for you, and what the team learned from you ---------------- */
 
-export function NeedsYouPanel({ onOpen, onClose }: { onOpen: Open; onClose: () => void }) {
-  const data = useNeedsYou();
-  const [policies, setPolicies] = useState<AutonomyPolicy[] | null>(null);
+/** The rules the team learned from your edits and stops, live. */
+export function useLessons(): [Lesson[] | null, (f: (ls: Lesson[] | null) => Lesson[] | null) => void] {
   const [lessons, setLessons] = useState<Lesson[] | null>(null);
+  const load = useCallback((signal: AbortSignal) => {
+    api.lessons(signal).then((l) => !signal.aborted && setLessons(l), () => {});
+  }, []);
+  useLive(load, (t) => t === "knowledge.updated" || t === "email.draft_decided" || t === "policy.updated");
+  return [lessons, setLessons];
+}
+
+const KIND_MARK: Record<NeedsYouItem["kind"], string> = { decision: "decide", draft: "mail", stuck: "alert" };
+
+export function ForYouBody({ data, onOpen }: { data: NeedsYouSummary | null; onOpen: Open }) {
+  const [policies, setPolicies] = useState<AutonomyPolicy[] | null>(null);
   const [grants, setGrants] = useState<AutonomyGrant[] | null>(null);
+  const [showRules, setShowRules] = useState(false);
   const [err, setErr] = useState("");
   const load = useCallback((signal: AbortSignal) => {
     api.autonomy(signal).then((p) => !signal.aborted && setPolicies(p), () => {});
-    api.lessons(signal).then((l) => !signal.aborted && setLessons(l), () => {});
     api.grants(signal).then((g) => !signal.aborted && setGrants(g), () => {});
   }, []);
-  useLive(load, (t) => t === "policy.updated" || t === "knowledge.updated" || t === "email.draft_decided" || t.startsWith("autonomy."));
+  useLive(load, (t) => t === "policy.updated" || t === "email.draft_decided" || t.startsWith("autonomy."));
 
   const groups = new Map<number, NeedsYouItem[]>();
   for (const i of data?.items ?? []) {
     if (i.case_id == null) continue;
     groups.set(i.case_id, [...(groups.get(i.case_id) ?? []), i]);
   }
+  const held = (policies ?? []).filter((p) => p.hold).length;
 
   const toggle = async (p: AutonomyPolicy) => {
     setErr("");
@@ -501,113 +479,215 @@ export function NeedsYouPanel({ onOpen, onClose }: { onOpen: Open; onClose: () =
   };
 
   return (
-    <Shell title="Waiting for you" sub={data ? `${data.total} item${data.total === 1 ? "" : "s"} in ${groups.size} case${groups.size === 1 ? "" : "s"}` : "Loading"} onClose={onClose}>
-      <div className="ny-body">
-      {data && data.total === 0 && <p className="empty">Nothing waits for you. Mail of the kinds below that you want to see first will show up here, by case.</p>}
-      <ol className="ny-cases">
-        {[...groups.entries()].map(([cid, items]) => (
-          <li key={cid}>
-            <button className="ny-case" onClick={() => onOpen({ kind: "story", caseId: cid })}>
-              <span className="case-id">Case {cid}</span>
-              <span className="case-title">{items[0].case_title}</span>
-            </button>
-            <ul>
-              {items.map((i) => (
-                <li key={i.key}>
-                  <button className="linkish plain" onClick={() => onOpen({ kind: "story", caseId: cid })}>
-                    <b>{itemKind(i)}</b> · {itemTitle(i)}
-                  </button>
+    <>
+      <section className="hud-sec">
+        {!data && <p className="hud-empty">Loading…</p>}
+        {data && data.total === 0 && <p className="hud-empty">Nothing waits for you. Decisions, mail you hold and stuck cases show up here, case by case.</p>}
+        <ol className="fy-cases">
+          {[...groups.entries()].map(([cid, items]) => (
+            <li key={cid}>
+              <button className="fy-case" onClick={() => onOpen({ kind: "story", caseId: cid })} title="Open the case to act">
+                <span className="fy-case-top">
+                  <span className="fy-id">#{cid}</span>
+                  <span className="fy-title">{items[0].case_title}</span>
+                </span>
+                <span className="fy-items">
+                  {items.map((i) => (
+                    <span key={i.key} className={`fy-item k-${i.kind}`} title={itemTitle(i)}>
+                      <Icon name={KIND_MARK[i.kind]} size={13} />
+                      <b>{itemKind(i)}</b>
+                      <span>{i.kind === "draft" ? `to ${i.to_name || i.to}` : i.kind === "decision" ? i.topic || "" : ""}</span>
+                    </span>
+                  ))}
+                </span>
+              </button>
+            </li>
+          ))}
+        </ol>
+      </section>
+
+      <section className="hud-sec">
+        <button className="fy-rules-head" onClick={() => setShowRules((v) => !v)} aria-expanded={showRules}>
+          <span>
+            <b>What the team may do alone</b>
+            <small>
+              {policies ? `${held} kind${held === 1 ? "" : "s"} of mail wait for you` : ""}
+              {grants && grants.length ? ` · ${grants.length} trusted scope${grants.length === 1 ? "" : "s"}` : ""}
+            </small>
+          </span>
+          <i aria-hidden="true">{showRules ? "−" : "+"}</i>
+        </button>
+        {showRules && (
+          <>
+            <p className="hud-note">Every mail passes the checks first. Kinds you hold wait for you; let a kind go once you rarely change it. Price offers always wait.</p>
+            {err && <p className="err">{err}</p>}
+            <table className="ny-policy">
+              <thead>
+                <tr>
+                  <th>Kind of mail</th>
+                  <th title="Of the mails of this kind you reviewed">Sent unchanged</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {(policies ?? []).map((p) => {
+                  const st = p.stats;
+                  return (
+                    <tr key={p.intent}>
+                      <td>{INTENT_LABEL[p.intent] ?? words(p.intent)}</td>
+                      <td>
+                        {st.reviewed ? (
+                          <span title={`${st.approved} approved, ${st.edited} edited, ${st.rejected} stopped`}>
+                            {st.approved} of {st.reviewed}
+                          </span>
+                        ) : (
+                          <small>none yet</small>
+                        )}
+                      </td>
+                      <td>
+                        <button className={`btn${p.hold ? " solid" : ""}`} onClick={() => toggle(p)} title={p.hold ? "Let this kind go after the checks" : "Hold this kind for you again"}>
+                          {p.hold ? "Ask me" : "Goes alone"}
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+            <h4 className="fy-sub">Trusted to go without asking</h4>
+            {grants && grants.length === 0 && <p className="hud-empty">Nothing yet. When you approve a mail you can say “stop asking me” for its case, supplier, person, agent or the whole customer.</p>}
+            <ul className="ny-lessons ny-grants">
+              {(grants ?? []).map((g) => (
+                <li key={g.id}>
+                  <p>
+                    <b>{SCOPE_LABEL[g.scope] ?? g.scope}:</b> {g.label || g.key}
+                  </p>
+                  <small>
+                    since {new Date(g.created_at).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}
+                    {" · "}
+                    <button className="linkish" onClick={() => api.revokeGrant(g.id).then(() => setGrants((gs) => gs?.filter((x) => x.id !== g.id) ?? null))}>
+                      ask me again
+                    </button>
+                  </small>
                 </li>
               ))}
             </ul>
-          </li>
-        ))}
-      </ol>
+          </>
+        )}
+      </section>
+    </>
+  );
+}
 
-      <h3 className="gap">What the team sends without asking you</h3>
-      <p className="sub">Every mail passes the checks first. Kinds you hold wait for you here; let a kind go once its record shows you rarely change it.</p>
-      {err && <p className="err">{err}</p>}
-      <table className="ny-policy">
-        <thead>
-          <tr>
-            <th>Kind of mail</th>
-            <th title="Of the mails of this kind you reviewed">You sent unchanged</th>
-            <th />
-          </tr>
-        </thead>
-        <tbody>
-          {(policies ?? []).map((p) => {
-            const s = p.stats;
-            return (
-              <tr key={p.intent}>
-                <td>
-                  {INTENT_LABEL[p.intent] ?? words(p.intent)}
-                  {p.intent === "commitment" && <small> · carries out a decision</small>}
-                </td>
-                <td>
-                  {s.reviewed ? (
-                    <span title={`${s.approved} approved, ${s.edited} edited, ${s.rejected} stopped`}>
-                      {s.approved} of {s.reviewed}
-                      {s.edited + s.rejected > 0 && <small> · {s.edited} edited, {s.rejected} stopped</small>}
-                    </span>
-                  ) : (
-                    <small>none reviewed yet</small>
-                  )}
-                </td>
-                <td>
-                  <button className={`btn${p.hold ? " solid" : ""}`} onClick={() => toggle(p)} title={p.hold ? "Let this kind go after the checks" : "Hold this kind for you again"}>
-                    {p.hold ? "Ask me first" : "Sends after checks"}
-                  </button>
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-      <p className="sub">Price offers always wait for you, whatever the setting.</p>
+function ago(ts: string | null): string {
+  if (!ts) return "";
+  const m = Math.round((Date.now() - Date.parse(ts)) / 60000);
+  if (!Number.isFinite(m)) return "";
+  if (m < 1) return "just now";
+  if (m < 60) return `${m} min ago`;
+  if (m < 48 * 60) return `${Math.round(m / 60)} h ago`;
+  return `${Math.round(m / 1440)} days ago`;
+}
 
-      <h3 className="gap">Trusted to go without asking</h3>
-      {grants && grants.length === 0 && <p className="empty">Nothing yet. When you approve a mail you can say “stop asking me” for its case, supplier, person, agent or the whole customer.</p>}
-      <ul className="ny-lessons ny-grants">
-        {(grants ?? []).map((g) => (
-          <li key={g.id}>
-            <p>
-              <b>{SCOPE_LABEL[g.scope] ?? g.scope}:</b> {g.label || g.key}
-            </p>
-            <small>
-              since {new Date(g.created_at).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}
-              {" · "}
-              <button className="linkish" onClick={() => api.revokeGrant(g.id).then(() => setGrants((gs) => gs?.filter((x) => x.id !== g.id) ?? null))}>
-                ask me again
-              </button>
-            </small>
-          </li>
-        ))}
-      </ul>
+/** A learned rule as written: the rule, then the person's own words in ("...") at the end. */
+function splitRule(rule: string): { text: string; quote: string } {
+  const at = rule.lastIndexOf(' ("');
+  if (at > 0 && /["”]\)\s*$/.test(rule)) return { text: rule.slice(0, at).trim(), quote: rule.slice(at + 2).trim().replace(/\)\s*$/, "") };
+  return { text: rule, quote: "" };
+}
 
-      <h3 className="gap">What the team learned from you</h3>
-      {lessons && lessons.length === 0 && <p className="empty">Nothing yet. When you edit or stop a mail, the rule behind your change is written here, every agent follows it, and the mail checker checks for it.</p>}
-      <ul className="ny-lessons">
-        {(lessons ?? []).map((l) => (
-          <li key={l.id}>
-            <p>{l.rule}</p>
-            <small>
-              from {l.source.replace("mail_draft:", "your edit of draft #")}
-              {" · "}
-              <button
-                className="linkish"
-                onClick={async () => {
-                  await api.dropLesson(l.id);
-                  setLessons((ls) => ls?.filter((x) => x.id !== l.id) ?? null);
-                }}
-              >
-                remove
-              </button>
-            </small>
-          </li>
-        ))}
-      </ul>
-      </div>
-    </Shell>
+/** Where a rule came from, in words: an edit of a held mail, or replies to the team's requests. */
+function lessonSource(src: string): { kind: "edit" | "reply" | "other"; text: string } {
+  const parts = [...new Set(src.split("|").map((x) => x.trim()).filter(Boolean))];
+  const drafts = parts.filter((x) => x.startsWith("mail_draft:")).map((x) => `#${x.slice("mail_draft:".length)}`);
+  const mails = parts.filter((x) => x.startsWith("email:"));
+  if (drafts.length) return { kind: "edit", text: `your edit of draft ${drafts.join(", ")}` };
+  if (mails.length) return { kind: "reply", text: mails.length === 1 ? "one reply to the team" : `${mails.length} replies to the team` };
+  return { kind: "other", text: src.replace(/_/g, " ") };
+}
+
+function Rule({ l, onForget }: { l: Lesson; onForget: () => void }) {
+  const [open, setOpen] = useState(false);
+  const { text, quote } = splitRule(l.rule);
+  const src = lessonSource(l.source);
+  const long = text.length > 220;
+  return (
+    <li className={open ? "open" : ""}>
+      <p className={long && !open ? "clamp" : ""}>{text}</p>
+      {long && (
+        <button className="hud-link learn-more" onClick={() => setOpen((v) => !v)}>
+          {open ? "less" : "the whole rule"}
+        </button>
+      )}
+      {quote && <q className={open ? "" : "clamp"}>{quote.replace(/^["“]|["”]$/g, "")}</q>}
+      <small>
+        from {src.text}
+        {l.recorded_at ? ` · ${ago(l.recorded_at)}` : ""}
+        {" · "}
+        <button className="linkish" onClick={onForget} title="The team stops following this rule">
+          forget it
+        </button>
+      </small>
+    </li>
+  );
+}
+
+export function LearnedBody({ lessons, setLessons }: { lessons: Lesson[] | null; setLessons: (f: (ls: Lesson[] | null) => Lesson[] | null) => void }) {
+  const forget = (id: number) => async () => {
+    await api.dropLesson(id);
+    setLessons((ls) => ls?.filter((x) => x.id !== id) ?? null);
+  };
+  const edits = (lessons ?? []).filter((l) => lessonSource(l.source).kind === "edit");
+  const replies = (lessons ?? []).filter((l) => lessonSource(l.source).kind !== "edit");
+  return (
+    <>
+      <section className="hud-sec">
+        <p className="learn-lead">
+          Rules the team took from you and your colleagues: from edits of held mail and from replies to its requests. <b>Every agent follows them, and the mail checker checks for them.</b>
+        </p>
+        {!lessons && <p className="hud-empty">Loading…</p>}
+        {lessons && lessons.length === 0 && <p className="hud-empty">Nothing learned yet. Your first edit of a held mail will show up here as a rule.</p>}
+        {lessons && lessons.length > 0 && (
+          <dl className="learn-sum">
+            <div>
+              <dt>Rules</dt>
+              <dd>{lessons.length}</dd>
+            </div>
+            <div>
+              <dt>From your edits</dt>
+              <dd>{edits.length}</dd>
+            </div>
+            <div>
+              <dt>From replies</dt>
+              <dd>{replies.length}</dd>
+            </div>
+          </dl>
+        )}
+      </section>
+      {edits.length > 0 && (
+        <section className="hud-sec">
+          <h3>
+            From your edits <small>what you changed before a mail went out</small>
+          </h3>
+          <ol className="learn-list">
+            {edits.map((l) => (
+              <Rule key={l.id} l={l} onForget={forget(l.id)} />
+            ))}
+          </ol>
+        </section>
+      )}
+      {replies.length > 0 && (
+        <section className="hud-sec">
+          <h3>
+            From replies <small>what your people told the team, newest first</small>
+          </h3>
+          <ol className="learn-list">
+            {replies.map((l) => (
+              <Rule key={l.id} l={l} onForget={forget(l.id)} />
+            ))}
+          </ol>
+        </section>
+      )}
+    </>
   );
 }

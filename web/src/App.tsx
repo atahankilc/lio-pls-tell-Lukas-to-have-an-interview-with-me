@@ -4,19 +4,21 @@ import { director, type Snapshot } from "./director";
 import { Timeline } from "./ui/Timeline";
 import { WaitingStrip, waits } from "./ui/Waiting";
 import { World, type WorldTarget } from "./scene/World";
-import { atStake, isOpen, money, spend, type WorldState } from "./state";
+import { isOpen } from "./state";
 import { Icon } from "./ui/Icon";
 import { Inspector } from "./ui/Inspector";
-import { JuryPanel } from "./ui/JuryPanel";
-import { CasesPanel, MailPanel, NowPanel, type PanelState } from "./ui/Panels";
+import { JuryBody, juryCount, useJury } from "./ui/JuryPanel";
+import { CasesPanel, type PanelState } from "./ui/Panels";
 import { CaseFlowView } from "./ui/CaseFlow";
-import { NeedsYouPanel, useNeedsYou } from "./ui/YourTurn";
+import { ForYouBody, LearnedBody, useLessons, useNeedsYou } from "./ui/YourTurn";
 import "./ui/caseflow.css";
 import { NewsBar } from "./ui/NewsBar";
-import { usd } from "./ui/describe";
+import { HudCard } from "./ui/Hud";
+import { NowBody, nowCounts } from "./ui/NowCard";
 
-/* The HUD lives on the left: a dock along the edge, panels open next to it at full height, and the world
-   slides right to keep everything in view. */
+/* The HUD: a dock on the left edge opens the full-height panels (cases, an agent, a case's story), and the
+   world slides right to keep everything in view. Two cards float over the world: Now and the jury at top
+   left, what waits for you and what the team learned from you at top right. Each folds to its tabs. */
 const DOCK_W = 84;
 const PANEL_W = 440;
 /** The case story opens wide; the world keeps a strip on the right. */
@@ -33,16 +35,25 @@ export function App() {
   const [panel, setPanel] = useState<PanelState | null>(() => {
     // /?story=<case id> opens straight into that case's story
     const story = Number(new URLSearchParams(location.search).get("story"));
-    return Number.isInteger(story) && story > 0 ? { kind: "story", caseId: story } : { kind: "now" };
+    return Number.isInteger(story) && story > 0 ? { kind: "story", caseId: story } : null;
   });
+  // the two cards over the world: which tab each shows, and whether it is unfolded
+  const [left, setLeft] = useState<{ tab: "now" | "jury"; open: boolean }>({ tab: "now", open: true });
+  const [right, setRight] = useState<{ tab: "for" | "learned"; open: boolean }>({ tab: "for", open: true });
+  const threadsRef = useRef<MailThread[]>([]);
   const selected = panel?.kind === "agent" ? panel.id : null;
   const setSelected = useCallback((id: string | null) => setPanel(id ? { kind: "agent", id } : null), []);
   const [auto, setAuto] = useState(true);
   const openTarget = useCallback((t: WorldTarget) => {
     if (t.kind === "agent") setPanel({ kind: "agent", id: t.id });
     else if (t.kind === "story") setPanel({ kind: "story", caseId: t.caseId });
-    else if (t.kind === "jury") setPanel({ kind: "jury" });
-    else if (t.kind === "mail") setPanel(t.threadId != null ? { kind: "mail", tab: "threads", threadId: t.threadId } : { kind: "mail" });
+    else if (t.kind === "jury") setLeft({ tab: "jury", open: true });
+    else if (t.kind === "mail") {
+      // mail has no panel of its own: a thread opens its case, anything else what waits for you
+      const cid = t.threadId != null ? threadsRef.current.find((x) => x.id === t.threadId)?.case_id : null;
+      if (cid != null) setPanel({ kind: "story", caseId: cid });
+      else setRight({ tab: "for", open: true });
+    }
     else setPanel({ kind: "cases", caseId: t.caseId });
   }, []);
   const beatRef = useRef<((i: number) => void) | null>(null);
@@ -156,140 +167,81 @@ export function App() {
   const close = useCallback(() => setPanel(null), []);
   const live = !snap.replay;
   const needsYou = useNeedsYou();
+  const jury = useJury();
+  const [lessons, setLessons] = useLessons();
+  threadsRef.current = threads;
+  const story = panel?.kind === "story";
+  const now = nowCounts(snap.state);
+  const jc = juryCount(jury);
 
   return (
     <div className={`app${panel ? " with-panel" : ""}`} style={{ "--inset": `${inset}px`, "--dock-w": `${DOCK_W}px`, "--panel-w": `${PANEL_W}px`, "--story-w": `${storyW}px`, ...(bottomTab === "waiting" ? { "--tl-h": "min(380px, 46vh)" } : {}) } as CSSProperties}>
       <div className="world" ref={host} />
-      <Waybill s={snap.state} />
       {panel?.kind === "story" && <CaseFlowView key={panel.caseId} caseId={panel.caseId} state={snap.state} onOpen={setPanel} onClose={close} />}
       {snap.ready && panel?.kind !== "story" && <NewsBar state={snap.state} onOpen={openTarget} />}
-      <Dock snap={snap} auto={auto} panel={panel} onPanel={setPanel} onRecenter={() => world.current?.recenter()} waiting={needsYou?.total ?? 0} />
+      <Dock snap={snap} panel={panel} onPanel={setPanel} />
+      {snap.ready && !story && (
+        <HudCard
+          side="left"
+          label="Now and the jury"
+          active={left.tab}
+          open={left.open}
+          onChange={(tab, open) => setLeft({ tab, open })}
+          tabs={[
+            { key: "now", label: "Now", icon: "frame", count: now.underWay, hot: now.waiting > 0, title: "What the company is doing, what runs out first, where the cases stand" },
+            { key: "jury", label: jc.judges ? `Jury ${jc.trusted}/${jc.judges}` : "Jury", icon: "manage", hot: jc.alarm, title: "The judges that check the agents' work, and whether each can be trusted yet" },
+          ]}
+        >
+          {left.tab === "now" ? <NowBody state={snap.state} onOpen={setPanel} /> : <JuryBody data={jury} />}
+        </HudCard>
+      )}
+      {snap.ready && !story && (
+        <HudCard
+          side="right"
+          label="What waits for you"
+          active={right.tab}
+          open={right.open}
+          onChange={(tab, open) => setRight({ tab, open })}
+          tabs={[
+            { key: "for", label: "For you", icon: "inbox", count: needsYou?.total ?? 0, hot: true, title: "Decisions, held mail and stuck cases that wait for you, case by case" },
+            { key: "learned", label: "Learned from you", icon: "memory", count: lessons?.length ?? 0, title: "The rules the team took from your edits; every agent follows them" },
+          ]}
+        >
+          {right.tab === "for" ? <ForYouBody data={needsYou} onOpen={setPanel} /> : <LearnedBody lessons={lessons} setLessons={setLessons} />}
+        </HudCard>
+      )}
+      {!auto && (
+        <button className="recenter" onClick={() => world.current?.recenter()} title="Frame the whole world again">
+          <Icon name="frame" size={16} />
+          Recenter
+        </button>
+      )}
       <Bottom snap={snap} people={people} threads={threads} onOpen={openTarget} tab={bottomTab} setTab={setBottomTab} />
       <Quiet snap={snap} />
       <Opening ready={snap.settled} lost={snap.link === "lost"} />
       {panel?.kind === "agent" && <Inspector key={panel.id} id={panel.id} state={snap.state} live={live} onClose={close} onOpen={setPanel} />}
-      {panel?.kind === "mail" && <MailPanel state={snap.state} live={live} view={panel} onOpen={setPanel} onClose={close} />}
-      {panel?.kind === "now" && <NowPanel state={snap.state} onOpen={setPanel} onClose={close} />}
       {panel?.kind === "cases" && <CasesPanel state={snap.state} view={panel} onOpen={setPanel} onClose={close} waiting={needsYou} />}
-      {panel?.kind === "inbox" && <NeedsYouPanel onOpen={setPanel} onClose={close} />}
-      {panel?.kind === "jury" && <JuryPanel onClose={close} />}
     </div>
   );
 }
 
-/* The company in four figures, top right. */
-/** Where the money went: agents, intake, detection, workers, mail checks, evals. */
-function spendBreakdown(s: WorldState): string {
-  const k = s.spentByKind;
-  if (!k) return "Every model call, whoever made it";
-  return Object.entries(k)
-    .sort((a, b) => b[1] - a[1])
-    .map(([kind, v]) => `${kind}: ${usd(v)}`)
-    .join("\n");
-}
-
-function Waybill({ s }: { s: WorldState }) {
-  const agents = Object.keys(s.agents).length;
-  const open = Object.values(s.cases).filter(isOpen).length;
-  const stake = atStake(s);
-  const { spent, limit } = spend(s);
-  return (
-    <section className="waybill" aria-label="Company summary">
-      <dl>
-        <div className="field">
-          <dt>Agents</dt>
-          <dd>{agents}</dd>
-        </div>
-        <div className="field">
-          <dt>Open cases</dt>
-          <dd>{open}</dd>
-        </div>
-        <div className="field wide">
-          <dt>At stake</dt>
-          <dd>
-            {stake.length === 0 && <span className="none">Nothing yet</span>}
-            {stake.map((x) => (
-              <span key={x.currency} className="amount">
-                {money(x.amount, x.currency)}
-              </span>
-            ))}
-          </dd>
-        </div>
-        <div className="field" title={spendBreakdown(s)}>
-          <dt>Spent</dt>
-          <dd>
-            {usd(spent)}
-            {limit != null && limit > 0 && <small> of ${Math.round(limit)}</small>}
-          </dd>
-        </div>
-      </dl>
-    </section>
-  );
-}
-
-function Dock({ snap, auto, panel, onPanel, onRecenter, waiting }: { snap: Snapshot; auto: boolean; panel: PanelState | null; onPanel: (p: PanelState | null) => void; onRecenter: () => void; waiting: number }) {
-  const r = snap.replay;
-  const running = snap.state.running;
-  const [confirmRun, setConfirmRun] = useState(false);
+/* The dock: the case list, the way into every case. */
+function Dock({ snap, panel, onPanel }: { snap: Snapshot; panel: PanelState | null; onPanel: (p: PanelState | null) => void }) {
   const openCases = Object.values(snap.state.cases).filter(isOpen).length;
-  const drafts = Object.keys(snap.state.drafts).length;
-  const objectives = Object.values(snap.state.objectives);
-  const underWay = objectives.filter((o) => o.status === "active" || o.status === "waiting" || o.status === "proposed").length;
-  const waitingObj = objectives.filter((o) => o.status === "waiting").length;
-  const on = (kind: PanelState["kind"]) => panel?.kind === kind || (kind === "cases" && panel?.kind === "story");
-  const toggle = (kind: "now" | "cases" | "mail" | "inbox" | "jury") => onPanel(panel?.kind === kind ? null : { kind });
-  const item = (kind: "now" | "cases" | "mail" | "inbox" | "jury", icon: string, label: string, count: number, hot: boolean, title: string, extra = "") => (
-    <button className={`dock-item${on(kind) ? " on" : ""}${extra}`} onClick={() => toggle(kind)} disabled={!snap.ready || !!r} aria-pressed={on(kind)} title={title}>
-      <Icon name={icon} size={20} />
-      <span>{label}</span>
-      {count > 0 && <b className={`count${hot ? " hot" : ""}`}>{count}</b>}
-    </button>
-  );
+  const on = panel?.kind === "cases" || panel?.kind === "story";
   return (
     <nav className="dock" aria-label="Panels">
-      {item("inbox", "inbox", "For you", waiting, true, "Mail, decisions and stuck cases that wait for you, case by case; what the team may send alone; what it learned from you", " for")}
-      <span className="dock-sep" aria-hidden="true" />
-      {item("now", "frame", "Now", underWay, waitingObj > 0, "What the company is trying to do, and what it waits for")}
-      {item("cases", "case", "Cases", openCases, false, "Every case, open and closed")}
-      {item("mail", "mail", "Mail", drafts, true, "Threads with the customer and suppliers, and drafts")}
-      {item("jury", "manage", "Jury", 0, false, "The judges that check the agents' work, and how far they can be trusted")}
-      <div className="dock-foot">
-        {!auto && (
-          <button className="dock-item small" onClick={onRecenter} title="Frame the whole world again">
-            <Icon name="frame" size={18} />
-            <span>Recenter</span>
-          </button>
-        )}
-        {/* whether the real company runs: agents taking turns cost money, so this one switch stays at hand */}
-        <button
-          className={`dock-status link-${snap.link}${running === false ? " stopped" : ""}${confirmRun ? " on" : ""}`}
-          disabled={running === null || !snap.ready || snap.link !== "open"}
-          onClick={() => (running ? void director.setRunning(false) : setConfirmRun((v) => !v))}
-          title={running ? "The agents are working. Click to stop them: no more turns, no more spending." : "The agents are stopped. Click to let them work again."}
-        >
-          <i aria-hidden="true" />
-          {snap.link !== "open" ? (snap.link === "connecting" ? "Connecting" : "Offline") : running === false ? "Stopped" : "Working"}
-        </button>
-      </div>
-      {confirmRun && (
-        <div className="confirm-run" role="alertdialog" aria-label="Resume the company">
-          <p>Resuming spends real money: every turn is a paid model call.</p>
-          <div className="row">
-            <button
-              className="btn solid signal"
-              onClick={() => {
-                setConfirmRun(false);
-                void director.setRunning(true);
-              }}
-            >
-              Resume
-            </button>
-            <button className="btn" onClick={() => setConfirmRun(false)}>
-              Stay paused
-            </button>
-          </div>
-        </div>
-      )}
+      <button
+        className={`dock-item${on ? " on" : ""}`}
+        onClick={() => onPanel(panel?.kind === "cases" ? null : { kind: "cases" })}
+        disabled={!snap.ready || !!snap.replay}
+        aria-pressed={on}
+        title="Every case, open and closed"
+      >
+        <Icon name="case" size={20} />
+        <span>Cases</span>
+        {openCases > 0 && <b className="count">{openCases}</b>}
+      </button>
     </nav>
   );
 }

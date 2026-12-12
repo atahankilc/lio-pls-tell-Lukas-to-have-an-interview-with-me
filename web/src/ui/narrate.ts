@@ -40,7 +40,8 @@ export function narrate(e: WorldEvent, s: WorldState): Line | null {
   const who = (x: unknown) => nameOf(s, typeof x === "string" ? x : null);
   const agent = id ? { kind: "agent" as const, id } : null;
   const line = (text: string, weight: number, tone: Line["tone"] = "plain", target: WorldTarget | null = agent): Line => ({ id: e.id, text, weight, tone, target });
-  const mail: WorldTarget = { kind: "mail", threadId: typeof p.thread_id === "number" ? p.thread_id : undefined };
+  // mail opens the case it belongs to; without one, its writer
+  const mail: WorldTarget | null = typeof p.case_id === "number" ? { kind: "story", caseId: p.case_id } : agent;
 
   switch (e.type) {
     case "case.opened": {
@@ -62,10 +63,10 @@ export function narrate(e: WorldEvent, s: WorldState): Line | null {
       return line(`${who(id)} wrote to ${clip(p.to_name, 40) || "the other side"}: ${clip(p.subject, 80)}`, 3, "plain", mail);
     case "email.draft_created":
       if (!p.reviewer || p.reviewer === "human")
-        return line(`${who(id)} wrote to ${clip(p.to_name, 40)}; the mail waits for your review`, 5, "signal", { kind: "mail" });
-      return line(`${who(id)} drafted a mail to ${clip(p.to_name, 40)}; ${who(p.reviewer)} reviews it`, 3, "ceo", { kind: "mail" });
+        return line(`${who(id)} wrote to ${clip(p.to_name, 40)}; the mail waits for your review`, 5, "signal", mail);
+      return line(`${who(id)} drafted a mail to ${clip(p.to_name, 40)}; ${who(p.reviewer)} reviews it`, 3, "ceo", mail);
     case "email.draft_decided":
-      return line(`${p.by === "human" ? "You" : who(p.by)} ${p.status === "approved" ? "approved" : "sent back"} ${who(id)}'s mail`, 4, p.status === "approved" ? "good" : "signal", { kind: "mail" });
+      return line(`${p.by === "human" ? "You" : who(p.by)} ${p.status === "approved" ? "approved" : "sent back"} ${who(id)}'s mail`, 4, p.status === "approved" ? "good" : "signal", mail);
     case "objective.updated": {
       const owner = who(p.owner);
       if (p.status === "waiting" && p.waiting_for) return line(`${owner} is waiting for ${clip(p.waiting_for, 110)}`, 5, "signal", { kind: "agent", id: p.owner });
