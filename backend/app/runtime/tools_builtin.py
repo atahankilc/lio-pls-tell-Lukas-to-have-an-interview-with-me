@@ -120,6 +120,7 @@ async def open_case(ctx: ToolContext, args: OpenCaseArgs) -> str:
     if args.owner and args.owner != ctx.agent_id:
         messaging.send_message(ctx.agent_id, args.owner, f"I opened case #{cid} and assigned it to you: {args.title}\n\n{args.summary}",
                                kind="task", meta={"case_id": cid})
+    cases.place_agent(ctx, cid)
     return f"case #{cid} opened ({key}); next action due {nxt.astimezone().strftime('%H:%M')}"
 
 
@@ -191,6 +192,7 @@ async def update_case(ctx: ToolContext, args: UpdateCaseArgs) -> str:
     if handed:
         messaging.send_message(ctx.agent_id, args.owner, f"Case #{args.case_id} is yours now: {title}\n\n{summary}",
                                kind="task", meta={"case_id": args.case_id})
+    cases.place_agent(ctx, args.case_id)
     return (f"case #{args.case_id} updated: stage {stage} ({status})"
             + (f", next action due {due.astimezone().strftime('%a %H:%M')}" if due else "") + cases.capped_note(capped))
 
@@ -239,6 +241,7 @@ async def close_case(ctx: ToolContext, args: CloseCaseArgs) -> str:
     ctx.emit("case.closed", case_id=args.case_id, resolution=args.resolution.strip(), proof=proof["kind"],
              value_amount=value, value_currency=cur)
     decisions.emit_case(args.case_id, ctx.agent_id)
+    cases.place_agent(ctx, args.case_id, closed=True)
     return f"case #{args.case_id} closed: {args.resolution.strip()}"
 
 
@@ -282,6 +285,7 @@ async def get_case(ctx: ToolContext, args: GetCaseArgs) -> str:
     with session() as s:
         if s.get(Case, args.case_id) is None:
             raise ToolError(f"no case #{args.case_id}")
+    cases.place_agent(ctx, args.case_id)
     return cases.case_card(args.case_id)
 
 

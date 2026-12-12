@@ -687,3 +687,32 @@ async def test_an_open_case_carries_on_a_thread_whose_case_is_closed(world):
         s.get(Case, old).stage = "closed"
     assert service.thread_case(old, new) == new
     assert service.thread_case(None, new) == new and service.thread_case(old, None) == old
+
+
+async def test_the_world_shows_where_a_case_is_worked_on(world):
+    """An agent working on a case stands at the supplier it concerns, at the customer while it waits on their
+    people, and at headquarters when the case spans several suppliers."""
+    from app.core.models import Agent
+    agent, _ = world
+    cid = await open_case(agent)
+    with session() as s:
+        c = s.get(Case, cid)
+        c.subject = {"supplier": "SUP-0042", "part": "X"}
+    assert cases.case_place(case_get(cid)) == "supplier:sup-0042"
+    with session() as s:
+        s.get(Case, cid).waiting_on = "customer"
+    assert cases.case_place(case_get(cid)) == "customer:testco"
+    with session() as s:
+        c = s.get(Case, cid)
+        c.waiting_on, c.subject = "data", {"supplier_ids": ["SUP-1", "SUP-2"]}
+    assert cases.case_place(case_get(cid)) == cases.HOME
+    await call("get_case", ctx(agent), case_id=cid)
+    with session() as s:
+        assert s.get(Agent, agent.id).location == cases.HOME
+
+
+def case_get(cid):
+    with session() as s:
+        c = s.get(Case, cid)
+        s.expunge(c)
+        return c

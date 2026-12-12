@@ -347,6 +347,31 @@ def case_card(case_id: int) -> str:
     return "\n".join(lines)
 
 
+HOME = "hq"  # where an agent sits between turns
+
+
+def case_place(c: Case) -> str:
+    """Where the work on a case happens, for the world: at the customer while it waits on their people, at the
+    supplier when the case concerns one supplier, otherwise at our headquarters."""
+    if c.waiting_on == "customer" and c.customer_id:
+        return f"customer:{c.customer_id}"
+    subj = c.subject if isinstance(c.subject, dict) else {}
+    sups = [subj["supplier"]] if subj.get("supplier") else list(subj.get("supplier_ids") or [])
+    if len(sups) == 1 and isinstance(sups[0], str) and sups[0].strip():
+        return f"supplier:{sups[0].strip().lower()}"
+    return HOME
+
+
+def place_agent(ctx, case_id: int, closed: bool = False) -> None:
+    """Show the agent where it works on a case (get_case, open_case, update_case, close_case)."""
+    with session() as s:
+        c = s.get(Case, case_id)
+        if c is None:
+            return
+        place, title = case_place(c), c.title
+    ctx.set_state(location=place, activity=f"{'Closed' if closed else 'On'} case #{case_id}: {title[:70]}")
+
+
 QUESTION_FOLLOW_UP = timedelta(minutes=float(os.environ.get("CASE_QUESTION_FOLLOW_UP_MINUTES", "60")))
 
 

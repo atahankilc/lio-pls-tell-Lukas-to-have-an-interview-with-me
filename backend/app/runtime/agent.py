@@ -478,7 +478,8 @@ async def run_turn(agent_id: str, trigger: str = "wake", *, messages: list[Messa
             already = any(c["name"] == "send_message" and c["input"].get("to") == "human" and c["ok"] for c in res.tool_calls)
             if not already:
                 messaging.send_message(agent_id, "human", res.summary, thread_id=human_thread)
-        events.set_agent_state(agent_id, activity="")
+        from app.runtime.cases import HOME
+        events.set_agent_state(agent_id, location=HOME, activity="")  # back at the desk between turns
         events.emit("agent.turn_finished", agent_id=agent_id, turn_id=turn_id, status=res.status, cost_usd=round(res.cost_usd, 5),
                     input_tokens=res.input_tokens, output_tokens=res.output_tokens, trace_id=res.trace_id, trace_url=trace_url,
                     summary=res.summary[:300], error=error[:300])
