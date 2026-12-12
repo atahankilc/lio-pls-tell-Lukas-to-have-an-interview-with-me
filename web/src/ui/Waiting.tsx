@@ -1,7 +1,7 @@
 /* What the open cases wait for: on whom, since when, until when the owner looks again, and why.
    Everything comes from the cases' own updates (waiting_on, next_action, next_action_at), the decisions
    asked and the people we know to be away. Nothing is guessed. */
-import type { PersonRow } from "../api";
+import type { MailThread, PersonRow } from "../api";
 import type { WorldTarget } from "../scene/World";
 import { isOpen, type CaseState, type WorldState } from "../state";
 
@@ -38,7 +38,9 @@ function supplierName(s: WorldState, c: CaseState): string | null {
   return null;
 }
 
-export function waits(s: WorldState, people: PersonRow[]): Wait[] {
+const awayText = (p: PersonRow) => `${p.name} away${p.away?.until ? ` until ${day(Date.parse(p.away.until))}` : ""}`;
+
+export function waits(s: WorldState, people: PersonRow[], threads: MailThread[] = []): Wait[] {
   const byName = new Map(people.map((p) => [p.name.trim().toLowerCase(), p]));
   const out: Wait[] = [];
   for (const c of Object.values(s.cases)) {
@@ -52,16 +54,28 @@ export function waits(s: WorldState, people: PersonRow[]): Wait[] {
       if (asked?.approver) {
         who = `${asked.approver} to decide`;
         const p = byName.get(asked.approver.trim().toLowerCase());
-        if (p?.away) away = p.away.until ? `away until ${day(Date.parse(p.away.until))}` : "away";
+        if (p?.away) away = awayText(p);
       }
     } else if (on === "supplier" || on === "watch") {
       const n = supplierName(s, c);
       if (n) who = on === "watch" ? `goods from ${n}` : n;
       // someone at that supplier is away: it may be why they are slow
       const there = people.filter((p) => p.kind === "supplier" && p.away && s.places[p.place]?.name === n);
-      if (there.length) away = `${there.map((p) => p.name).join(", ")} away${there[0].away?.until ? ` until ${day(Date.parse(there[0].away.until))}` : ""}`;
+      if (there.length) away = there.map(awayText).join(", ");
     } else if (on === "customer" && c.customerId) {
       who = nameOfPlace(s, `customer:${c.customerId}`) ?? who;
+      // the people this case writes to at the customer, and anyone its next step names
+      const named = new Set<PersonRow>();
+      for (const t of threads)
+        if (t.case_id === c.id && t.counterpart_name) {
+          const p = byName.get(t.counterpart_name.trim().toLowerCase());
+          if (p) named.add(p);
+        }
+      const words = (c.nextAction ?? "").toLowerCase();
+      for (const p of people) if (p.kind === "customer" && p.name && words.includes(p.name.trim().toLowerCase())) named.add(p);
+      const gone = [...named].filter((p) => p.away);
+      if (named.size === 1) who = `${[...named][0].name} at ${who}`;
+      if (gone.length) away = gone.map(awayText).join(", ");
     }
     out.push({
       c,
@@ -93,8 +107,8 @@ function span(ms: number) {
   return `${Math.round(h / 24)} days`;
 }
 
-export function WaitingStrip({ state, people, now, onOpen }: { state: WorldState; people: PersonRow[]; now: number; onOpen: (t: WorldTarget) => void }) {
-  const list = waits(state, people);
+export function WaitingStrip({ state, people, threads, now, onOpen }: { state: WorldState; people: PersonRow[]; threads: MailThread[]; now: number; onOpen: (t: WorldTarget) => void }) {
+  const list = waits(state, people, threads);
   if (!list.length) return <div className="wait-empty">No open case is waiting on anyone right now.</div>;
   return (
     <ol
@@ -114,7 +128,11 @@ export function WaitingStrip({ state, people, now, onOpen }: { state: WorldState
             </button>
             <div className="wait-who">
               Waiting on <strong>{w.who}</strong>
-              {w.away && <span className="wait-away">{w.away}</span>}
+              {w.away && (
+                <span className="wait-away" title={w.away}>
+                  {w.away}
+                </span>
+              )}
             </div>
             {w.why && (
               <p className="wait-why" title={w.why}>

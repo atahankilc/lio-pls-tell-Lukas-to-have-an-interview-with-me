@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
-import { API_URL, api, type PersonRow } from "./api";
+import { API_URL, api, type MailThread, type PersonRow } from "./api";
 import { director, type Snapshot } from "./director";
 import { Timeline } from "./ui/Timeline";
 import { WaitingStrip, waits } from "./ui/Waiting";
@@ -27,6 +27,7 @@ export function App() {
   const host = useRef<HTMLDivElement>(null);
   const world = useRef<World | null>(null);
   const [people, setPeople] = useState<PersonRow[]>([]);
+  const [threads, setThreads] = useState<MailThread[]>([]);
   const [panel, setPanel] = useState<PanelState | null>(() => {
     // /?story=<case id> opens straight into that case's story
     const story = Number(new URLSearchParams(location.search).get("story"));
@@ -61,6 +62,7 @@ export function App() {
     let dead = false;
     let peopleTimer = 0;
     let vaultEvery = 0;
+    let threadTimer = 0;
     let unlisten: (() => void) | null = null;
     // the mat prints its numbers in our own face, so wait for it (briefly)
     const fonts = Promise.race([document.fonts.load('600 20px "Sofia Sans Condensed Variable"'), new Promise((r) => setTimeout(r, 1200))]);
@@ -80,6 +82,10 @@ export function App() {
             setPeople(rows);
           })
           .catch(() => undefined);
+      // who each case writes to: the waiting view names the person, and whether they are away
+      const threadsOf = () => void api.mailThreads().then(setThreads, () => undefined);
+      threadsOf();
+      threadTimer = window.setInterval(threadsOf, 60_000);
       people();
       peopleTimer = window.setInterval(people, 60_000);
       // the vault: at risk, claimed and recovered, per currency, for every customer we serve (never converted)
@@ -121,6 +127,7 @@ export function App() {
       dead = true;
       window.clearInterval(peopleTimer);
       window.clearInterval(vaultEvery);
+      window.clearInterval(threadTimer);
       unlisten?.();
       if (w) {
         director.detach(w);
@@ -155,7 +162,7 @@ export function App() {
       {panel?.kind === "story" && <CaseFlowView key={panel.caseId} caseId={panel.caseId} state={snap.state} onOpen={setPanel} onClose={close} />}
       {snap.ready && panel?.kind !== "story" && <NewsBar state={snap.state} onOpen={openTarget} />}
       <Dock snap={snap} auto={auto} panel={panel} onPanel={setPanel} onRecenter={() => world.current?.recenter()} waiting={needsYou?.total ?? 0} />
-      <Bottom snap={snap} people={people} onOpen={openTarget} />
+      <Bottom snap={snap} people={people} threads={threads} onOpen={openTarget} />
       <Quiet snap={snap} />
       <Opening ready={snap.settled} lost={snap.link === "lost"} />
       {panel?.kind === "agent" && <Inspector key={panel.id} id={panel.id} state={snap.state} live={live} onClose={close} onOpen={setPanel} />}
@@ -286,9 +293,9 @@ function Dock({ snap, auto, panel, onPanel, onRecenter, waiting }: { snap: Snaps
 }
 
 /* The bottom of the screen: the timeline, or what the open cases are waiting for. */
-function Bottom({ snap, people, onOpen }: { snap: Snapshot; people: PersonRow[]; onOpen: (t: WorldTarget) => void }) {
+function Bottom({ snap, people, threads, onOpen }: { snap: Snapshot; people: PersonRow[]; threads: MailThread[]; onOpen: (t: WorldTarget) => void }) {
   const [tab, setTab] = useState<"timeline" | "waiting">("timeline");
-  const n = waits(snap.state, people).length;
+  const n = waits(snap.state, people, threads).length;
   const now = snap.replay && snap.state.lastTs ? Date.parse(snap.state.lastTs) : Date.now();
   return (
     <div className="bottom">
@@ -303,7 +310,7 @@ function Bottom({ snap, people, onOpen }: { snap: Snapshot; people: PersonRow[];
           {n > 0 && <span className="count">{n}</span>}
         </button>
       </div>
-      {tab === "timeline" ? <Timeline snap={snap} /> : <WaitingStrip state={snap.state} people={people} now={now} onOpen={onOpen} />}
+      {tab === "timeline" ? <Timeline snap={snap} /> : <WaitingStrip state={snap.state} people={people} threads={threads} now={now} onOpen={onOpen} />}
     </div>
   );
 }
