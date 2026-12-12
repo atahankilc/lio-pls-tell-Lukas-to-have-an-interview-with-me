@@ -600,3 +600,16 @@ A review of the 28 open cases found waits that came from the system itself:
   the agents to ask the Head of Procurement for it (an ordinary question; no code change).
 - Pace: `CASE_MAX_WAIT_MINUTES` 30 -> 10 (decision follow-ups follow it), since the customer's people answer in about
   five minutes and the hackathon ends tonight. Costs about USD 1–2 an hour more in wakes of waiting cases.
+
+## D-059: The product is Atem; the pitch video is a general product film (Sat 12 Dec; user)
+User: "bizim ürünümüzün adı atem". The name is Atem (answers Q-041). The video is a general product pitch,
+not an Acme story: a creative opening, then a short visual tour of the product, then Acme as the example, what Atem
+did for Acme leading into the business model, then the pricing tiers in one table. Script:
+`docs/pitch/pitch-script.md`.
+
+## D-060: The pitch shows Acme's own business case with illustrative figures; Acme is on Starter (Sat 12 Dec; user)
+User: use Acme's numbers instead of the EUR 100M example, invented figures that fit the case are fine, Acme is most
+likely on the Starter tier. Script section 5 uses: spend EUR 18M, leakage stopped EUR 90k, buyer time back EUR 92k,
+value EUR 182k, Acme pays EUR 31k (fee EUR 24k + share EUR 7k), about 6:1, payback about 2 months. These are
+illustrative (Acme's spend and team size are not in its data), computed with the method in
+`docs/pitch/business-model-research.md`, and kept apart from the measured product figures, which stay real.
