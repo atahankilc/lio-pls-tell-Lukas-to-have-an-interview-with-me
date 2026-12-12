@@ -27,7 +27,7 @@ const WHITE = 0xfbfaf7;
 
 /* ---------- the post office ---------- */
 
-/** At the front of our office, beside the mail desk's clerk, toward the customer. */
+/** In the mail room, beside the mail desk's clerk. */
 const POST_AT = new THREE.Vector3(POST_DOOR.x + 2.3, 0, POST_DOOR.z + 0.3);
 
 export class PostOffice {
@@ -194,8 +194,8 @@ export class Book {
 
 export type MoneyByState = { at_risk: Record<string, number>; claimed: Record<string, number>; recovered: Record<string, number>; cases?: Record<string, number> };
 
-/** In the overseer's office, in its front corner: three open compartments, each with one stack per currency. */
-const VAULT_AT = new THREE.Vector3(SUITE_RECT.x0 + 1.9 + 1.5, 0, SUITE_RECT.z1 - 2.4);
+/** In the overseer's office, in its front-right corner, toward the data room: three open compartments, each with one stack per currency. */
+const VAULT_AT = new THREE.Vector3(SUITE_RECT.x1 - 2.3, 0, SUITE_RECT.z1 - 1.6);
 const COMPARTMENTS: { key: "at_risk" | "claimed" | "recovered"; color: string }[] = [
   { key: "at_risk", color: "#f0532d" },
   { key: "claimed", color: "#e9b213" },

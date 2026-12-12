@@ -1,7 +1,9 @@
 /* Where things stand in the world, and what stands there.
 
-   A white world laid out like a floor plan, read left to right: our office (with the data room as
-   its wing), the customer in the middle, its suppliers in a grid to the right. Every company is
+   A white world laid out like a floor plan, read left to right: our building (a row of rooms along
+   its back wall, the overseer's office, the data room and the mail room, opening onto a work floor
+   with two staggered rows of desks), the customer in the middle, its suppliers in a grid to the
+   right. Every other company is
    built the same way: a rectangular floor in its colour with a straight wall at the back, a
    bookcase along that wall, and desks where its people sit. Straight lanes run between them.
    The overseer watches from behind the horizon; the jury sits on one raised bench beside her.
@@ -32,29 +34,51 @@ export interface Rect {
 /** Gaps between floors: wide enough for a lane and a row of case blocks. */
 const GAP = 4.5;
 
-/* Read left to right: the data room and our office (one building), the customer, its suppliers in a grid. */
-const ARCHIVE_W = 14, HQ_W = 21;
 const CUSTOMER_W = 24, CUSTOMER_D = 17;
 const SUPPLIER_W = 10.5, SUPPLIER_D = 7.5;
 const SUPPLIER_COLS = 2;
 const SUPPLIER_COLORS = ["#e4572e", "#3a86ff", "#f2b705", "#1f9d6b", "#ff6fa8", "#16a3b8", "#9b5de5", "#f77f00"];
 const CUSTOMER_COLORS = ["#ef6f5c", "#00a6a6", "#c05299"];
 
-const HQ = V(-27, 8);
-/** The office's floor grows backwards with its head count; its front stays put. */
-/** How far our building reaches back from the office's centre: one depth for all three rooms. */
-const OUR_BACK = -8.2;
-const hqRect = (_desks: number): Rect => ({ x0: HQ.x - HQ_W / 2, x1: HQ.x + HQ_W / 2, z0: HQ.z + OUR_BACK, z1: HQ.z + 7.6 });
-/** The data room is a wing of the office: its floor runs on from the office's left edge. */
-const ARCHIVE = V(HQ.x - HQ_W / 2 - ARCHIVE_W / 2, HQ.z);
-const ARCHIVE_RECT: Rect = { x0: ARCHIVE.x - ARCHIVE_W / 2, x1: ARCHIVE.x + ARCHIVE_W / 2, z0: HQ.z + OUR_BACK, z1: HQ.z + 7.6 };
-/** The lane behind the front row of desks: everyone leaving or reaching a desk passes through it. */
-const HQ_LANE_Z = 0.1;
-export const HUB = V(HQ.x, HQ.z + HQ_LANE_Z);
-const HQ_EAST = V(HQ.x + HQ_W / 2 + 0.6, HQ.z + HQ_LANE_Z);
-const HQ_WEST = V(HQ.x - HQ_W / 2 + 0.6, HQ.z + HQ_LANE_Z + 0.4);
-/** The mail desk's clerk stands at the front of the office, toward the customer. */
-export const POST_DOOR = V(HQ.x + 6.4, HQ.z + 5.0);
+const rectCentre = (r: Rect) => V((r.x0 + r.x1) / 2, (r.z0 + r.z1) / 2);
+
+/* Our building, seen from the front: a row of rooms along the back wall (the overseer's office, the data room,
+   the mail room) opening onto one work floor. A lane runs across the work floor, in line with the corridor across
+   the customer's floor; the desks stand in two staggered rows, one behind the lane and one in front of it, so no
+   desk stands right behind another and every agent's label has room of its own. */
+const OUR_X1 = -16.5; // its east edge: a lane's width from the customer
+const SUITE_W = 15, ARCHIVE_W = 12.5, MAILROOM_W = 8.5;
+const OUR_X0 = OUR_X1 - SUITE_W - ARCHIVE_W - MAILROOM_W;
+const OUR_Z0 = -11; // the back wall
+const ROOMS_Z1 = 0; // where the rooms open onto the work floor
+const OUR_Z1 = 17; // the front edge
+/** The lane across our work floor: everyone leaving or reaching a desk passes through it. */
+const LANE_Z = 8.1;
+/** The work floor; the office's site stands at its centre. */
+const HQ_RECT: Rect = { x0: OUR_X0, x1: OUR_X1, z0: ROOMS_Z1, z1: OUR_Z1 };
+const HQ = rectCentre(HQ_RECT);
+export const HUB = V(HQ.x, LANE_Z);
+const HQ_EAST = V(OUR_X1 + 0.6, LANE_Z);
+
+/** The overseer's own office: the first room along the back wall. */
+export const SUITE_RECT: Rect = { x0: OUR_X0, x1: OUR_X0 + SUITE_W, z0: OUR_Z0, z1: ROOMS_Z1 };
+const SUITE_D = SUITE_RECT.z1 - SUITE_RECT.z0;
+const SUITE = rectCentre(SUITE_RECT);
+const SUITE_FLOOR = FLOOR + 0.04;
+/** The overseer: one of our bots, a size above the rest, at her desk in her own office. */
+export const VERA = { at: new THREE.Vector3(SUITE.x, SUITE_FLOOR + 0.55, SUITE.z - 2.0), size: 1.8 };
+/** The data room: the middle room, a library along the back wall. */
+const ARCHIVE_RECT: Rect = { x0: SUITE_RECT.x1, x1: SUITE_RECT.x1 + ARCHIVE_W, z0: OUR_Z0, z1: ROOMS_Z1 };
+const ARCHIVE = rectCentre(ARCHIVE_RECT);
+/** The mail room: the last room, nearest the customer. */
+const MAIL_RECT: Rect = { x0: ARCHIVE_RECT.x1, x1: OUR_X1, z0: OUR_Z0, z1: ROOMS_Z1 };
+/** The mail desk's clerk stands behind the post office's counter in the mail room. */
+export const POST_DOOR = V(MAIL_RECT.x0 + 2.0, ROOMS_Z1 - 3.4);
+/** A room's way out: from the lane straight back to its doorway. */
+const doorway = (x: number) => [V(x, LANE_Z), V(x, ROOMS_Z1 + 0.8)];
+export const POST_ROUTE = doorway(POST_DOOR.x);
+/** The world ends in mist a little behind the back row. */
+export const WORLD_END_Z = -16;
 
 export function customerSpot(n: number): THREE.Vector3 {
   return V(0, 2 - n * (CUSTOMER_D + GAP)); // a second customer stands behind the first
@@ -63,20 +87,9 @@ const customerRect = (n: number): Rect => {
   const c = customerSpot(n);
   return { x0: c.x - CUSTOMER_W / 2, x1: c.x + CUSTOMER_W / 2, z0: c.z - CUSTOMER_D / 2, z1: c.z + CUSTOMER_D / 2 };
 };
-/** The corridor across the customer's floor, in line with the office's lane. */
-const C_IN = V(customerRect(0).x0 - 1, HQ.z + HQ_LANE_Z);
-const C_OUT = V(customerRect(0).x1 + 1, HQ.z + HQ_LANE_Z);
-
-/** The overseer's own office: the first room of our building, left of the data room, on the same floor. */
-const SUITE_W = 12;
-export const SUITE_RECT: Rect = { x0: ARCHIVE_RECT.x0 - SUITE_W, x1: ARCHIVE_RECT.x0, z0: ARCHIVE_RECT.z0, z1: ARCHIVE_RECT.z1 };
-const SUITE_D = SUITE_RECT.z1 - SUITE_RECT.z0;
-const SUITE = V((SUITE_RECT.x0 + SUITE_RECT.x1) / 2, (SUITE_RECT.z0 + SUITE_RECT.z1) / 2);
-const SUITE_FLOOR = FLOOR + 0.04;
-/** The overseer: one of our bots, a size above the rest, at her desk in her own office. */
-export const VERA = { at: new THREE.Vector3(SUITE.x, SUITE_FLOOR + 0.55, SUITE.z - 2.0), size: 1.8 };
-/** The world ends in mist a little behind the back row. */
-export const WORLD_END_Z = -16;
+/** The corridor across the customer's floor, in line with our lane. */
+const C_IN = V(customerRect(0).x0 - 1, LANE_Z);
+const C_OUT = V(customerRect(0).x1 + 1, LANE_Z);
 
 /** Suppliers in a grid to the right of the customer, filled left to right, row by row. */
 const SUP_X0 = customerRect(0).x1 + GAP;
@@ -91,11 +104,11 @@ const supplierRect = (n: number): Rect => {
 };
 
 /** The bench: one column, raised above the horizon behind the data room, beside the overseer. */
-const BENCH = V((SUITE.x + ARCHIVE.x) / 2, ARCHIVE_RECT.z0 - 6.2);
+const BENCH = V((SUITE.x + ARCHIVE.x) / 2, OUR_Z0 - 6.2);
 export const BENCH_SKY = { scale: 1.25, y: 12 };
 
 /** Between the office and the customer: where agents wait who are on their way somewhere. */
-export const JUNCTION = V((HQ_EAST.x + C_IN.x) / 2, HQ.z + 4.2);
+export const JUNCTION = V((HQ_EAST.x + C_IN.x) / 2, LANE_Z + 4.1);
 export const ROAD_ROUTE = [HQ_EAST, JUNCTION];
 
 export interface Site {
@@ -439,72 +452,113 @@ function parcel(color: number = C.signal): THREE.Group {
   return g;
 }
 
-const rectCentre = (r: Rect) => V((r.x0 + r.x1) / 2, (r.z0 + r.z1) / 2);
-
 /** Our colour: the strip along our building's top. */
 const OURS = "#7b61ff";
 const OUR_WALL_H = 4.6;
 
-/** Our building: one floor under all three rooms (the overseer's office, the data room, the office), one back wall
- *  along all of them with our colour on top, and two partitions between the rooms, open at the front.
- *  `rect` is the whole building in world coordinates; `origin` is the world point the group `g` sits at. */
-function ourBuilding(g: THREE.Group, rect: Rect, origin: THREE.Vector3) {
-  const w = rect.x1 - rect.x0, d = rect.z1 - rect.z0;
-  const cx = (rect.x0 + rect.x1) / 2 - origin.x, cz = (rect.z0 + rect.z1) / 2 - origin.z;
+/** The mail desk's colour: the mail room's floor and its pigeonholes. */
+const MAIL = "#e4572e";
+
+/** A plant in a white pot. */
+function pottedPlant(g: THREE.Object3D, x: number, z: number, s = 1) {
+  add(g, new THREE.Mesh(new THREE.CylinderGeometry(0.42 * s, 0.32 * s, 0.75 * s, 20), matte(0xffffff, 0.7)), x, FLOOR + 0.38 * s, z);
+  const leaf = matte(0x4f9d5a, 0.85);
+  for (const [lx, ly, lz, r] of [[0, 1.2, 0, 0.55], [0.28, 1.65, 0.1, 0.42], [-0.24, 1.75, -0.1, 0.38], [0.04, 2.1, 0.04, 0.3]])
+    add(g, new THREE.Mesh(new THREE.IcosahedronGeometry(r * s, 1), leaf), x + lx * s, FLOOR + ly * s, z + lz * s);
+}
+
+/** Our building: one floor under everything; along the back wall a row of rooms (the overseer's office, the data
+ *  room, the mail room) parted by walls that run their whole depth and open onto the work floor; a runner along
+ *  the lane across the work floor. Local coordinates: the group `g` sits at `origin`. */
+function ourBuilding(g: THREE.Group, origin: THREE.Vector3) {
+  const L = (x: number, z: number) => [x - origin.x, z - origin.z] as const;
+  const w = OUR_X1 - OUR_X0, d = OUR_Z1 - OUR_Z0;
+  const [cx, cz] = L((OUR_X0 + OUR_X1) / 2, (OUR_Z0 + OUR_Z1) / 2);
   const wall = WALL_MAT();
   const strip = new THREE.MeshStandardMaterial({ color: OURS, roughness: 0.85 });
   add(g, new THREE.Mesh(new THREE.BoxGeometry(w, FLOOR, d), matte(tint(OURS, 0.9))), cx, FLOOR / 2, cz);
-  // a darker edge along the front, like a threshold
+  // a darker edge along the front, like a threshold, and a fine line where the rooms open onto the work floor
   add(g, new THREE.Mesh(new THREE.BoxGeometry(w, 0.05, 0.35), matte(tint(OURS, 0.6))), cx, FLOOR + 0.01, cz + d / 2 - 0.18);
+  const [, hallZ] = L(0, ROOMS_Z1);
+  add(g, new THREE.Mesh(new THREE.BoxGeometry(w - 0.6, 0.04, 0.22), matte(tint(OURS, 0.65))), cx, FLOOR + 0.01, hallZ);
+  // the runner along the lane
+  const [, laneZ] = L(0, LANE_Z);
+  add(g, new THREE.Mesh(new THREE.BoxGeometry(w - 1.4, 0.03, 1.9), matte(tint(OURS, 0.78), 0.95)), cx + 0.7, FLOOR + 0.015, laneZ);
+  // the back wall, our colour on top
   const back = cz - d / 2 + 0.35;
   add(g, new THREE.Mesh(new THREE.BoxGeometry(w - 0.7, OUR_WALL_H, 0.24), wall), cx, FLOOR + OUR_WALL_H / 2, back);
   add(g, new THREE.Mesh(new THREE.BoxGeometry(w - 0.6, 0.2, 0.36), strip), cx, FLOOR + OUR_WALL_H + 0.1, back);
-  const ret = 3.6;
+  // the outer walls of the rooms, as deep as the rooms
+  const roomsD = ROOMS_Z1 - OUR_Z0 - 0.35;
   for (const sx of [-1, 1]) {
-    add(g, new THREE.Mesh(new THREE.BoxGeometry(0.24, OUR_WALL_H, ret), wall), cx + sx * (w / 2 - 0.47), FLOOR + OUR_WALL_H / 2, back + ret / 2 - 0.12);
-    add(g, new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.2, ret + 0.1), strip), cx + sx * (w / 2 - 0.47), FLOOR + OUR_WALL_H + 0.1, back + ret / 2 - 0.12);
+    const x = cx + sx * (w / 2 - 0.47);
+    add(g, new THREE.Mesh(new THREE.BoxGeometry(0.24, OUR_WALL_H, roomsD), wall), x, FLOOR + OUR_WALL_H / 2, back + roomsD / 2 - 0.12);
+    add(g, new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.2, roomsD + 0.1), strip), x, FLOOR + OUR_WALL_H + 0.1, back + roomsD / 2 - 0.12);
   }
-  // partitions between the rooms: from the back wall halfway forward, lower than the outer wall
-  const PH = 3.0, depth = d * 0.5;
-  for (const x of [ARCHIVE_RECT.x0, ARCHIVE_RECT.x1]) {
-    add(g, new THREE.Mesh(new THREE.BoxGeometry(0.24, PH, depth), wall), x - origin.x, FLOOR + PH / 2, back + depth / 2);
-    add(g, new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.16, depth + 0.05), strip), x - origin.x, FLOOR + PH + 0.08, back + depth / 2);
-    add(g, new THREE.Mesh(new THREE.BoxGeometry(0.5, PH + 0.3, 0.5), wall), x - origin.x, FLOOR + (PH + 0.3) / 2, back + depth); // a pillar at its end
+  // walls between the rooms, lower than the outer walls, a pillar where each meets the work floor
+  const PH = 3.0;
+  for (const wx of [ARCHIVE_RECT.x0, ARCHIVE_RECT.x1]) {
+    const [x] = L(wx, 0);
+    add(g, new THREE.Mesh(new THREE.BoxGeometry(0.24, PH, roomsD), wall), x, FLOOR + PH / 2, back + roomsD / 2 - 0.12);
+    add(g, new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.16, roomsD + 0.05), strip), x, FLOOR + PH + 0.08, back + roomsD / 2 - 0.12);
+    add(g, new THREE.Mesh(new THREE.BoxGeometry(0.5, PH + 0.3, 0.5), wall), x, FLOOR + (PH + 0.3) / 2, hallZ - 0.25);
+  }
+  // the mail room: a floor in the mail desk's colour and a wall of pigeonholes, some with a letter in them
+  const [mx, mz] = L((MAIL_RECT.x0 + MAIL_RECT.x1) / 2, (MAIL_RECT.z0 + MAIL_RECT.z1) / 2);
+  const mw = MAIL_RECT.x1 - MAIL_RECT.x0, md = MAIL_RECT.z1 - MAIL_RECT.z0;
+  add(g, new THREE.Mesh(new THREE.BoxGeometry(mw - 0.9, 0.03, md - 1.0), matte(tint(MAIL, 0.86))), mx, FLOOR + 0.015, mz + 0.1);
+  const white = matte(tint(MAIL, 0.72), 0.8), letter = matte(0xfbfaf6, 0.9), tag = matte(MAIL, 0.8);
+  const PW = mw - 2.0, COLS = 6, ROWS = 4, CH = 0.62, PD = 0.55;
+  const pz = back + 0.12 + PD / 2;
+  for (let r = 0; r <= ROWS; r++) add(g, new THREE.Mesh(new THREE.BoxGeometry(PW, 0.06, PD), white), mx, FLOOR + 0.5 + r * CH, pz);
+  for (let c = 0; c <= COLS; c++) add(g, new THREE.Mesh(new THREE.BoxGeometry(0.06, ROWS * CH, PD), white), mx - PW / 2 + (c * PW) / COLS, FLOOR + 0.5 + (ROWS * CH) / 2, pz);
+  add(g, new THREE.Mesh(new THREE.BoxGeometry(PW, 0.5, PD), white), mx, FLOOR + 0.25, pz);
+  const r = rng(5);
+  for (let row = 0; row < ROWS; row++)
+    for (let c = 0; c < COLS; c++) {
+      if (r() < 0.45) continue;
+      const m = add(g, new THREE.Mesh(new THREE.BoxGeometry(PW / COLS - 0.2, 0.03, PD * 0.7), r() < 0.2 ? tag : letter), mx - PW / 2 + ((c + 0.5) * PW) / COLS, FLOOR + 0.55 + row * CH, pz + 0.05);
+      m.rotation.z = (r() - 0.5) * 0.15;
+    }
+  // plants: at the work floor's front corners
+  for (const [px, pz2, k] of [[OUR_X0 + 1.2, OUR_Z1 - 1.2, 1.1], [OUR_X1 - 1.2, OUR_Z1 - 1.2, 0.9]]) {
+    const [x, z] = L(px, pz2);
+    pottedPlant(g, x, z, k);
   }
 }
 
 /* ---------- headquarters ---------- */
 
-const hqRows = (desks: number) => (desks <= 5 ? [1.4] : [1.4, -2.4, -5.8]);
+/** The desks: two staggered rows, the back row behind the lane and the front row in front of it, each front desk
+ *  in the gap between two back desks. Filled in hiring order, back and front by turns, from the west; when there
+ *  are more desks than fit, the rows close up. World coordinates. */
+const DESK_BACK_Z = ROOMS_Z1 + 3.8, DESK_FRONT_Z = LANE_Z + 3.3;
+const DESK_X0 = OUR_X0 + 4.5, DESK_X1 = OUR_X1 - 3;
+const deskCols = (n: number) => Math.max(4, Math.ceil((n + 1) / 2));
+function deskSeats(n: number): THREE.Vector3[] {
+  const cols = deskCols(n), dx = (DESK_X1 - DESK_X0) / (cols - 1);
+  const out: THREE.Vector3[] = [];
+  for (let i = 0; i < n; i++) {
+    const col = Math.floor(i / 2), front = i % 2 === 1;
+    out.push(new THREE.Vector3(DESK_X0 + (col + (front ? 0.5 : 0)) * dx, 0, front ? DESK_FRONT_Z : DESK_BACK_Z));
+  }
+  return out;
+}
 
 function buildHQ(): Partial<Site> & { group: THREE.Group } {
   const g = new THREE.Group();
-  const color = "#7b61ff";
-  let shell = new THREE.Group();
+  const color = OURS;
+  const shell = new THREE.Group();
+  ourBuilding(shell, HQ);
   g.add(shell);
-  let shellKey = "";
   let seats: THREE.Vector3[] = [];
+  let cols = deskCols(0);
   let desks: { g: THREE.Group; born: number; key: string }[] = [];
-  let shellBorn = -100;
   const site: Partial<Site> & { group: THREE.Group } = { group: g };
-  site.rect = hqRect(0);
 
   const setDesks = (list: { color: string; vacant: boolean }[], now: number, instant: boolean) => {
-    const rect = hqRect(list.length);
-    const key = `${rect.z0}`;
-    if (key !== shellKey) {
-      shellKey = key;
-      site.rect = rect;
-      g.remove(shell);
-      shell.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
-      shell = new THREE.Group();
-      ourBuilding(shell, { x0: SUITE_RECT.x0, x1: rect.x1, z0: rect.z0, z1: rect.z1 }, HQ);
-      g.add(shell);
-      shellBorn = instant ? -100 : now;
-      for (const d of desks) g.remove(d.g);
-      desks = [];
-    }
-    seats = seatsFor(list.length, 5, 4.2, hqRows(list.length));
+    seats = deskSeats(list.length);
+    cols = deskCols(list.length);
     list.forEach((d, i) => {
       const k = `${d.color}:${d.vacant}:${seats[i].x}:${seats[i].z}`;
       const cur = desks[i];
@@ -512,7 +566,7 @@ function buildHQ(): Partial<Site> & { group: THREE.Group } {
       if (cur) g.remove(cur.g);
       const dg = new THREE.Group();
       workstation(dg, 0, 0, d.vacant ? 0xc9c7c0 : d.color, d.vacant);
-      dg.position.set(seats[i].x, 0, seats[i].z);
+      dg.position.set(seats[i].x - HQ.x, 0, seats[i].z - HQ.z);
       g.add(dg);
       desks[i] = { g: dg, born: instant ? -100 : now, key: k };
     });
@@ -523,23 +577,24 @@ function buildHQ(): Partial<Site> & { group: THREE.Group } {
 
   return Object.assign(site, {
     color,
+    rect: HQ_RECT,
     route: [],
-    // 0..99: the desks, in hiring order; from 100: standing room in front of them
+    // 0..99: the desks, in hiring order; from 100: standing room along the front, in the gaps between the front
+    // desks (in line with the back desks), so whoever walks there from the lane passes no desk
     slot: (i: number) => {
-      if (i < 100 && seats[i]) return V(HQ.x + seats[i].x, HQ.z + seats[i].z, FLOOR + 0.5);
+      if (i < 100 && seats[i]) return V(seats[i].x, seats[i].z, FLOOR + 0.5);
       const k = i < 100 ? i : i - 100;
-      const row = Math.floor(k / 4);
-      return V(HQ.x - 4.5 + (k % 4) * 3.0 + (row % 2) * 1.5, HQ.z + 4.8 + row * 1.7);
+      const per = cols * 2, row = Math.floor(k / per), j = k % per;
+      const gap = DESK_X0 + Math.floor(j / 2) * ((DESK_X1 - DESK_X0) / (cols - 1));
+      return V(gap + (j % 2 ? 1.1 : -1.1), OUR_Z1 - 2.6 + (row % 2) * 1.4 + Math.floor(row / 2) * 0.35);
     },
-    lane: (p: THREE.Vector3) => V(p.x, HQ.z + HQ_LANE_Z),
-    labelAt: V(HQ.x, HQ.z - 2.6, FLOOR + OUR_WALL_H + 1.0),
-    mailAt: V(HQ.x, HQ.z - 2, 2.2),
+    lane: (p: THREE.Vector3) => V(p.x, LANE_Z),
+    labelAt: V(OUR_X1 - 3.2, LANE_Z, FLOOR + 0.8), // at the work floor's door, on the runner
+    mailAt: V(HQ.x, LANE_Z, 2.2),
     radius: 8,
     setDesks,
     tick: (t: number) => {
       for (const d of desks) d.g.scale.setScalar(Math.max(0.001, overshoot(clamp((t - d.born) / 0.55, 0, 1))));
-      const k = clamp((t - shellBorn) / 0.5, 0, 1);
-      shell.scale.set(k < 1 ? 0.96 + 0.04 * overshoot(k) : 1, 1, k < 1 ? 0.96 + 0.04 * overshoot(k) : 1);
     },
   });
 }
@@ -555,17 +610,14 @@ export interface Knowledge {
 }
 
 /** Standing room in the data room, in front of the reading table, spaced so nobody overlaps (local to its centre). */
-const ARCHIVE_STANDING = [[-2.0, 5.0], [2.2, 4.9], [-5.0, 4.5], [5.0, 4.6], [0, 6.5], [-3.6, 6.5], [3.6, 6.6], [-5.4, 1.8]];
+const ARCHIVE_STANDING = [[-2.0, 3.6], [2.2, 3.5], [-4.4, 3.0], [4.4, 3.1], [0, 4.8], [-3.4, 4.8], [3.4, 4.9], [-4.8, -0.8]];
 
 /** The shelves fill with what has been read; unread paper waits on the reading table; new deliveries
     stand as taped boxes by the door. */
 function buildArchive(): Partial<Site> & { group: THREE.Group } {
   const g = new THREE.Group();
   const c = "#2f6fde";
-  const rc = rectCentre(ARCHIVE_RECT);
-  const room = new THREE.Group();
-  room.position.set(rc.x - ARCHIVE.x, 0, rc.z - ARCHIVE.z);
-  g.add(room);
+  const room = g;
   const W = ARCHIVE_RECT.x1 - ARCHIVE_RECT.x0, D = ARCHIVE_RECT.z1 - ARCHIVE_RECT.z0;
   const LEVELS = 4, LH = 1.0;
   add(room, new THREE.Mesh(new THREE.BoxGeometry(W - 0.9, 0.03, D - 1.4), matte(tint(c, 0.82))), 0, FLOOR + 0.015, 0.35); // its own floor tone
@@ -578,16 +630,16 @@ function buildArchive(): Partial<Site> & { group: THREE.Group } {
     for (let k = 0; k < 9; k++) add(ladder, new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.06, 0.06), wood), 0, 0.35 + k * 0.45, 0);
     add(room, ladder, -W / 4, FLOOR, -D / 2 + 1.75).rotation.x = -0.22;
   }
-  // the reading table (in the archive's own coordinates, the centre of the office's row): paper and a lamp
+  // the reading table in the middle of the room: paper and a lamp
   const white = matte(0xffffff, 0.8);
-  const TABLE = { x: 0, z: 1.6 };
+  const TABLE = { x: 0, z: 0.6 };
   add(g, new THREE.Mesh(new RoundedBoxGeometry(2.6, 0.1, 1.5, 2, 0.04), white), TABLE.x, FLOOR + 0.95, TABLE.z);
   for (const sx of [-1.1, 1.1]) add(g, new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.9, 1.3), white), TABLE.x + sx, FLOOR + 0.45, TABLE.z);
   const unread = new THREE.Group();
   add(g, unread, TABLE.x - 0.3, FLOOR + 1.0, TABLE.z + 0.1);
   add(g, new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.7, 8), matte(0x2a2a2e)), TABLE.x + 0.9, FLOOR + 1.35, TABLE.z - 0.4);
   add(g, new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.32, 24, 1, true), new THREE.MeshStandardMaterial({ color: 0xf2b705, emissive: 0xf2b705, emissiveIntensity: 0.35, roughness: 0.6, side: THREE.DoubleSide })), TABLE.x + 0.9, FLOOR + 1.75, TABLE.z - 0.4);
-  const ARMCHAIRS = [V(-3.0, 2.0, FLOOR + 0.55), V(3.0, 2.0, FLOOR + 0.55)];
+  const ARMCHAIRS = [V(-3.0, 1.0, FLOOR + 0.55), V(3.0, 1.0, FLOOR + 0.55)];
   for (const [i, p] of ARMCHAIRS.entries()) { // two armchairs turned to the table
     const sx = i ? 1 : -1;
     const ch = new THREE.Group();
@@ -618,7 +670,7 @@ function buildArchive(): Partial<Site> & { group: THREE.Group } {
     boxes.clear();
     parcels = [];
     for (let i = 0; i < fresh; i++) {
-      const b = add(boxes, parcel(), 3.6 + (i % 2) * 0.9, FLOOR + Math.floor(i / 2) * 0.62, -0.6 + (i % 2) * 0.5);
+      const b = add(boxes, parcel(), 3.9 + (i % 2) * 0.9, FLOOR + Math.floor(i / 2) * 0.62, -1.4 + (i % 2) * 0.5);
       b.rotation.y = 0.3 - i * 0.15;
       parcels.push({ m: b, born: newBox && i === fresh - 1 ? now : -100 });
     }
@@ -632,7 +684,7 @@ function buildArchive(): Partial<Site> & { group: THREE.Group } {
     tick: (t: number) => {
       for (const p of parcels) p.m.scale.setScalar(Math.max(0.001, overshoot(clamp((t - p.born) / 0.5, 0, 1))));
     },
-    route: [HQ_WEST],
+    route: doorway(ARCHIVE.x),
     // the two armchairs first, then standing room in front of the table
     slot: (i) => {
       if (i < 2) return V(ARCHIVE.x + ARMCHAIRS[i].x, ARCHIVE.z + ARMCHAIRS[i].z, ARMCHAIRS[i].y);

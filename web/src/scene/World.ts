@@ -14,7 +14,7 @@ import { BEAT_COLOR, type Beat } from "../ui/caseStory";
 import { BODY_R, Character, type Waypoint } from "./character";
 import { Book, Lamp, PostOffice, Ship, Vault, type MoneyByState } from "./fixtures";
 import { C, Spring, clamp, easeInOut, easeOut, lerp, matte, overshoot } from "./kit";
-import { BENCH_SKY, HUB, POST_DOOR, ROAD_ROUTE, VERA, WORLD_END_Z, SUITE_RECT, buildJunction, buildSite, buildSuite, roadSlot, routeBetween, setRoad, shade, skySlot, tint, type LeisureKind, type Rect, type Site } from "./places";
+import { BENCH_SKY, HUB, POST_DOOR, POST_ROUTE, ROAD_ROUTE, VERA, WORLD_END_Z, SUITE_RECT, buildJunction, buildSite, buildSuite, roadSlot, routeBetween, setRoad, shade, skySlot, tint, type LeisureKind, type Rect, type Site } from "./places";
 
 export type WorldTarget = { kind: "agent"; id: string } | { kind: "jury" } | { kind: "mail"; threadId?: number } | { kind: "cases"; caseId?: number } | { kind: "story"; caseId: number };
 
@@ -461,6 +461,7 @@ export class World {
 
   private routeOf(place: string): THREE.Vector3[] {
     if (place === "road") return ROAD_ROUTE;
+    if (place === "post") return POST_ROUTE;
     return this.sites.get(place)?.route ?? [];
   }
 
