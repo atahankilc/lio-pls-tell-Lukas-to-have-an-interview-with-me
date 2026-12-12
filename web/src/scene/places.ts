@@ -21,9 +21,11 @@ export const shade = (hex: THREE.ColorRepresentation, k: number) => new THREE.Co
 
 /* ---------- the layout ---------- */
 
-const HQ = V(-18, 11);
-const ARCHIVE = V(-33, 2);
-const BENCH = V(-19, -20);
+const HQ = V(-21, 17);
+const ARCHIVE = V(-31, -5);
+/** The bench floats above the horizon at the right, like the overseer but smaller. */
+const BENCH = V(42, -48);
+export const BENCH_SKY = { scale: 1.6, y: 10 };
 /** The lane behind the front row of desks: everyone leaving or reaching a desk passes through it. */
 const HQ_LANE_Z = 0.1;
 export const HUB = V(HQ.x, HQ.z + HQ_LANE_Z);
@@ -40,7 +42,7 @@ export const WORLD_END_Z = -24;
 const SUPPLIER_SPOTS = [[15, 1], [26, 3], [13, 12], [24, 14], [18, 24], [30, 24], [7, 22], [36, 13]];
 const SUPPLIER_COLORS = ["#e4572e", "#3a86ff", "#f2b705", "#1f9d6b", "#ff6fa8", "#16a3b8", "#9b5de5", "#f77f00"];
 const CUSTOMER_COLORS = ["#ef6f5c", "#00a6a6", "#c05299"];
-const CUSTOMER_R = 10, SUPPLIER_R = 4.6;
+const CUSTOMER_R = 12, SUPPLIER_R = 4.6;
 
 export function supplierSpot(n: number): THREE.Vector3 {
   if (n < SUPPLIER_SPOTS.length) return V(SUPPLIER_SPOTS[n][0], SUPPLIER_SPOTS[n][1]);
@@ -49,13 +51,13 @@ export function supplierSpot(n: number): THREE.Vector3 {
 }
 
 export function customerSpot(n: number): THREE.Vector3 {
-  return V(1 + n * 24, -13);
+  return V(1 + n * 28, -11);
 }
 
 /** Where agents step onto and off the customer's floor, left and right. */
 const customerGates = (n: number) => {
   const c = customerSpot(n);
-  return { in: V(c.x - CUSTOMER_R - 0.2, c.z + 6.4), out: V(c.x + CUSTOMER_R + 0.2, c.z + 6.4) };
+  return { in: V(c.x - CUSTOMER_R - 0.2, c.z + 8.4), out: V(c.x + CUSTOMER_R + 0.2, c.z + 8.4) };
 };
 /** Between the office and the customer: where agents wait who are on their way somewhere. */
 export const JUNCTION = HQ_EAST.clone().lerp(customerGates(0).in, 0.5);
@@ -71,6 +73,8 @@ export interface Site {
   /** Points from the office out to this place's gate. */
   route: THREE.Vector3[];
   slot(i: number): THREE.Vector3;
+  /** Radius of its floor: the open cases stand in a ring just outside it. */
+  floor: number;
   /** A point to pass on the way to or from a spot, so nobody walks through the furniture. */
   lane?: (p: THREE.Vector3) => THREE.Vector3;
   labelAt: THREE.Vector3;
@@ -105,10 +109,10 @@ function add<T extends THREE.Object3D>(g: THREE.Object3D, m: T, x: number, y: nu
 
 /** Every company is built like our headquarters: a round floor, a curved wall behind. Returns the wall's top. */
 function campus(g: THREE.Group, r: number, color: string, wallH: number): { top: number; rim: THREE.Mesh } {
-  add(g, new THREE.Mesh(new THREE.CylinderGeometry(r, r * 1.03, FLOOR, 96), matte(tint(color, 0.38))), 0, FLOOR / 2, 0);
-  const wall = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.94, r * 0.94, wallH, 96, 1, true, Math.PI / 2, Math.PI), new THREE.MeshStandardMaterial({ color, roughness: 0.8, side: THREE.DoubleSide }));
+  add(g, new THREE.Mesh(new THREE.CylinderGeometry(r, r * 1.03, FLOOR, 96), matte(tint(color, 0.9))), 0, FLOOR / 2, 0);
+  const wall = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.94, r * 0.94, wallH, 96, 1, true, Math.PI / 2, Math.PI), new THREE.MeshStandardMaterial({ color: 0xfbfaf7, roughness: 0.85, side: THREE.DoubleSide }));
   add(g, wall, 0, FLOOR + wallH / 2, 0);
-  const rim = add(g, new THREE.Mesh(new THREE.TorusGeometry(r * 0.94, 0.12, 8, 96, Math.PI), new THREE.MeshStandardMaterial({ color: shade(color, 0.2), roughness: 0.85 })), 0, FLOOR + wallH, 0);
+  const rim = add(g, new THREE.Mesh(new THREE.TorusGeometry(r * 0.94, 0.12, 8, 96, Math.PI), new THREE.MeshStandardMaterial({ color, roughness: 0.85 })), 0, FLOOR + wallH, 0);
   rim.rotation.x = -Math.PI / 2; // the half ring on top of the wall, at the back like the wall
   return { top: FLOOR + wallH, rim };
 }
@@ -275,6 +279,7 @@ function buildHQ(): Partial<Site> & { group: THREE.Group } {
     },
     lane: (p) => V(p.x, HQ.z + HQ_LANE_Z),
     labelAt: V(HQ.x, HQ.z, FLOOR + 2.6 + 0.8),
+    floor: 7,
     mailAt: V(HQ.x, HQ.z - 2, 2.2),
     radius: 8,
     setDesks,
@@ -301,11 +306,11 @@ export interface Knowledge {
 function buildArchive(): Partial<Site> & { group: THREE.Group } {
   const g = new THREE.Group();
   const c = "#2f6fde";
-  add(g, new THREE.Mesh(new THREE.CylinderGeometry(6.4, 6.4 * 1.02, FLOOR, 96), matte(tint(c, 0.45), 0.95)), 0, FLOOR / 2, 0);
+  add(g, new THREE.Mesh(new THREE.CylinderGeometry(ARCHIVE_R, ARCHIVE_R * 1.02, FLOOR, 96), matte(tint(c, 0.9), 0.95)), 0, FLOOR / 2, 0);
   add(g, new THREE.Mesh(new THREE.CylinderGeometry(2.4, 2.4, 0.04, 64), matte(tint("#f2b705", 0.35))), 0, FLOOR + 0.03, 1.2); // a rug
   const R0 = 5.6, LEVELS = 4, LH = 1.05;
   const white = matte(0xffffff, 0.8);
-  add(g, new THREE.Mesh(new THREE.CylinderGeometry(R0, R0, LEVELS * LH + 0.2, 96, 1, true, Math.PI / 2, Math.PI), new THREE.MeshStandardMaterial({ color: tint(c, 0.15), roughness: 0.85, side: THREE.DoubleSide })), 0, FLOOR + (LEVELS * LH + 0.2) / 2, 0);
+  add(g, new THREE.Mesh(new THREE.CylinderGeometry(R0, R0, LEVELS * LH + 0.2, 96, 1, true, Math.PI / 2, Math.PI), new THREE.MeshStandardMaterial({ color: 0xfbfaf7, roughness: 0.85, side: THREE.DoubleSide })), 0, FLOOR + (LEVELS * LH + 0.2) / 2, 0);
   for (let l = 0; l <= LEVELS; l++) {
     const sh = new THREE.Shape();
     sh.absarc(0, 0, R0, Math.PI, Math.PI * 2, false);
@@ -389,7 +394,7 @@ function buildArchive(): Partial<Site> & { group: THREE.Group } {
     }
     lastDrops = k.drops;
   };
-  const door = V(ARCHIVE.x + 3.4, ARCHIVE.z + 5.4);
+  const door = V(ARCHIVE.x + 4.4, ARCHIVE.z + 6.4);
   return {
     group: g,
     color: c,
@@ -407,21 +412,27 @@ function buildArchive(): Partial<Site> & { group: THREE.Group } {
     },
     labelAt: V(ARCHIVE.x, ARCHIVE.z, FLOOR + LEVELS * LH + 0.9),
     mailAt: V(ARCHIVE.x, ARCHIVE.z, 2.4),
-    radius: 6.4,
+    radius: ARCHIVE_R,
+    floor: ARCHIVE_R,
   };
 }
 
 /* ---------- the bench: judges seated high like a chamber, the code checks on the side benches ---------- */
 
 /** Standing room in the data room, round the reading table, spaced so nobody overlaps. */
-const ARCHIVE_STANDING = [[-1.3, 4.3], [1.3, 4.3], [-3.7, 3.3], [3.7, 3.3], [-4.6, 0.8], [4.6, 0.8], [0, 5.6], [-2.6, 5.4], [2.6, 5.4]];
+const ARCHIVE_R = 7.6;
+const ARCHIVE_STANDING = [[-1.7, 4.9], [1.9, 4.4], [-4.8, 2.9], [4.8, 3.2], [0, 6.5], [-3.6, 6.0], [3.7, 6.1], [-6.3, 1.4], [6.3, 1.6]];
 
 const BENCH_R = 5.8, BENCH_Z = 1;
 /** No door and no road: nobody who is judged walks in (D-033). */
 function buildBench(): Partial<Site> & { group: THREE.Group } {
+  const outer = new THREE.Group();
   const g = new THREE.Group();
+  g.scale.setScalar(BENCH_SKY.scale);
+  g.position.y = BENCH_SKY.y;
+  outer.add(g);
   const c = "#8a2846";
-  add(g, new THREE.Mesh(new THREE.CylinderGeometry(7.5, 7.5 * 1.02, FLOOR, 96), matte(tint(c, 0.6), 0.95)), 0, FLOOR / 2, 0);
+  add(g, new THREE.Mesh(new THREE.CylinderGeometry(7.5, 7.5 * 1.02, FLOOR, 96), matte(tint(c, 0.9), 0.95)), 0, FLOOR / 2, 0);
   const arc = (rIn: number, rOut: number, h: number, y: number, mat: THREE.Material) => {
     const a0 = Math.PI * 1.22, a1 = Math.PI * 1.78;
     const sh = new THREE.Shape();
@@ -439,8 +450,17 @@ function buildBench(): Partial<Site> & { group: THREE.Group } {
   // the clerks' table in front, and a gavel
   add(g, new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.8, 1.2), matte(0xffffff)), 0, FLOOR + 0.4, 1.4);
   add(g, new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.24, 0.1, 18), matte(0x7a4b2a)), 1.6, FLOOR + 0.85, 1.4);
+  // drawn after the mist, like the overseer, so the haze at the horizon never veils it
+  g.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh) return;
+    (m.material as THREE.Material).transparent = true;
+    m.renderOrder = 10;
+  });
+  const S = BENCH_SKY.scale;
+  const at = (x: number, z: number, y: number) => new THREE.Vector3(BENCH.x + x * S, BENCH_SKY.y + y * S, BENCH.z + z * S);
   return {
-    group: g,
+    group: outer,
     color: c,
     route: [],
     // 0..99: the judges on the arc, from the middle outwards; from 100: the code checks on the side benches
@@ -448,15 +468,16 @@ function buildBench(): Partial<Site> & { group: THREE.Group } {
       if (i < 100) {
         const k = Math.min(i, 6);
         const a = Math.PI / 2 + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 0.13 * Math.PI;
-        return V(BENCH.x + BENCH_R * Math.cos(a), BENCH.z + BENCH_Z - BENCH_R * Math.sin(a), FLOOR + 1.65);
+        return at(BENCH_R * Math.cos(a), BENCH_Z - BENCH_R * Math.sin(a), FLOOR + 1.65);
       }
       const k = i - 100;
       const side = k % 2 ? 1 : -1, row = Math.floor(k / 2) % 2, along = Math.floor(k / 4);
-      return V(BENCH.x + side * (3.9 + row * 1.1), BENCH.z + 1.0 + (along % 3) * 1.5, FLOOR + 0.45 + row * 0.35);
+      return at(side * (3.9 + row * 1.1), 1.0 + (along % 3) * 1.5, FLOOR + 0.45 + row * 0.35);
     },
-    labelAt: V(BENCH.x, BENCH.z, FLOOR + 3.6),
-    mailAt: V(BENCH.x, BENCH.z, 2.4),
-    radius: 7.5,
+    labelAt: at(0, 0, FLOOR + 3.9),
+    mailAt: at(0, 0, 2.4),
+    radius: 7.5 * S,
+    floor: 0,
   };
 }
 
@@ -469,7 +490,7 @@ function buildCustomer(n: number): Partial<Site> & { group: THREE.Group } {
   const { top, rim } = campus(g, CUSTOMER_R, color, 3.4);
   const shelf = bookcase(2.4, 2, color, 21 + n); // what we hold on this customer
   add(g, shelf.g, -CUSTOMER_R + 1.6, FLOOR, 1.4).rotation.y = Math.PI / 2;
-  const setPeople = staff(g, centre, color, { x: 0, perRow: 5, dx: 2.9, rowZ: [-4.6, -1.1, 2.4] });
+  const setPeople = staff(g, centre, color, { x: 0, perRow: 7, dx: 3.0, rowZ: [-5.6, -0.8, 4.0] });
   // the alarm: a light on the wall that pulses when its supply is at risk
   const beaconMat = new THREE.MeshStandardMaterial({ color: C.signal, emissive: C.signal, emissiveIntensity: 0, roughness: 0.4 });
   const beacon = add(g, new THREE.Mesh(new THREE.SphereGeometry(0.45, 20, 14), beaconMat), 0, top + 0.5, -CUSTOMER_R * 0.94);
@@ -477,7 +498,7 @@ function buildCustomer(n: number): Partial<Site> & { group: THREE.Group } {
   const rimMat = rim.material as THREE.MeshStandardMaterial;
   let alarm = false;
   const gates = customerGates(n);
-  const front = (i: number) => V(centre.x - 1 + (i % 2 ? 1 : -1) * Math.ceil(i / 2) * 2.4, centre.z + 7.6 + Math.floor(i / 7) * 1.3);
+  const front = (i: number) => V(centre.x - 1 + (i % 2 ? 1 : -1) * Math.ceil(i / 2) * 2.4, centre.z + 9.6 + Math.floor(i / 7) * 1.3);
   return {
     group: g,
     color,
@@ -486,6 +507,7 @@ function buildCustomer(n: number): Partial<Site> & { group: THREE.Group } {
     labelAt: V(centre.x, centre.z, top + 0.8),
     mailAt: V(centre.x, centre.z + 2, 2.2),
     radius: CUSTOMER_R,
+    floor: CUSTOMER_R,
     setPeople,
     setAlarm: (on) => {
       alarm = on;
@@ -541,15 +563,16 @@ function buildSupplier(n: number): Partial<Site> & { group: THREE.Group } {
     labelAt: V(centre.x, centre.z, top + 0.8),
     mailAt: V(centre.x, centre.z, 2),
     radius: SUPPLIER_R + 1,
+    floor: SUPPLIER_R,
   };
 }
 
 /* ---------- roads ---------- */
 
-const roadMat = new THREE.MeshStandardMaterial({ color: 0xe3e1da, roughness: 1 });
+const roadMat = new THREE.MeshStandardMaterial({ color: 0xcdc8bb, roughness: 1 });
 
 /** A path from a to b that can unroll: scale.x of the returned group runs 0..1. */
-export function tapeRoad(a: THREE.Vector3, b: THREE.Vector3, width = 0.75): THREE.Group {
+export function tapeRoad(a: THREE.Vector3, b: THREE.Vector3, width = 1.1): THREE.Group {
   const g = new THREE.Group();
   const len = Math.hypot(b.x - a.x, b.z - a.z);
   const m = new THREE.Mesh(new THREE.PlaneGeometry(len, width).translate(len / 2, 0, 0), roadMat);
@@ -598,6 +621,7 @@ export function buildSite(id: string, kind: string, indexOfKind: number, now: nu
     labelAt: centre.clone().setY(3),
     mailAt: centre.clone().setY(1.5),
     radius: 4,
+    floor: 4,
     ...part,
   };
 }

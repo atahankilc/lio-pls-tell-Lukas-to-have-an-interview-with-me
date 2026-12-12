@@ -278,6 +278,8 @@ export class Character {
   thinking = false;
   selected = false;
   hovered = false;
+  /** Up high on purpose (the bench above the horizon): no cloud under it. */
+  grounded = false;
   sizeTo: number;
   look = { accessory: "", color: "" };
 
@@ -539,7 +541,7 @@ export class Character {
     if (this.selected) this.ring.rotation.z = t * 0.6;
 
     // the cloud it sits on while above the world
-    const c = this.cloudK.step(pos.y > 3 && !travelling ? 1 : 0, dt);
+    const c = this.cloudK.step(pos.y > 3 && !travelling && !this.grounded ? 1 : 0, dt);
     this.cloud.visible = c > 0.02 && present > 0.05;
     this.cloud.scale.setScalar(Math.max(0.001, c * size * 0.66));
     this.cloud.position.y = -0.5 * size + Math.sin(this.phase * 0.9) * 0.06;

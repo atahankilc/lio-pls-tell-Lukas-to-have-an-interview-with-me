@@ -12,7 +12,7 @@ import { FIXED_KINDS, caseFamily, isLiveObjective, isOpen, isShortage, jurorName
 import { BEAT_COLOR, type Beat } from "../ui/caseStory";
 import { BODY_R, Character, type Waypoint } from "./character";
 import { C, Spring, clamp, easeInOut, easeOut, lerp, matte, overshoot } from "./kit";
-import { HUB, POST_DOOR, ROAD_ROUTE, VERA, WORLD_END_Z, buildJunction, buildSite, roadSlot, routeBetween, shade, skySlot, tint, type Site } from "./places";
+import { BENCH_SKY, HUB, POST_DOOR, ROAD_ROUTE, VERA, WORLD_END_Z, buildJunction, buildSite, roadSlot, routeBetween, shade, skySlot, tint, type Site } from "./places";
 
 export type WorldTarget = { kind: "agent"; id: string } | { kind: "mail"; threadId?: number } | { kind: "cases"; caseId?: number } | { kind: "story"; caseId: number };
 
@@ -68,6 +68,7 @@ interface SiteTag extends Tag {
   radar: HTMLDivElement;
 }
 
+/** One open case: a block in the ring round the company it is about. */
 interface Pin {
   g: THREE.Group;
   head: THREE.Mesh;
@@ -75,9 +76,15 @@ interface Pin {
   slot: number;
   born: number;
   leaving: number;
+  /** The ring's layout this block was cut for: its slot, how many share the ring, the floor's radius. */
+  cut: string;
+  height: number;
+  title: string;
+  family: string;
 }
 
-const FAMILY_COLOR: Record<string, number> = { money: 0xe9b213, supply: 0xf0532d, quality: 0xb04fd1, contract: 0x2f6fde, other: 0xf5f0e2 };
+const FAMILY_COLOR: Record<string, number> = { money: 0xe9b213, supply: 0xf0532d, quality: 0xb04fd1, contract: 0x2f6fde, other: 0x9aa3ad };
+const FAMILY_NAME: Record<string, string> = { supply: "Supply", money: "Money", quality: "Quality", contract: "Contract", other: "Other" };
 const SUPPLY_WORDS = /suppl|shortage|stock|deliver|production|line stop|receiv/i;
 
 interface AgentTag extends Tag {
@@ -97,7 +104,7 @@ const TIER_SIZE: Record<string, number> = { junior: 0.84, mid: 1, senior: 1.15 }
 const SKY = 0xf4f3ef;
 /** Characters are drawn larger than the body radius the rest of the code reasons with. */
 const SCALE = 1.5;
-const JUDGE_MAT = new THREE.MeshStandardMaterial({ color: 0x7a2440, roughness: 0.75 });
+const JUDGE_MAT = new THREE.MeshStandardMaterial({ color: 0x7a2440, roughness: 0.75, transparent: true });
 
 /** Dress a person by what their title says (generic words, not names). */
 const ROLE_LOOK: [RegExp, string][] = [
@@ -211,6 +218,12 @@ export class World {
   private dimTo = 0;
   private hemi: THREE.HemisphereLight;
   private mists: { s: THREE.Sprite; v: number; base: number; ph: number }[] = [];
+  private paint: THREE.Mesh | null = null;
+  private hoverPin: number | null = null;
+  private tip: HTMLDivElement;
+  private paintKey = "";
+  /** Where the sides' names are written on the ground: the camera keeps them in view. */
+  private zoneLabels: THREE.Vector3[] = [];
   /** Spots that belong to someone: an agent's own desk, a judge's seat on the bench. */
   private fixed = new Map<string, { place: string; index: number }>();
   private deskKey = "";
@@ -236,6 +249,16 @@ export class World {
     this.renderer.domElement.className = "world-canvas";
     host.appendChild(this.renderer.domElement);
     this.layer = el("div", "world-tags", host);
+    this.tip = el("div", "case-tip", host);
+    // what the blocks round each company mean
+    const legend = el("div", "case-legend", host);
+    el("b", "", legend).textContent = "Open cases round each company";
+    for (const f of ["supply", "money", "quality", "contract", "other"]) {
+      const row = el("span", "", legend);
+      el("i", "", row).style.background = `#${new THREE.Color(FAMILY_COLOR[f]).getHexString()}`;
+      row.append(FAMILY_NAME[f]);
+    }
+    el("em", "", legend).textContent = "One block per case · taller when money is at stake · click to follow it";
 
     this.scene.background = new THREE.Color(SKY);
 
@@ -357,7 +380,91 @@ export class World {
         else site.leaving = this.now;
         changed = true;
       }
-    if (changed) this.reframe();
+    if (changed) {
+      this.paintGround();
+      this.reframe();
+    }
+  }
+
+  /** The colour lives on the ground: a soft patch under each company in its own colour, and a wider tint
+   *  under each side of the triangle (us, the customer, its suppliers) with its name written on the ground. */
+  private paintGround() {
+    const sites = [...this.sites.values()].filter((s) => s.leaving < 0 && s.kind !== "jury");
+    const key = sites.map((s) => `${s.id}:${s.centre.x}:${s.centre.z}:${s.radius}`).join("|");
+    if (key === this.paintKey) return;
+    this.paintKey = key;
+    const X0 = -70, X1 = 70, Z0 = -45, Z1 = 60, PX = 12;
+    const cv = document.createElement("canvas");
+    cv.width = (X1 - X0) * PX;
+    cv.height = (Z1 - Z0) * PX;
+    const g = cv.getContext("2d")!;
+    const at = (x: number, z: number) => [(x - X0) * PX, (z - Z0) * PX] as const;
+    this.zoneLabels = [];
+    const SIDES: { name: string; kinds: string[]; color: string | null }[] = [
+      { name: "Our company", kinds: ["hq", "archive"], color: null },
+      { name: "Customer", kinds: ["customer"], color: null },
+      { name: "Suppliers", kinds: ["supplier"], color: "#7c8a99" },
+    ];
+    for (const side of SIDES) {
+      const list = sites.filter((s) => side.kinds.includes(s.kind));
+      if (!list.length) continue;
+      const color = side.color ?? list[0].color;
+      // one opaque union of wide circles, laid down at low alpha so overlaps do not darken
+      const zone = document.createElement("canvas");
+      zone.width = cv.width;
+      zone.height = cv.height;
+      const z = zone.getContext("2d")!;
+      z.filter = `blur(${3 * PX}px)`;
+      z.fillStyle = color;
+      for (const s of list) {
+        const [x, y] = at(s.centre.x, s.centre.z);
+        z.beginPath();
+        z.arc(x, y, (s.radius + 5) * PX, 0, Math.PI * 2);
+        z.fill();
+      }
+      g.globalAlpha = 0.26;
+      g.drawImage(zone, 0, 0);
+      // its name, written along the front edge of the zone
+      const front = Math.max(...list.map((s) => s.centre.z + s.radius)) + 3.2;
+      const mid = list.reduce((a, s) => a + s.centre.x, 0) / list.length;
+      g.globalAlpha = 0.55;
+      g.fillStyle = `#${shade(color, 0.35).getHexString()}`;
+      g.font = `800 ${2.2 * PX}px "Sofia Sans Condensed Variable", "Sofia Sans Condensed", sans-serif`;
+      g.textAlign = "center";
+      g.textBaseline = "middle";
+      g.letterSpacing = `${0.5 * PX}px`;
+      const [tx, ty] = at(mid, front);
+      this.zoneLabels.push(new THREE.Vector3(mid - 7, 0, front + 1), new THREE.Vector3(mid + 7, 0, front + 1));
+      g.fillText(side.name.toUpperCase(), tx, ty);
+    }
+    // each company's own patch, a little wider than its floor
+    g.filter = `blur(${0.6 * PX}px)`;
+    for (const s of sites) {
+      const [x, y] = at(s.centre.x, s.centre.z);
+      g.globalAlpha = 0.55;
+      g.fillStyle = s.color;
+      g.beginPath();
+      g.arc(x, y, (s.radius + 1.4) * PX, 0, Math.PI * 2);
+      g.fill();
+    }
+    const tex = new THREE.CanvasTexture(cv);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 8;
+    if (this.paint) {
+      this.scene.remove(this.paint);
+      this.paint.geometry.dispose();
+      const m = this.paint.material as THREE.MeshStandardMaterial;
+      m.map?.dispose();
+      m.dispose();
+    }
+    const mat = new THREE.MeshStandardMaterial({ map: tex, transparent: true, depthWrite: false, roughness: 1, polygonOffset: true, polygonOffsetFactor: -1 });
+    fadeOut(mat, "back", WORLD_END_Z - 26, WORLD_END_Z + 4);
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(X1 - X0, Z1 - Z0), mat);
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.position.set((X0 + X1) / 2, 0.012, (Z0 + Z1) / 2);
+    mesh.receiveShadow = true;
+    this.scene.add(mesh);
+    this.paint = mesh;
   }
 
   private dropSite(site: Site) {
@@ -449,7 +556,7 @@ export class World {
   private sizeOf(a: AgentState, state: WorldState): number {
     if (a.role === "overseer") return VERA.size;
     if (a.role === "worker") return BODY_R * 0.55 * SCALE;
-    if (a.role === "juror") return this.isJudge(a.id, state) ? 1.15 : 0.8;
+    if (a.role === "juror") return (this.isJudge(a.id, state) ? 1.15 : 0.8) * BENCH_SKY.scale;
     const boss = /ceo|chief exec/.test(a.role.toLowerCase()) || (!a.managerId && Object.values(state.agents).some((o) => o.managerId === a.id));
     return BODY_R * SCALE * (TIER_SIZE[a.tier] ?? 1) * (boss ? 1.3 : 1);
   }
@@ -479,7 +586,28 @@ export class World {
         ch.bodyMesh.material = body;
         ch.setEyes(new THREE.MeshBasicMaterial({ color: 0xf6f4ee, transparent: true }));
       }
-    } else if (a.role === "juror" && this.isJudge(a.id, state)) ch.bodyMesh.material = JUDGE_MAT;
+    } else if (a.role === "juror") {
+      // up on the bench above the horizon: drawn after the mist, like the bench itself
+      ch.grounded = true;
+      ch.root.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (!m.isMesh || m.userData.sky) return;
+        m.userData.sky = true;
+        m.renderOrder = 11;
+        if (m !== ch.bodyMesh) {
+          const mat = (m.material as THREE.Material).clone();
+          mat.transparent = true;
+          m.material = mat;
+        }
+      });
+      if (this.isJudge(a.id, state)) ch.bodyMesh.material = JUDGE_MAT;
+      else if (!(ch.bodyMesh.material as THREE.Material).userData.sky) {
+        const body = (ch.bodyMesh.material as THREE.Material).clone();
+        body.transparent = true;
+        body.userData.sky = true;
+        ch.bodyMesh.material = body;
+      }
+    }
   }
 
   private addChar(a: AgentState, state: WorldState): Character {
@@ -1378,7 +1506,7 @@ export class World {
     this.syncIntake(state);
     this.syncStandIns(state, instant);
 
-    // open cases: pins over the place each one is about, and a count on its label
+    // open cases: blocks in a ring round the place each one is about, and a count on its label
     const want = new Map<number, string>();
     for (const c of Object.values(state.cases)) if (isOpen(c)) want.set(c.id, placeOfCase(state, c));
     for (const [id, pin] of this.pins)
@@ -1397,7 +1525,7 @@ export class World {
           return;
         }
         const c = state.cases[id];
-        const pin = this.makePin(place, slot, caseFamily(c.type), c.amount != null, instant);
+        const pin = this.makePin(place, slot, caseFamily(c.type), c.amount != null, instant, c.title);
         pin.head.userData.caseId = id;
         this.pins.set(id, pin);
       });
@@ -1483,20 +1611,20 @@ export class World {
     this.syncKnowledge(state, true);
   }
 
-  private makePin(place: string, slot: number, family: string, valued: boolean, instant: boolean): Pin {
+  private makePin(place: string, slot: number, family: string, valued: boolean, instant: boolean, title = ""): Pin {
     const g = new THREE.Group();
-    const r = valued ? 0.34 : 0.24;
-    const head = new THREE.Mesh(new THREE.SphereGeometry(r, 18, 14), new THREE.MeshStandardMaterial({ color: FAMILY_COLOR[family] ?? FAMILY_COLOR.other, roughness: 0.45 }));
-    head.position.y = 1.1;
-    head.castShadow = true;
-    const needle = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.005, 1.1, 6), matte(0xc9c9c9, 0.3));
-    needle.position.y = 0.55;
-    g.add(head, needle);
+    const head = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial({ color: FAMILY_COLOR[family] ?? FAMILY_COLOR.other, roughness: 0.6 }));
+    head.castShadow = head.receiveShadow = true;
+    g.add(head);
     this.scene.add(g);
-    return { g, head, place, slot, born: instant ? -100 : this.now, leaving: -1 };
+    return { g, head, place, slot, born: instant ? -100 : this.now, leaving: -1, cut: "", height: valued ? 0.75 : 0.45, title, family };
   }
 
-  private tickPins(t: number) {
+  /** Open cases stand as blocks in a ring just outside the company's floor, from the front outwards:
+   *  one block per case, coloured by what it is about, taller when money is at stake. */
+  private tickPins() {
+    const count = new Map<string, number>();
+    for (const p of this.pins.values()) if (p.leaving < 0) count.set(p.place, Math.max(count.get(p.place) ?? 0, p.slot + 1));
     for (const [id, pin] of this.pins) {
       const site = this.sites.get(pin.place);
       if (!site) {
@@ -1504,27 +1632,41 @@ export class World {
         this.pins.delete(id);
         continue;
       }
-      // a ring of pins stuck into the roof line, front first
-      const ring = Math.floor(pin.slot / 6);
-      const a = -Math.PI / 2 + ((pin.slot % 6) - 2.5) * 0.48 + ring * 0.24;
-      const rad = Math.min(2.3, site.radius * 0.55) + ring * 0.7;
-      const base = site.labelAt;
-      pin.g.position.set(base.x + Math.cos(a) * rad, base.y - 1.9 + Math.sin(t * 1.6 + pin.slot) * 0.06, base.z - Math.sin(a) * rad * 0.55 + 0.6);
+      const n = Math.max(count.get(pin.place) ?? 1, pin.slot + 1);
+      const floor = site.floor || site.radius;
+      const cut = `${pin.slot}/${n}/${floor}`;
+      if (cut !== pin.cut) {
+        pin.cut = cut;
+        // blocks share the ring evenly, never wider than a short step, centred on the front
+        const step = Math.min(0.34, (Math.PI * 1.85) / n);
+        const gap = Math.min(0.05, step * 0.25);
+        const a0 = Math.PI / 2 - (n * step) / 2 + pin.slot * step + gap / 2;
+        const rIn = floor + 0.35, rOut = floor + 1.05;
+        const sh = new THREE.Shape();
+        sh.absarc(0, 0, rOut, a0, a0 + step - gap, false);
+        sh.absarc(0, 0, rIn, a0 + step - gap, a0, true);
+        const geo = new THREE.ExtrudeGeometry(sh, { depth: pin.height, bevelEnabled: true, bevelThickness: 0.06, bevelSize: 0.06, bevelSegments: 2, curveSegments: 12 });
+        geo.rotateX(Math.PI / 2); // the shape's y becomes the world's z; it extrudes downward
+        geo.translate(0, pin.height, 0);
+        pin.head.geometry.dispose();
+        pin.head.geometry = geo;
+        pin.g.position.set(site.centre.x, 0, site.centre.z);
+      }
+      const hot = this.hoverPin === id;
+      pin.g.position.y = hot ? 0.18 : 0;
       if (pin.leaving >= 0) {
         const k = clamp((this.now - pin.leaving) / 0.5, 0, 1);
-        pin.g.position.y += k * 3;
-        pin.g.scale.setScalar(Math.max(0.001, 1 - k));
+        pin.g.scale.set(1, Math.max(0.001, 1 - k), 1);
         if (k >= 1) {
           this.scene.remove(pin.g);
-          pin.g.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
+          pin.head.geometry.dispose();
           this.pins.delete(id);
         }
       } else if (pin.born > -50) {
         const k = clamp((this.now - pin.born) / 0.7, 0, 1);
-        pin.g.position.y += (1 - easeOut(k)) * 6;
-        pin.g.scale.setScalar(Math.max(0.001, overshoot(k)));
+        pin.g.scale.set(1, Math.max(0.001, overshoot(k)), 1);
         if (k >= 1) pin.born = -100;
-      }
+      } else pin.g.scale.set(1, 1, 1);
     }
   }
 
@@ -1996,6 +2138,7 @@ export class World {
       for (const [dx, dz] of [[-r, 0], [r, 0], [0, -r * 0.8], [0, r]]) pts.push(new THREE.Vector3(s.centre.x + dx, 0, s.centre.z + dz));
       pts.push(s.labelAt.clone().setY(s.labelAt.y + 1.2));
     }
+    pts.push(...this.zoneLabels);
     const target = new THREE.Vector3((minX + maxX) / 2, 2.2, (minZ + maxZ) / 2 + 0.5);
     const cam = this.camera.clone();
     cam.clearViewOffset();
@@ -2101,7 +2244,19 @@ export class World {
       if (this.down && Math.hypot(ev.clientX - this.down.x, ev.clientY - this.down.y) > 5) this.takeOver();
       return;
     }
-    this.setHover(this.pick(ev));
+    const id = this.pick(ev); // also aims the ray
+    this.setHover(id);
+    const hit = id ? undefined : this.ray.intersectObjects([...this.pins.values()].filter((p) => p.leaving < 0 && p.g.visible).map((p) => p.head), false)[0];
+    const caseId = hit ? (hit.object.userData.caseId as number) : null;
+    this.hoverPin = caseId;
+    const pin = caseId != null ? this.pins.get(caseId) : undefined;
+    this.tip.classList.toggle("on", !!pin);
+    if (pin) {
+      const r = this.renderer.domElement.getBoundingClientRect();
+      this.tip.textContent = `${FAMILY_NAME[pin.family] ?? "Case"} · ${pin.title || "an open case"}`;
+      this.tip.style.transform = `translate3d(${(ev.clientX - r.left + 14).toFixed(0)}px, ${(ev.clientY - r.top + 12).toFixed(0)}px, 0)`;
+      this.renderer.domElement.style.cursor = "pointer";
+    }
   };
   private onDown = (ev: PointerEvent) => {
     this.down = { x: ev.clientX, y: ev.clientY };
@@ -2132,7 +2287,11 @@ export class World {
       this.hooks.onSelect(id);
     } else this.hooks.onSelect(null);
   };
-  private onLeave = () => this.setHover(null);
+  private onLeave = () => {
+    this.setHover(null);
+    this.hoverPin = null;
+    this.tip.classList.remove("on");
+  };
 
   /* ---------- the loop ---------- */
 
@@ -2170,7 +2329,7 @@ export class World {
       });
     }
 
-    this.tickPins(t);
+    this.tickPins();
     for (const s of this.sites.values()) {
       s.tick?.(this.now);
       if (s.leaving >= 0) {
@@ -2284,5 +2443,6 @@ export class World {
     this.renderer.dispose();
     dom.remove();
     this.layer.remove();
+    this.host.querySelectorAll(".case-tip, .case-legend").forEach((e) => e.remove());
   }
 }

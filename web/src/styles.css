@@ -2993,3 +2993,151 @@ a.chipbtn {
 .tag.agent.juror:not(.hover):not(.selected) .tag-stack > :not(.stamps):not(.bubble) {
   display: none;
 }
+
+/* ---------- open cases round each company ---------- */
+
+.case-tip {
+  position: absolute;
+  left: 0;
+  top: 0;
+  max-width: 320px;
+  padding: 6px 10px;
+  background: var(--ink);
+  color: #fff;
+  border-radius: 6px;
+  font: 600 12px/1.3 var(--cond);
+  letter-spacing: 0.02em;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.12s;
+  z-index: 9000;
+}
+
+.case-tip.on {
+  opacity: 1;
+}
+
+.case-legend {
+  position: absolute;
+  right: 16px;
+  top: 52px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  max-width: 340px;
+  padding: 12px 14px;
+  background: rgba(255, 255, 255, 0.86);
+  border-radius: 10px;
+  box-shadow: 0 6px 20px -10px rgba(28, 27, 24, 0.3);
+  font: 600 12px/1.2 var(--cond);
+  color: var(--ink);
+  pointer-events: none;
+  z-index: 5;
+}
+
+.case-legend b {
+  flex-basis: 100%;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  font-size: 11px;
+}
+
+.case-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.case-legend i {
+  width: 14px;
+  height: 7px;
+  border-radius: 2px;
+}
+
+.case-legend em {
+  flex-basis: 100%;
+  font-style: normal;
+  font-weight: 500;
+  color: var(--ink-2);
+  font-size: 11.5px;
+}
+
+/* ---------- the opening curtain ---------- */
+
+.opening {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 22px;
+  background: #f4f3ef;
+  transition: opacity 0.7s ease;
+}
+
+.opening.lifting {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* one of our bots, dark like the overseer, looking about while it waits */
+.opening-bot {
+  position: relative;
+  width: 92px;
+  height: 92px;
+  border-radius: 50%;
+  background: #0b0b0c;
+  animation: opening-bob 1.6s ease-in-out infinite;
+}
+
+.opening-bot i {
+  position: absolute;
+  top: 30px;
+  width: 10px;
+  height: 24px;
+  border-radius: 6px;
+  background: #f6f4ee;
+  animation: opening-look 3.2s ease-in-out infinite, opening-blink 3.2s infinite;
+}
+
+.opening-bot i:first-child {
+  left: 30px;
+}
+
+.opening-bot i:last-child {
+  left: 52px;
+}
+
+.opening-line {
+  margin: 0;
+  font: 700 14px/1 var(--cond);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+}
+
+@keyframes opening-bob {
+  50% { transform: translateY(-8px); }
+}
+
+@keyframes opening-look {
+  0%, 20% { translate: 0 0; }
+  35%, 55% { translate: 8px 0; }
+  70%, 90% { translate: -8px 0; }
+  100% { translate: 0 0; }
+}
+
+@keyframes opening-blink {
+  0%, 46%, 50%, 100% { scale: 1 1; }
+  48% { scale: 1 0.1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .opening-bot,
+  .opening-bot i {
+    animation: none;
+  }
+}

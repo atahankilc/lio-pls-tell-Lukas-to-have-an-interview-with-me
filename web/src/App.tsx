@@ -99,6 +99,7 @@ export function App() {
       {snap.ready && panel?.kind !== "story" && <Narrator state={snap.state} onOpen={openTarget} log={log} onLog={() => setLog((v) => !v)} />}
       <Controls snap={snap} auto={auto} panel={panel} onPanel={setPanel} onRecenter={() => world.current?.recenter()} waiting={needsYou?.total ?? 0} />
       <Quiet snap={snap} />
+      <Opening ready={snap.ready} lost={snap.link === "lost"} />
       {panel?.kind === "agent" && <Inspector key={panel.id} id={panel.id} state={snap.state} live={live} onClose={close} onOpen={setPanel} />}
       {panel?.kind === "mail" && <MailPanel state={snap.state} live={live} view={panel} onOpen={setPanel} onClose={close} />}
       {panel?.kind === "now" && <NowPanel state={snap.state} onOpen={setPanel} onClose={close} />}
@@ -351,6 +352,32 @@ function Controls({ snap, auto, panel, onPanel, onRecenter, waiting }: { snap: S
           </button>
         </div>
       )}
+    </div>
+  );
+}
+
+/* The first moments: the history is folded, then the jury, the files read and the people arrive one by
+   one. A curtain hides that, and lifts once the world has settled. */
+function Opening({ ready, lost }: { ready: boolean; lost: boolean }) {
+  const [phase, setPhase] = useState<"on" | "lifting" | "gone">("on");
+  useEffect(() => {
+    if (!ready || phase !== "on") return;
+    const t1 = window.setTimeout(() => setPhase("lifting"), 1600);
+    return () => window.clearTimeout(t1);
+  }, [ready, phase]);
+  useEffect(() => {
+    if (phase !== "lifting") return;
+    const t2 = window.setTimeout(() => setPhase("gone"), 700);
+    return () => window.clearTimeout(t2);
+  }, [phase]);
+  if (phase === "gone") return null;
+  return (
+    <div className={`opening${phase === "lifting" ? " lifting" : ""}`} role="status" aria-live="polite">
+      <div className="opening-bot" aria-hidden="true">
+        <i />
+        <i />
+      </div>
+      <p className="opening-line">{lost ? "Waiting for the backend…" : ready ? "Everyone to their desks" : "Opening the company"}</p>
     </div>
   );
 }
