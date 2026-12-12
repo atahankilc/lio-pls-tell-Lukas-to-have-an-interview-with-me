@@ -3,7 +3,9 @@
 Each case is followed through the steps that move it toward a resolution: detected, owned, first
 question sent, decision requested, decided, resolved. For each step: how many cases reached it and the
 median time from the previous one. Money resolved is the value of cases closed with a real resolution,
-per currency. The daily snapshot goes to `outcome_snapshots` and to Langfuse as scores on one `outcomes`
+per currency. Resolved cases are split by who ended them (D-039): "supplier" (closed on the supplier's own mail,
+file or a data row), "enforced" (our position, carried out after the decider chose it, without the supplier's
+agreement) and "decision" (the decider's choice alone, e.g. accept or waive). The daily snapshot goes to `outcome_snapshots` and to Langfuse as scores on one `outcomes`
 trace per customer and day.
 """
 import logging
@@ -18,8 +20,15 @@ from app.evals.models import OutcomeSnapshot
 
 NOT_REAL = ("invalid", "duplicate")
 # Bump when a step's definition changes: outcome_share_* scores carry it, so views never pool definitions (D-033).
-FUNNEL_VERSION = 1
+FUNNEL_VERSION = 2  # 2: resolved_by split (D-039)
 STEPS = ("detected", "owned", "first_question", "decision_requested", "decided", "resolved")
+
+
+def resolved_by(c: Case) -> str:
+    proof = c.closing_proof or {}
+    if proof.get("kind") == "decision_and_notice":
+        return "enforced"
+    return "supplier" if proof.get("evidence") else "decision"
 
 
 def _hours(a, b) -> float | None:
@@ -51,6 +60,8 @@ def funnel(customer_id: str) -> dict:
     reached = {k: 0 for k in STEPS}
     gaps: dict[str, list[float]] = {k: [] for k in STEPS[1:]}
     money: dict[str, float] = {}
+    by: dict[str, int] = {"supplier": 0, "enforced": 0, "decision": 0}
+    money_by: dict[str, dict[str, float]] = {k: {} for k in by}
     for c in cases:
         at = {"detected": c.created_at, "owned": c.created_at if c.owner_agent_id else None,
               "first_question": first_out.get(c.id), "decision_requested": first_req.get(c.id),
@@ -65,12 +76,16 @@ def funnel(customer_id: str) -> dict:
                     if h is not None:
                         gaps[k].append(h)
                 prev = at[k]
-        if at["resolved"] is not None and c.value_amount:
-            cur = c.value_currency or "?"
-            money[cur] = round(money.get(cur, 0.0) + float(c.value_amount), 2)
+        if at["resolved"] is not None:
+            who = resolved_by(c)
+            by[who] += 1
+            if c.value_amount:
+                cur = c.value_currency or "?"
+                money[cur] = round(money.get(cur, 0.0) + float(c.value_amount), 2)
+                money_by[who][cur] = round(money_by[who].get(cur, 0.0) + float(c.value_amount), 2)
     return {"customer_id": customer_id, "cases": len(cases), "reached": reached,
             "median_hours_from_previous_step": {k: (median(v) if v else None) for k, v in gaps.items()},
-            "money_resolved": money,
+            "money_resolved": money, "resolved_by": by, "money_resolved_by": money_by,
             "dropped": sum(1 for c in cases if c.stage == "closed" and c.resolution in NOT_REAL),
             "open": sum(1 for c in cases if c.stage != "closed")}
 
@@ -94,6 +109,10 @@ def snapshot(customer_id: str, day: str | None = None) -> dict:
         n = max(data["cases"], 1)
         for k in STEPS[1:]:
             tracing.score(tid, f"outcome_share_{k}", round(data["reached"][k] / n, 3), f"{data['reached'][k]} of {n} cases",
+                          metadata={"evaluator": "outcome_funnel", "evaluator_version": FUNNEL_VERSION,
+                                    "customer_id": customer_id, "day": day, "cases": data["cases"]})
+        for who, count in data["resolved_by"].items():
+            tracing.score(tid, f"outcome_resolved_by_{who}", round(count / n, 3), f"{count} of {n} cases",
                           metadata={"evaluator": "outcome_funnel", "evaluator_version": FUNNEL_VERSION,
                                     "customer_id": customer_id, "day": day, "cases": data["cases"]})
         tracing.flush()

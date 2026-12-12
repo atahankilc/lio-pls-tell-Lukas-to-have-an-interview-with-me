@@ -138,6 +138,18 @@ def _file_exists(customer_id: str, rel: str) -> bool:
     return p.exists() and (root.resolve() in p.parents)
 
 
+def _notice_after(case: Case, since) -> int | None:
+    """Our latest mail to a supplier on a thread of this case, sent after `since` (D-039)."""
+    from app.mail.models import MailMessage, MailThread
+    with session() as s:
+        q = (select(MailMessage.id).join(MailThread, MailThread.id == MailMessage.thread_id)
+             .where(MailThread.case_id == case.id, MailThread.kind == "supplier", MailMessage.direction == "out")
+             .order_by(MailMessage.id.desc()))
+        if since is not None:
+            q = q.where(MailMessage.at >= since)
+        return s.scalar(q.limit(1))
+
+
 def _mail_on_case(case: Case, email_id: int) -> bool:
     from app.mail.models import MailMessage, MailThread
     with session() as s:
@@ -188,6 +200,16 @@ def check_proof(case: Case, resolution: str, proof: dict) -> dict:
             ok_items.append(e)
         else:
             bad.append(f"{kind}:{ref}")
+    if need == "decision_and_notice":
+        if decision is None:
+            raise ToolError(f"{resolution!r} enforces our position and needs the decider's recorded choice first. Send "
+                            "request_decision and record the reply with record_decision.")
+        notice = _notice_after(case, decision.decided_at)
+        if notice is None:
+            raise ToolError(f"{resolution!r} needs our notice to the supplier, sent after the decision on a thread of "
+                            "this case (intent 'commitment'): what we do, the amount, the clause. Send it, then close.")
+        return {"kind": need, "decision_id": decision.id, "option": decision.chosen, "notice_email_id": notice,
+                "evidence": ok_items}
     if need == "decision" and decision is None:
         raise ToolError(f"{resolution!r} closes by a recorded decision; this case has none. Send request_decision "
                         "and record the reply with record_decision first.")

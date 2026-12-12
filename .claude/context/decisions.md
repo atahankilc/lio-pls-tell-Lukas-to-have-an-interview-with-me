@@ -359,3 +359,15 @@ request is checked alone, then waits up to `DECISION_BATCH_MINUTES` (30) for oth
 and goes out as one mail: numbered items, each with its own options, answered as "1 A, 2 B". A request
 due within `DECISION_URGENT_HOURS` (4) or a full list (5) goes at once. Every owner with an item is woken
 by the reply and records only its own item. Off when real sends need the founder's approval.
+
+## D-039: Closable questions, and outcomes we enforce (Sat 12 Dec; user)
+Why nothing resolved: simulated suppliers answer within minutes but only when written to (1 of 78
+inbound unprompted, none with attachments) and defer open-ended asks ("checking the archive, will
+revert 16 Dec"); agents asked for archives and reviews; case types had no outcome we can carry out
+alone; 7 of 135 turns in a day tried to close. Changes: the charter asks the supplier one question that
+can be answered now (yes, no, a number, a date) and that would close the case, writes on the promised
+date because counterparts do not come back alone, and carries out a decider's "hold our position" with a
+notice and a close. Case types v3 add `contract_price_enforced` and `charged_back` with proof
+`decision_and_notice` (recorded decision plus our supplier mail after it). The funnel counts resolved
+by supplier, enforced and decision separately (funnel version 2), so enforcement does not pass as
+supplier agreement. Measured on the live funnel; no offline experiment exists for the charter yet.

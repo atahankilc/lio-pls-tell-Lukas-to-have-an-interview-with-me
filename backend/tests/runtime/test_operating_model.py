@@ -121,6 +121,32 @@ async def test_close_needs_a_resolution_of_the_type_and_real_proof(world):
     assert case(other).status == "dropped"
 
 
+async def test_enforced_resolution_needs_the_decision_and_our_notice(world):
+    from app.evals import funnel
+    from app.runtime import decisions
+    agent, _ = world
+    cid = await open_case(agent)
+    with pytest.raises(ToolError, match="recorded choice"):
+        await call("close_case", ctx(agent), case_id=cid, resolution="contract_price_enforced", summary="s")
+    await call("request_decision", ctx(agent), case_id=cid, due_at=in_hours(24), **DECISION)
+    with session() as s:
+        aid = s.scalars(select(Approval)).one().id
+    decisions.decide_by_human(aid, "A", "hold the contract price")
+    with pytest.raises(ToolError, match="notice to the supplier"):
+        await call("close_case", ctx(agent), case_id=cid, resolution="contract_price_enforced", summary="s")
+    age_outbound()
+    await call("send_email", ctx(agent), to=SUPPLIER, subject="Order 7 price", intent="commitment", case_id=cid,
+               body="As agreed in the contract, order 7 is paid at 4.20, not 4.65.", to_name="Sam Supplier",
+               party_kind="supplier", party_key="S-1")
+    await call("close_case", ctx(agent), case_id=cid, resolution="contract_price_enforced",
+               summary="Contract price enforced; the supplier was told.")
+    c = case(cid)
+    assert c.closing_proof["kind"] == "decision_and_notice" and c.closing_proof["notice_email_id"]
+    f = funnel.funnel("testco")
+    assert f["reached"]["resolved"] == 1 and f["resolved_by"] == {"supplier": 0, "enforced": 1, "decision": 0}
+    assert f["money_resolved_by"]["enforced"] == {"EUR": 450.0}
+
+
 # ---------- decision requests ----------
 
 async def test_decision_request_goes_out_in_the_format_and_closes_by_mail(world):

@@ -1,6 +1,6 @@
 {
-  "version": 2,
-  "note": "Portable case types (foundations §3.3). No customer, supplier, person or part names. Every type also accepts the generic resolutions 'invalid' and 'duplicate'.",
+  "version": 3,
+  "note": "Portable case types (foundations §3.3). No customer, supplier, person or part names. Every type also accepts the generic resolutions 'invalid' and 'duplicate'. Proof 'decision_and_notice' (D-039): our position, enforced without the supplier's agreement; it needs the decider's recorded choice and our notice to the supplier sent after it.",
   "types": [
     {
       "key": "contract_renewal",
@@ -24,7 +24,8 @@
         {"code": "corrected", "label": "Supplier corrected the price or issued a credit", "proof": "evidence"},
         {"code": "accepted_and_amended", "label": "Price accepted and contract amended", "proof": "decision"},
         {"code": "accepted_once", "label": "Accepted for this order only", "proof": "decision"},
-        {"code": "partial", "label": "Partly corrected", "proof": "either"}
+        {"code": "partial", "label": "Partly corrected", "proof": "either"},
+        {"code": "contract_price_enforced", "label": "Contract price enforced: supplier told the order is paid at the contract price", "proof": "decision_and_notice"}
       ],
       "decider_roles": ["category_lead", "head_of_procurement"],
       "closing_evidence": "The supplier's corrected confirmation or credit note, or a recorded decision; later orders checked on the next sync.",
@@ -77,7 +78,8 @@
       "resolutions": [
         {"code": "backordered", "label": "Remainder ships on a confirmed date", "proof": "evidence"},
         {"code": "credited", "label": "Credit for the missing quantity", "proof": "evidence"},
-        {"code": "accepted_short", "label": "Short quantity accepted", "proof": "decision"}
+        {"code": "accepted_short", "label": "Short quantity accepted", "proof": "decision"},
+        {"code": "charged_back", "label": "Missing quantity charged back: supplier told it is deducted or debited", "proof": "decision_and_notice"}
       ],
       "decider_roles": ["buyer"],
       "closing_evidence": "A supplier ship date for the remainder or a credit, and the order matches reality.",

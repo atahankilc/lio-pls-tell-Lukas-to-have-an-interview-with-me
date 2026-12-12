@@ -524,6 +524,13 @@ avoided); replies received before the asked deadline; decision requests answered
 snapshot goes to `outcome_snapshots` and to Langfuse as scores on one `outcomes` trace per
 customer and day, so trends survive restarts.
 
+Resolved is split by who ended the case (D-039, funnel version 2): `supplier` (closed on the
+supplier's mail, a file or a data row), `enforced` (proof `decision_and_notice`: the decider chose
+to hold our position and our notice to the supplier went out after it, without the supplier's
+agreement) and `decision` (the decider's choice alone: accept, waive, do nothing). The funnel
+returns `resolved_by` and `money_resolved_by`; Langfuse gets `outcome_resolved_by_<who>` scores
+beside `outcome_share_<step>`, with the same metadata.
+
 ### Per role
 
 | Role | Measured on (the metrics step 5 may cite) |
