@@ -64,9 +64,10 @@ Schäfer, on site Sat about 10:00 to 12:00), or **docs**.
 | Q-050 | **Superseded by D-029 (Resend).** The mail provider (AgentMail) caps a new account at 10 distinct recipients in its first 24 hours, 25 in its first week; the cap rises to 25 at 19:28 UTC on 12 Dec. Suppliers not yet written to cannot be reached until then. Wait, ask the provider for a raise, or add a second sending account? | user |
 | Q-053 | Turn decision requests back to the in-app channel (`DECISION_CHANNEL=app`, D-054) later? The user kept mail "for now". | user |
 | Q-054 | Scorecard baselines (D-049): minutes an Acme buyer spends on one supplier problem today, and the line-stop cost or chargeback rate in Acme's customer contracts. Without them "vs baseline" and "disruption avoided" stay empty. One mail to Acme, held on the user's word ("maili şimdilik atma"). | MV, FB; user to release the mail |
-| Q-055 | Who decides a matter while both the Plant Manager (out of office to 21 Dec) and the CPO are absent? Case #7 / request #14 is stuck since 07:49. The org chart and PP-07 deputies may answer it. | data (org chart), MV |
 
 ## Answered
+
+- **Q-055** answered from the documents (Sat 12 Dec, 19:20): PP-07 v3.2 §3 names Raj Patel as deputy of the Hamburg plant manager (for dock-slot release only); a stock-posting correction has no named approver in PP-07, so §6 applies and the Head of Procurement approves (she did, request #118). There is no Receiving lead in the contacts. Passed to case #7's owner as a hint on the user's word. Still open: whether Acme treats §6 that way (MV).
 
 - **Q-052** answered by D-057 (user, Sat 12 Dec): grants release waiting drafts at once and cover decisions too.
 
