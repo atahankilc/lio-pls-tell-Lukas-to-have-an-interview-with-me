@@ -47,6 +47,12 @@ def startup() -> None:
             asyncio.get_running_loop().create_task(decisions.batch_loop())
         except RuntimeError:
             pass
+        from app.runtime import learning
+        if learning.AUTO:
+            try:
+                asyncio.get_running_loop().create_task(learning.loop())  # D-064
+            except RuntimeError:
+                pass
 
 
 shutdown = scheduler.shutdown

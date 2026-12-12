@@ -663,3 +663,20 @@ Same commit, approved by the user via "Uygulamada kalan işler": a supplier's an
 case card; a refusal or dispute goes to the decider at once (escalate / accept / rights_reserved) instead of after
 two follow-ups. For the world view: `decision.batch_sent` (approval_ids, thread or held draft) and
 GET /api/approvals now gives `queued_at` and `thread_id`.
+
+## D-064: The company learns from people's words in any mail and from its own experience
+
+User, Sat 12 Dec ~21:35: "maren specific bir kural olsun istemiyorum. Uygulama öğrenmeli hem insan inputundan hem de
+zamanla öğrendiği bilgilerden." Found: standing instructions were read only from replies to decision requests (86
+mails, 24 rules); some 67 other mails from the customer's people were never read, so a "not another email trail, X
+owns that" in an ordinary thread was lost. And agents recorded single events about suppliers, never the pattern.
+- People's words (`delegation.learn_from_mail`, standing-v5): every non-automatic mail from a person at the customer
+  is read once for instructions, including how they want to hear from us; quote-checked, `guidance` about the person,
+  merged as before.
+- Experience (`runtime/learning.py`, experience-v1): hourly, for each supplier or customer person with at least 3
+  mails and 2 new ones since the last digest, a small model reads their latest mails, the median time they take to
+  answer us and how cases with them ended, and writes up to 5 working patterns, each backed by their own words
+  (code-checked). `behaviour` claims (agent_inference); a new digest supersedes the old. They reach agents through
+  the case briefing (supplier and the person written to) and who_decides.
+- Progress lives in the event log (`learning.read`, `learning.digested`); Langfuse generations
+  `standing-instructions` and `experience-digest`. Nothing names a customer, person or supplier.

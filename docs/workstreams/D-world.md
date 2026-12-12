@@ -122,8 +122,7 @@ Everything below is committed (last web change in 45ac8a5). `npm run build` (tsc
 | `ui/Inspector.tsx` | Agent inspector: config versions, performance, changes, turns, memories, chat. |
 | `ui/Narrator.tsx`, `ui/narrate.ts` | Bottom line: one sentence per event with weight 1–5 (`narrate`), `standing()` for quiet periods; Log toggle shows the raw feed. |
 | `ui/StoryView.tsx`, `ui/caseStory.ts` | "Follow this case": `/api/runtime/cases/{id}/timeline` grouped into beats (`beatsOf`), card + strip (prev/play/next, keys ← → space), world dims and draws the case graph. Deep link `/?story=<case id>`. |
-| `customer/CustomerPage.tsx`, `customer.css` | `/customer/<id>`: plain page for the customer's procurement head (stake per currency, decisions waiting, findings with evidence and mail, objectives, coverage). Read-only. Not a priority; do not extend unless asked. |
-| `App.tsx`, `main.tsx` | Layout, controls (Live/Pause with confirm, Now, Cases, Mail, Replay, Customer view), routing between world and customer page. |
+| `App.tsx`, `main.tsx` | Layout and controls (Live/Pause with confirm, Now, Cases, Mail, Replay). The customer page was removed (d22a9cf). |
 
 Endpoints used: `/api/world`, `/api/events`, `/api/events/stream`, `/api/agents[/id[/messages|/chat]]`, `/api/cases`, `/api/approvals?status=pending`, `/api/runtime/{status,pause,resume,objectives,turns,cases/{id}/timeline,approvals/{id}/decide}`, `/api/mail/{threads,threads/{id},drafts,drafts/{id}/decide}`, `/api/management/{performance,changes}`, `/api/workspace/{cid}/{files,coverage}`.
 Events handled in the reducer/scene: agent.* (hired, fired, moved, status), case.* , approval.*, email.* (sent, received, draft_created), objective.updated, place.discovered (latest name wins), workspace.synced, document.read (`first`), table.loaded (`reloaded`), memory.added, message.sent, eval.scored (ignored in feed).
@@ -136,7 +135,7 @@ Events handled in the reducer/scene: agent.* (hired, fired, moved, status), case
 
 ### Verified in a browser vs not
 
-- Verified on live data: world renders without console errors; follow mode (case with 182 steps → 61 beats, play, exit restores); director camera (a played reply → camera to the supplier, back after ~6 s); data room and supplier stacks from coverage; customer page incl. "See how we found this" link.
+- Verified on live data: world renders without console errors; follow mode (case with 182 steps → 61 beats, play, exit restores); director camera (a played reply → camera to the supplier, back after ~6 s); data room and supplier stacks from coverage. (The customer page checked then was removed in d22a9cf.)
 - Not verified visually: Replay growth from an empty company end to end (code path builds on events only; the Chrome extension dropped during that test); camera behaviour in fast replay; mock backend after the latest changes; small screens (< 1280 px) for the world.
 
 ### Known bugs and rough edges
@@ -159,4 +158,4 @@ Events handled in the reducer/scene: agent.* (hired, fired, moved, status), case
 1. Verify Replay from zero end to end on live data, tune speeds and camera holds for the video.
 2. A recording mode (hide controls, fixed 1080p framing) for the pitch video.
 3. Tidy overlapping bubbles at busy places (queue per site, like agents).
-4. Split the bundle (dynamic import of the customer page and story view) if load time matters.
+4. Split the bundle (dynamic import of the story view) if load time matters.

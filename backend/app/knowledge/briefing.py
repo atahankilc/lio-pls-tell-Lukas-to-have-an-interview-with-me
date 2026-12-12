@@ -96,6 +96,8 @@ def _case_keys(case_ids: list[int]) -> tuple[set[str], set[str]]:
         for th in s.scalars(select(MailThread).where(MailThread.case_id.in_(case_ids))):
             if th.party_key:
                 keys.add(th.party_key.strip().lower())
+            if th.counterpart_address:  # what we learned about the person we write to (D-064)
+                keys.add(th.counterpart_address.strip().lower())
     return keys, paths
 
 

@@ -19,6 +19,7 @@ os.environ.setdefault("MAIL_HOLD_BY_POLICY", "0")
 os.environ.setdefault("DECISION_CHANNEL", "mail")
 os.environ.setdefault("LESSONS_AUTO", "0")
 os.environ.setdefault("DELEGATION_AUTO", "0")
+os.environ.setdefault("LEARNING_AUTO", "0")
 # Tests never send traces to the real Langfuse project (the live evaluators would score them).
 os.environ["LANGFUSE_PUBLIC_KEY"] = ""
 os.environ["LANGFUSE_SECRET_KEY"] = ""

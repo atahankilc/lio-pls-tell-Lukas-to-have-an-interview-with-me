@@ -29,7 +29,7 @@ log = logging.getLogger("runtime.delegation")
 
 AUTO = os.environ.get("DELEGATION_AUTO", "1") != "0"  # tests turn the model call off
 MODEL = os.environ.get("DELEGATION_MODEL", "junior")
-VERSION = "standing-v4"
+VERSION = "standing-v5"
 
 HOW_WE_WORK = """How our team works, so you can read their words right: we write to suppliers and to the customer's
 people from our own procurement inbox, never in a customer employee's name. A mail that commits the customer waits
@@ -42,18 +42,21 @@ as a rule that stops us from writing to a supplier or that sends our mail throug
 <person> ..."). An instruction limits what
 we may agree to, accept, spend or claim; it does not forbid asking, checking or chasing."""
 
-SYSTEM = """You read one reply a manager at our customer wrote to a decision request from their procurement team.
+SYSTEM = """You read one mail a person at our customer wrote to their procurement team (us): a reply to a decision
+request, or any other mail.
 
 Find the standing instructions in it: what they say about how requests like this should be handled from now on,
 beyond this one case. For example what may be done without asking them (because it commits nothing), what must come
-back to them, what they want to see before they decide, or who owns a kind of question.
+back to them, what they want to see before they decide, who owns a kind of question, or how and when they want to
+hear from us (which mails they do not want, whom to ask instead, what they will not act on).
 
 Rules:
 - Only what they wrote. Each instruction needs a quote: their exact words, copied from the reply.
 - General: say it so it applies to other cases ("No-cost requests to a supplier for earlier or split delivery may be
   pursued without asking; any spend or date acceptance comes back to them."). No order, part or case numbers.
 - Leave out the choice itself (A, B, "go ahead") and anything that only concerns this case.
-- Leave out mood, jokes and remarks about their day.
+- Leave out mood, jokes and remarks about their day. But a complaint about how we work with them is an instruction
+  when it says what to do instead ("not another email trail", "X owns that"): keep it as the instruction.
 - If the reply has no standing instruction, return an empty list.
 - If one of the instructions already known about this person says the same, leave it out.
 
@@ -80,10 +83,7 @@ def known(customer_id: str, address: str) -> list:
 
 async def learn_from_reply(approval_id: int) -> list[dict]:
     """Read the decider's reply to a recorded request and store its standing instructions. Returns what was stored."""
-    from app.knowledge import store
-    from app.knowledge.ingest import norm, quote_ok
     from app.mail.models import MailMessage
-    from app.runtime import llm
     with session() as s:
         a = s.get(Approval, approval_id)
         m = s.get(MailMessage, a.decision_email_id) if a is not None and a.decision_email_id else None
@@ -91,15 +91,36 @@ async def learn_from_reply(approval_id: int) -> list[dict]:
             return []
         customer_id, address, who = a.customer_id, m.from_address, a.decider_name or a.approver
         text, email_id, topic = m.text or "", m.id, a.topic or ""
+    return await _learn(customer_id, address, who, text, email_id, f"Decision request topic: {topic}")
+
+
+async def learn_from_mail(email_id: int) -> list[dict]:
+    """Any mail a person at the customer wrote to us, not only a decision reply (D-064): what they say about how to
+    work with them counts wherever they say it."""
+    from app.mail.models import MailMessage, MailThread
+    with session() as s:
+        m = s.get(MailMessage, email_id)
+        t = s.get(MailThread, m.thread_id) if m is not None else None
+        if m is None or t is None or m.direction != "in" or m.auto_reply or t.kind != "customer" or not t.customer_id:
+            return []
+        customer_id, address, who = t.customer_id, m.from_address, t.counterpart_name or m.from_address
+        text, subject = m.text or "", t.subject or ""
+    return await _learn(customer_id, address, who, text, email_id, f"Thread subject: {subject}")
+
+
+async def _learn(customer_id: str, address: str, who: str, text: str, email_id: int, context: str) -> list[dict]:
+    from app.knowledge import store
+    from app.knowledge.ingest import norm, quote_ok
+    from app.runtime import llm
     if not text.strip():
         return []
     have = known(customer_id, address)
-    user = (f"Decision request topic: {topic}\n\nTheir reply (email #{email_id}):\n{text[:6000]}\n\n"
+    user = (f"{context}\n\nTheir mail (email #{email_id}):\n{text[:6000]}\n\n"
             "Instructions already known about this person:\n"
             + ("\n".join(f"- {c.statement}" for c in have) or "(none)"))
     r = await llm.call(model=MODEL, system=SYSTEM, messages=[{"role": "user", "content": user}],
                        name="standing-instructions", json_schema=SCHEMA, max_tokens=1500,
-                       metadata={"version": VERSION, "approval_id": approval_id, "email_id": email_id})
+                       metadata={"version": VERSION, "email_id": email_id})
     out = json.loads(r.text).get("instructions") or []
     tnorm = norm(text)
     stored = []
@@ -167,6 +188,12 @@ def describe(customer_id: str, address: str) -> str:
              f"{ld['median_answer_minutes'] if ld['median_answer_minutes'] is not None else '-'} min."]
     for r in ld["redirected"]:
         lines.append(f"  They redirected a request before: \"{r}\"")
+    from app.knowledge import store
+    seen = [c for c in store.active_claims(customer_id, "person", person_key(address))
+            if c.kind == "behaviour" and (c.recorded_by or "").startswith("experience:")]
+    if seen:
+        lines.append("  How they have dealt with us so far (learned from their mails, D-064):")
+        lines += [f"  - {c.statement} [claim #{c.id}]" for c in seen[:5]]
     rules = known(customer_id, address)
     if rules:
         lines.append("  What they told us about being asked (act within it; ask them only for what it leaves to them):")

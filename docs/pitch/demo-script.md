@@ -75,11 +75,11 @@ them on measured results.**
 ## What to film or capture (Saturday afternoon)
 
 - Screen captures at 1440p of: replay of the growth, one case story, the reply arriving,
-  the inspector, Langfuse trace and experiment comparison, the customer page.
+  the inspector, Langfuse trace and experiment comparison.
 - Voice-over recorded separately; music bed.
 - Do not show: email addresses, raw data rows; blur the email field in mail views.
 
 ## Open for the user
 
 - Which case to feature; who records the voice; film style (pure screen with motion
-  graphics, or a short skit of a buyer opening the customer page).
+  graphics, or a short skit of a buyer opening the world view).
