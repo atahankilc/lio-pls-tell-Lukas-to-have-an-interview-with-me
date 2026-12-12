@@ -366,6 +366,7 @@ function CaseDetail({ caseId, state, onAgent }: { caseId: number; state: WorldSt
   const jump = (id: string) => {
     setShown("all");
     setOpenNode(id);
+    if (mode === "chart") setSide("step");
     requestAnimationFrame(() => {
       const el = main.current?.querySelector(mode === "chart" ? `[data-card="${id}"]` : `[data-node="${id}"]`);
       el?.scrollIntoView({ block: "center", inline: "center", behavior: "smooth" });
@@ -388,9 +389,27 @@ function CaseDetail({ caseId, state, onAgent }: { caseId: number; state: WorldSt
   const closed = c ? closedStatus(c.status) : false;
   const live = c ? state.cases[c.id] : undefined;
 
+  // the column on the right: your move first when there is one, the case's summary, or the act picked in the chart
+  const [side, setSide] = useState<"move" | "case" | "step">("case");
+  const sideSet = useRef(false);
+  useEffect(() => {
+    if (!flow || sideSet.current) return;
+    sideSet.current = true;
+    if ((flow.needs_you ?? []).length) setSide("move");
+  }, [flow]);
+  useEffect(() => {
+    if (side === "move" && flow && !needs.length) setSide("case");
+  }, [side, flow, needs.length]);
+  const pick = (id: string | null) => {
+    setOpenNode(id);
+    if (mode === "chart") setSide(id ? "step" : needs.length ? "move" : "case");
+  };
+  const stateWords = c ? (closed ? sentence(words(c.resolution)) || STATUS[c.status] : (live && statusOf(live)) || STATUS[c.status] || sentence(words(c.status))) : "";
+  const tone = live ? toneOf(live) : closed ? "closed" : "working";
+
   return (
-    <div className={`cv-case${needs.length ? " with-move" : ""}`}>
-      <div className="cv-main" ref={main}>
+    <div className="cv-case">
+      <div className={`cv-main${mode === "chart" ? " fill" : ""}`} ref={main}>
         {!flow && <p className="cv-loading">{failed ? "Could not load this case from the backend." : "Loading the case…"}</p>}
         {flow && c && (
           <>
@@ -406,107 +425,22 @@ function CaseDetail({ caseId, state, onAgent }: { caseId: number; state: WorldSt
                 )}
               </p>
               <h2>{c.title}</h2>
-            </header>
-
-            <section className={`cv-now${closed ? " closed" : ""}`} aria-label="Where the case stands">
-              <div className="cv-now-main">
-                <p className="cv-now-label">{closed ? "Outcome" : "Now"}</p>
-                <p className="cv-now-state">
-                  {closed ? sentence(words(c.resolution)) || STATUS[c.status] : (live && statusOf(live)) || STATUS[c.status] || sentence(words(c.status))}
-                  {!closed && live?.waitingSince && <small> for {age(live.waitingSince)}</small>}
-                  {closed && c.closed_at && <small> · {age(c.created_at, c.closed_at)} after it opened</small>}
-                </p>
-                {(closed ? c.summary : c.wait_reason || c.summary) && <p className="cv-now-text">{closed ? c.summary : c.wait_reason || c.summary}</p>}
-                {!closed && c.next_action && (
-                  <p className="cv-now-next">
-                    <b>Next{c.next_action_at ? `, ${when(c.next_action_at)}` : ""}</b> {c.next_action}
-                  </p>
-                )}
-                {!closed && flow.open_items.length > 0 && (
-                  <ul className="cv-open">
-                    {flow.open_items.map((o, i) => {
-                      const n = nodeFor(o);
-                      return (
-                        <li key={i}>
-                          <button onClick={() => n && jump(n.id)} disabled={!n} title={o.text}>
-                            <i className={`oi-${o.kind}`} aria-hidden="true" />
-                            {o.title}
-                            {o.since && <small> · {age(o.since)}</small>}
-                            {o.due && <small className="due"> · due {when(o.due)}</small>}
-                          </button>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )}
-              </div>
-              <dl className="cv-facts">
-                {c.value_amount != null && (
-                  <div className="big">
-                    <dt>At stake</dt>
-                    <dd>{money(c.value_amount, c.value_currency || "")}</dd>
-                  </div>
-                )}
-                {c.deadline_at && (
-                  <div>
-                    <dt>{closed ? "Deadline was" : "Bites"}</dt>
-                    <dd>{day(c.deadline_at)}</dd>
-                  </div>
-                )}
-                <div>
-                  <dt>Opened</dt>
-                  <dd>
-                    {when(c.created_at)}
-                    <small>{age(c.created_at)} ago</small>
-                  </dd>
-                </div>
-                <div>
-                  <dt>Found by</dt>
-                  <dd>{c.found_by.name}</dd>
-                </div>
-              </dl>
-            </section>
-
-            <section className="cv-about" aria-label="What it is about">
-              <dl className="cv-subject">
-                {subjectLines(c.subject, state.places).map(([k, v]) => (
-                  <div key={k}>
-                    <dt>{k}</dt>
-                    <dd>{v}</dd>
-                  </div>
-                ))}
-              </dl>
-              <div className="cv-about-side">
-                {c.evidence.length > 0 && (
-                  <button className="btn" onClick={() => setShowEvidence((v) => !v)} aria-expanded={showEvidence}>
-                    <Icon name="doc" />
-                    {showEvidence ? "Hide the evidence" : `${c.evidence.length} evidence quote${c.evidence.length === 1 ? "" : "s"}`}
+              <p className="cv-strip">
+                <span className={`cv-st t-${tone}`}>
+                  <i aria-hidden="true" />
+                  {stateWords}
+                  {!closed && live?.waitingSince && <small> · {age(live.waitingSince)}</small>}
+                </span>
+                {c.value_amount != null && <b>{money(c.value_amount, c.value_currency || "")}</b>}
+                {c.deadline_at && <span>{closed ? "deadline was" : "bites"} {day(c.deadline_at)}</span>}
+                {!closed && c.next_action_at && <span>next look {when(c.next_action_at)}</span>}
+                {needs.length > 0 && (
+                  <button className="cv-strip-move" onClick={() => setSide("move")}>
+                    Your move · {needs.length}
                   </button>
                 )}
-                {!closed && <CaseTrust caseId={c.id} customerId={c.customer_id} />}
-              </div>
-              {showEvidence && (
-                <ul className="cv-evidence">
-                  {c.evidence.map((e, i) => (
-                    <li key={i}>
-                      <blockquote>{e.quote}</blockquote>
-                      <small>{e.source}</small>
-                    </li>
-                  ))}
-                </ul>
-              )}
-              {flow.objectives.length > 0 && (
-                <p className="cv-objs">
-                  Part of{" "}
-                  {flow.objectives.map((o, i) => (
-                    <span key={o.id}>
-                      {i > 0 && ", "}
-                      <b>{o.title}</b> <small>({words(o.status)})</small>
-                    </span>
-                  ))}
-                </p>
-              )}
-            </section>
+              </p>
+            </header>
 
             <section className={`cv-timeline${mode === "chart" ? " chart" : ""}`} aria-label="What happened">
               <header className="cv-tl-head">
@@ -524,20 +458,19 @@ function CaseDetail({ caseId, state, onAgent }: { caseId: number; state: WorldSt
                     Latest ↓
                   </button>
                 )}
-                {mode === "list" && <div className="cv-tl-filters" role="tablist" aria-label="Show">
-                  {SHOWN.filter(([k]) => k === "all" || counts[k]).map(([k, label]) => (
-                    <button key={k} role="tab" aria-selected={shown === k} className={shown === k ? "on" : ""} onClick={() => setShown(k)}>
-                      {label}
-                      <small>{counts[k] ?? 0}</small>
-                    </button>
-                  ))}
-                </div>}
+                {mode === "list" && (
+                  <div className="cv-tl-filters" role="tablist" aria-label="Show">
+                    {SHOWN.filter(([k]) => k === "all" || counts[k]).map(([k, label]) => (
+                      <button key={k} role="tab" aria-selected={shown === k} className={shown === k ? "on" : ""} onClick={() => setShown(k)}>
+                        {label}
+                        <small>{counts[k] ?? 0}</small>
+                      </button>
+                    ))}
+                  </div>
+                )}
               </header>
               {mode === "chart" ? (
-                <>
-                  <FlowChart flow={flow} customerName={customerName} selected={openNode ?? undefined} onPick={(n) => setOpenNode(openNode === n.id ? null : n.id)} isOpen={!closed} waitingOn={c.waiting_on} />
-                  {picked && <Picked n={picked} onClose={() => setOpenNode(null)} />}
-                </>
+                <FlowChart flow={flow} customerName={customerName} selected={openNode ?? undefined} onPick={(n) => pick(openNode === n.id ? null : n.id)} isOpen={!closed} waitingOn={c.waiting_on} />
               ) : (
                 <Timeline nodes={nodes} openNode={openNode} setOpenNode={setOpenNode} closed={closed} waitingOn={c.waiting_on} />
               )}
@@ -546,13 +479,135 @@ function CaseDetail({ caseId, state, onAgent }: { caseId: number; state: WorldSt
         )}
       </div>
 
-      {needs.length > 0 && flow && (
-        <YourMovePanel
-          items={needs}
-          flowNodes={flow.nodes}
-          onShow={jump}
-          onDone={() => api.caseFlow(caseId).then(setFlow, () => {})} // show the outcome at once, not on the next event
-        />
+      {flow && c && (
+        <aside className="cv-side" aria-label="About the case">
+          <div className="cv-side-tabs" role="tablist">
+            {needs.length > 0 && (
+              <button role="tab" aria-selected={side === "move"} className={`move${side === "move" ? " on" : ""}`} onClick={() => setSide("move")}>
+                <span className="pulse" aria-hidden="true" />
+                Your move
+                <b>{needs.length}</b>
+              </button>
+            )}
+            <button role="tab" aria-selected={side === "case"} className={side === "case" ? "on" : ""} onClick={() => setSide("case")}>
+              The case
+            </button>
+            {picked && (
+              <button role="tab" aria-selected={side === "step"} className={side === "step" ? "on" : ""} onClick={() => setSide("step")}>
+                Picked step
+              </button>
+            )}
+          </div>
+          <div className="cv-side-body">
+            {side === "move" && needs.length > 0 ? (
+              <YourMove
+                items={needs}
+                flowNodes={flow.nodes}
+                onShow={jump}
+                onDone={() => api.caseFlow(caseId).then(setFlow, () => {})} // show the outcome at once, not on the next event
+              />
+            ) : side === "step" && picked ? (
+              <Picked n={picked} onClose={() => pick(null)} />
+            ) : (
+              <section className="cv-sum" aria-label="Where the case stands">
+                <p className="cv-sum-label">{closed ? "Outcome" : "Where it stands"}</p>
+                <p className={`cv-sum-state${closed ? " closed" : ""}`}>
+                  {stateWords}
+                  {!closed && live?.waitingSince && <small> for {age(live.waitingSince)}</small>}
+                  {closed && c.closed_at && <small> · {age(c.created_at, c.closed_at)} after it opened</small>}
+                </p>
+                {(closed ? c.summary : c.wait_reason || c.summary) && <p className="cv-sum-text">{closed ? c.summary : c.wait_reason || c.summary}</p>}
+                {!closed && c.next_action && (
+                  <p className="cv-now-next">
+                    <b>Next{c.next_action_at ? `, ${when(c.next_action_at)}` : ""}</b> {c.next_action}
+                  </p>
+                )}
+                {!closed && flow.open_items.length > 0 && (
+                  <>
+                    <h4 className="cv-sum-h">Still open</h4>
+                    <ul className="cv-open">
+                      {flow.open_items.map((o, i) => {
+                        const n = nodeFor(o);
+                        return (
+                          <li key={i}>
+                            <button onClick={() => n && jump(n.id)} disabled={!n} title={o.text}>
+                              <i className={`oi-${o.kind}`} aria-hidden="true" />
+                              {o.title}
+                              {o.since && <small> · {age(o.since)}</small>}
+                              {o.due && <small className="due"> · due {when(o.due)}</small>}
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </>
+                )}
+
+                <h4 className="cv-sum-h">Facts</h4>
+                <dl className="cv-sum-facts">
+                  {c.value_amount != null && (
+                    <div>
+                      <dt>At stake</dt>
+                      <dd className="big">{money(c.value_amount, c.value_currency || "")}</dd>
+                    </div>
+                  )}
+                  {c.deadline_at && (
+                    <div>
+                      <dt>{closed ? "Deadline was" : "Bites"}</dt>
+                      <dd>{day(c.deadline_at)}</dd>
+                    </div>
+                  )}
+                  <div>
+                    <dt>Opened</dt>
+                    <dd>
+                      {when(c.created_at)} <small>· {age(c.created_at)} ago</small>
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Found by</dt>
+                    <dd>{c.found_by.name}</dd>
+                  </div>
+                  {subjectLines(c.subject, state.places).map(([k, v]) => (
+                    <div key={k}>
+                      <dt>{k}</dt>
+                      <dd>{v}</dd>
+                    </div>
+                  ))}
+                </dl>
+                {flow.objectives.length > 0 && (
+                  <p className="cv-objs">
+                    Part of{" "}
+                    {flow.objectives.map((o, i) => (
+                      <span key={o.id}>
+                        {i > 0 && ", "}
+                        <b>{o.title}</b> <small>({words(o.status)})</small>
+                      </span>
+                    ))}
+                  </p>
+                )}
+                <div className="cv-sum-actions">
+                  {c.evidence.length > 0 && (
+                    <button className="btn" onClick={() => setShowEvidence((v) => !v)} aria-expanded={showEvidence}>
+                      <Icon name="doc" />
+                      {showEvidence ? "Hide the evidence" : `${c.evidence.length} evidence quote${c.evidence.length === 1 ? "" : "s"}`}
+                    </button>
+                  )}
+                  {!closed && <CaseTrust caseId={c.id} customerId={c.customer_id} />}
+                </div>
+                {showEvidence && (
+                  <ul className="cv-evidence">
+                    {c.evidence.map((e, i) => (
+                      <li key={i}>
+                        <blockquote>{e.quote}</blockquote>
+                        <small>{e.source}</small>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+            )}
+          </div>
+        </aside>
       )}
     </div>
   );
@@ -849,7 +904,7 @@ function Detail({ n, mail }: { n: FlowNode; mail: { subject: string; text: strin
 
 /* ---------------- your move, on the right ---------------- */
 
-function YourMovePanel({ items, flowNodes, onShow, onDone }: { items: NeedsYouItem[]; flowNodes: FlowNode[]; onShow: (nodeId: string) => void; onDone: () => void }) {
+function YourMove({ items, flowNodes, onShow, onDone }: { items: NeedsYouItem[]; flowNodes: FlowNode[]; onShow: (nodeId: string) => void; onDone: () => void }) {
   const [key, setKey] = useState(items[0].key);
   const [done, setDone] = useState("");
   const item = items.find((i) => i.key === key) ?? items[0];
@@ -857,16 +912,7 @@ function YourMovePanel({ items, flowNodes, onShow, onDone }: { items: NeedsYouIt
     i.kind === "draft" ? flowNodes.find((x) => x.refs.draft_id === i.id) : i.kind === "decision" ? flowNodes.find((x) => x.kind === "ask" && x.refs.approval_id === i.id) : undefined;
   const node = nodeOf(item);
   return (
-    <aside className="cv-move" aria-label="Your move">
-      <header className="cv-move-head">
-        <p>
-          <span className="pulse" aria-hidden="true" />
-          Your move
-        </p>
-        <small>
-          {items.length} thing{items.length === 1 ? "" : "s"} wait{items.length === 1 ? "s" : ""} for you on this case
-        </small>
-      </header>
+    <div className="cv-move">
       {items.length > 1 && (
         <div className="cv-move-tabs" role="tablist">
           {items.map((i) => (
@@ -881,7 +927,7 @@ function YourMovePanel({ items, flowNodes, onShow, onDone }: { items: NeedsYouIt
       <div className="cv-move-card">
         {node && (
           <button className="hud-link cv-move-where" onClick={() => onShow(node.id)}>
-            Show it on the timeline
+            Show it in the flow chart
           </button>
         )}
         <TurnCard
@@ -895,6 +941,6 @@ function YourMovePanel({ items, flowNodes, onShow, onDone }: { items: NeedsYouIt
           }}
         />
       </div>
-    </aside>
+    </div>
   );
 }
