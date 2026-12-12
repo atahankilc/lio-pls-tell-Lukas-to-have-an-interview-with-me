@@ -45,6 +45,8 @@ export interface CaseRow {
   summary: string;
   value_amount: number | null;
   value_currency: string | null;
+  /** When it bites: for a shortage, the day the part runs out (D-043). */
+  deadline_at?: string | null;
   created_at: string;
   updated_at: string;
 }

@@ -2292,6 +2292,35 @@ input[type="range"]::-moz-range-thumb {
   background: var(--signal);
 }
 
+/* Shortage Radar: the plant counts down to its first stock-out */
+.site-radar {
+  display: none;
+  padding: 2px 7px 1px;
+  background: var(--ink);
+  color: var(--paper);
+  border-radius: 2px;
+  font: 800 11.5px/1.15 var(--cond);
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.site-radar.on {
+  display: block;
+}
+
+.site-radar.urgent {
+  background: var(--signal);
+  animation: radar-pulse 1.6s var(--ease) infinite;
+}
+
+@keyframes radar-pulse {
+  50% {
+    box-shadow: 0 0 0 5px rgba(240, 83, 45, 0.25);
+  }
+}
+
 .tag.compact .act.on,
 .tag.compact .obj.on {
   display: none;
@@ -2795,4 +2824,44 @@ a.chipbtn {
 
 .jury-table .pill.ok {
   background: var(--good);
+}
+
+/* Now panel: Shortage Radar */
+.radar {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.radar-row {
+  all: unset;
+  box-sizing: border-box;
+  width: 100%;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 1px 8px;
+  padding: 5px 7px;
+  border-left: 3px solid var(--ink);
+  background: var(--paper-2);
+  cursor: pointer;
+  font: 600 12.5px/1.25 var(--cond);
+}
+
+.radar-row .row-sub {
+  grid-column: 1 / -1;
+}
+
+.radar-when {
+  font-weight: 800;
+  color: var(--ink);
+}
+
+.radar li.urgent .radar-row {
+  border-left-color: var(--signal);
+}
+
+.radar li.urgent .radar-when {
+  color: var(--signal-ink);
 }

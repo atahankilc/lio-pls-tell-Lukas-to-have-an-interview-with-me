@@ -8,7 +8,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type { WorldEvent } from "../api";
 import { iconSvg } from "../icons";
-import { FIXED_KINDS, caseFamily, isLiveObjective, isOpen, jurorName, mailAgent, money, objectiveOf, placeOfCase, rates, tierRank, toolFamily, type AgentState, type JurorState, type WorldState } from "../state";
+import { FIXED_KINDS, caseFamily, isLiveObjective, isOpen, isShortage, jurorName, mailAgent, money, objectiveOf, outIn, placeOfCase, rates, shortages, tierRank, toolFamily, type AgentState, type JurorState, type WorldState } from "../state";
 import { BEAT_COLOR, type Beat } from "../ui/caseStory";
 import { BODY_R, Character, type Waypoint } from "./character";
 import { C, Spring, carton, clamp, easeInOut, easeOut, lerp, matte, overshoot, rng } from "./kit";
@@ -65,6 +65,7 @@ interface Tag {
 interface SiteTag extends Tag {
   sub: HTMLDivElement;
   badge: HTMLDivElement;
+  radar: HTMLDivElement;
 }
 
 interface Pin {
@@ -341,10 +342,11 @@ export class World {
       const stamps = el("div", "stamps", stack);
       const bubble = el("div", "bubble", stack);
       const badge = el("div", "site-badge", stack);
+      const radar = el("div", "site-radar", stack);
       const name = el("div", "site-name", stack);
       name.textContent = p.name;
       const sub = el("div", "site-sub", stack);
-      const tag: SiteTag = { el: tagEl, anchor: (out) => out.copy(site.labelAt), stamps, depthBias: -1000, bubble, bubbleUntil: 0, queue: [], sub, badge };
+      const tag: SiteTag = { el: tagEl, anchor: (out) => out.copy(site.labelAt), stamps, depthBias: -1000, bubble, bubbleUntil: 0, queue: [], sub, badge, radar };
       this.wireBubble(tag);
       this.siteTags.set(p.id, tag);
       if (!instant) tagEl.classList.add("fresh");
@@ -1001,6 +1003,14 @@ export class World {
     switch (e.type) {
       case "case.opened": {
         const c = after.cases[p.case_id];
+        const plant = c?.customerId ? `customer:${c.customerId}` : null;
+        if (c && isShortage(c.type) && plant && this.sites.has(plant)) {
+          // a part is going to run out: the plant it would stop says so, and the camera goes there
+          const s = shortages(after, c.customerId!).find((x) => x.c.id === c.id);
+          this.siteStamp(plant, s ? `${s.part || "A part"} ${outIn(s.days)}` : "Shortage ahead", "signal", 5);
+          this.lookAt(this.siteSpot(plant), 6, 6);
+          break;
+        }
         this.lookAt(c ? this.siteSpot(placeOfCase(after, c)) : this.agentSpot(id), 5, 6);
         break;
       }
@@ -1337,8 +1347,20 @@ export class World {
       const cid = site.id.slice("customer:".length);
       const caseRisk = Object.values(state.cases).some((c) => isOpen(c) && caseFamily(c.type) === "supply" && placeOfCase(state, c) === site.id);
       const goalRisk = Object.values(state.objectives).some((o) => o.customerId === cid && o.status === "waiting" && isLiveObjective(o.status) && SUPPLY_WORDS.test(o.title));
-      site.setAlarm(caseRisk || goalRisk);
-      this.siteTags.get(site.id)?.badge.classList.toggle("risk", caseRisk || goalRisk);
+      // Shortage Radar (D-043): the first part to run out, counted down in days
+      const short = shortages(state, cid);
+      site.setAlarm(caseRisk || goalRisk || short.length > 0);
+      const tag = this.siteTags.get(site.id);
+      tag?.badge.classList.toggle("risk", caseRisk || goalRisk || short.length > 0);
+      if (tag) {
+        const first = short[0];
+        const text = first ? `Line at risk · ${first.part || "a part"} ${outIn(first.days)}${short.length > 1 ? ` · +${short.length - 1} more` : ""}` : "";
+        if (tag.radar.textContent !== text) tag.radar.textContent = text;
+        tag.radar.classList.toggle("on", !!first);
+        tag.radar.classList.toggle("urgent", !!first && first.days <= 7);
+        tag.radar.onclick = first ? () => this.hooks.onOpen?.({ kind: "story", caseId: first.c.id }) : null;
+        tag.radar.title = short.map((x) => `${x.part || x.c.title}: ${outIn(x.days)}${x.supplier ? ` (supplier ${x.supplier})` : ""}`).join("\n");
+      }
     }
   }
 

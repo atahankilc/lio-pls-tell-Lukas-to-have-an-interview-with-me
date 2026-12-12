@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { api, type CaseRow, type Funnel, type MailDraft, type MailMessage, type MailThread } from "../api";
 import { director } from "../director";
 import { resolveLook } from "../scene/character";
-import { OBJECTIVE_ORDER, isLiveObjective, isOpenStatus, jurorName, money, nameOf, placeFallbackName, rates, type ObjectiveState, type WorldState } from "../state";
+import { OBJECTIVE_ORDER, isLiveObjective, isOpenStatus, jurorName, money, nameOf, outIn, placeFallbackName, rates, shortages, type ObjectiveState, type WorldState } from "../state";
 import { Icon } from "./Icon";
 import { clock } from "./describe";
 
@@ -582,6 +582,31 @@ function CompanyPlan({ customerId, name }: { customerId: string; name: string })
   );
 }
 
+/** Shortage Radar (D-043): parts projected to run out, soonest first; each opens its case's story. */
+function ShortageRadar({ state, onOpen }: { state: WorldState; onOpen: Open }) {
+  const list = shortages(state);
+  if (!list.length) return null;
+  return (
+    <section className="now-group">
+      <h3>Shortage radar</h3>
+      <p className="row-sub">Stock projected day by day from the production plan, the bill of materials and open supply.</p>
+      <ul className="radar">
+        {list.map((x) => (
+          <li key={x.c.id} className={x.days <= 7 ? "urgent" : ""}>
+            <button className="radar-row" onClick={() => onOpen({ kind: "story", caseId: x.c.id })}>
+              <b>{x.part || x.c.title}</b>
+              <span className="radar-when">{outIn(x.days)}</span>
+              <span className="row-sub">
+                {[x.supplier && `supplier ${x.supplier}`, nameOf(state, x.c.ownerId), !!x.c.amount && money(x.c.amount, x.c.currency)].filter(Boolean).join(" · ")}
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 /** The jury: who scores the company's work, and whether that score counts yet (D-033). */
 function JuryTable({ state }: { state: WorldState }) {
   const judges = Object.values(state.jury).filter((j) => j.kind === "judge");
@@ -635,6 +660,7 @@ export function NowPanel({ state, onOpen, onClose }: { state: WorldState; onOpen
         .map((p) => (
           <CompanyPlan key={p.id} customerId={p.id.slice("customer:".length)} name={p.name} />
         ))}
+      <ShortageRadar state={state} onOpen={onOpen} />
       {!all.length ? (
         <section className="empty-now">
           <p>The CEO has not set objectives yet.</p>

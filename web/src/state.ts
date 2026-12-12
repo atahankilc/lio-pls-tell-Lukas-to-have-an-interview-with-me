@@ -42,6 +42,7 @@ export interface CaseState {
   ownerId: string | null;
   customerId: string | null;
   subject: Record<string, unknown> | null; // what the case is about, as the agent recorded it
+  deadlineAt: string | null; // when it bites; for a shortage, the day the part runs out
 }
 
 export interface ApprovalState {
@@ -159,6 +160,7 @@ export interface WorldState {
   mailDesk: { passed: number; stopped: number };
   feed: FeedItem[];
   lastId: number;
+  lastTs: string | null; // time of the last event folded: "now" for a replay
   running: boolean | null;
   epoch: number; // bumps when the world behind the stream was wiped and restarted
   placeCount: number;
@@ -195,6 +197,7 @@ export function emptyState(): WorldState {
     mailDesk: { passed: 0, stopped: 0 },
     feed: [],
     lastId: 0,
+    lastTs: null,
     running: null,
     epoch: 0,
     placeCount: 2,
@@ -369,7 +372,7 @@ export function reduce(s: WorldState, e: WorldEvent): WorldState {
   if (e.id <= s.lastId) return s;
   const p = e.payload || {};
   const id = e.agent_id;
-  s = { ...s, lastId: e.id };
+  s = { ...s, lastId: e.id, lastTs: e.ts || s.lastTs };
 
   switch (e.type) {
     case "agent.hired": {
@@ -523,6 +526,7 @@ export function reduce(s: WorldState, e: WorldEvent): WorldState {
         ownerId: typeof p.owner === "string" ? p.owner : id,
         customerId: e.customer_id ?? null,
         subject: p.subject && typeof p.subject === "object" ? p.subject : null,
+        deadlineAt: typeof p.deadline_at === "string" ? p.deadline_at : null,
       };
       s = { ...s, cases: { ...s.cases, [c.id]: c } };
       const worth = c.amount != null ? ` (${money(c.amount, c.currency)})` : "";
@@ -532,9 +536,10 @@ export function reduce(s: WorldState, e: WorldEvent): WorldState {
       const c = s.cases[p.case_id];
       const status = typeof p.status === "string" ? p.status : c?.status || "open";
       const owner = typeof p.owner === "string" && p.owner ? p.owner : null;
+      const deadline = typeof p.deadline_at === "string" ? p.deadline_at : p.deadline_at === null ? null : undefined;
       const next: CaseState = c
-        ? { ...c, status, ownerId: owner ?? c.ownerId }
-        : { id: p.case_id, title: `Case ${p.case_id}`, type: "", status, amount: null, currency: null, ownerId: owner ?? id, customerId: e.customer_id ?? null, subject: null };
+        ? { ...c, status, ownerId: owner ?? c.ownerId, deadlineAt: deadline === undefined ? c.deadlineAt : deadline }
+        : { id: p.case_id, title: `Case ${p.case_id}`, type: "", status, amount: null, currency: null, ownerId: owner ?? id, customerId: e.customer_id ?? null, subject: null, deadlineAt: deadline ?? null };
       if (typeof p.case_id !== "number") return s;
       s = { ...s, cases: { ...s.cases, [next.id]: next } };
       if (owner && !p.status && c && c.ownerId !== owner)
@@ -730,6 +735,7 @@ export function seedCases(s: WorldState, rows: CaseRow[]): WorldState {
     cases[r.id] = {
       id: r.id, title: r.title, type: r.type, status: r.status, amount: r.value_amount, currency: r.value_currency, ownerId: r.owner_agent_id,
       customerId: r.customer_id ?? null, subject: r.subject && typeof r.subject === "object" ? r.subject : null,
+      deadlineAt: r.deadline_at ?? null,
     };
   return { ...s, cases };
 }
@@ -803,6 +809,41 @@ export function seedApprovals(s: WorldState, rows: ApprovalRow[]): WorldState {
       approvals[r.id] = { id: r.id, caseId: r.case_id, approver: r.approver, question: r.question, agentId: r.requested_by,
                          dueAt: r.due_at ?? null, recommended: r.recommended ?? null };
   return { ...s, approvals };
+}
+
+/* Shortage Radar (D-043): open cases that say a part runs out, with the day it does. */
+
+/** A case about stock running short: told apart by its type's words, like caseFamily, never by a key. */
+export const isShortage = (type: string) => /stock|shortage|run.?out/i.test(type);
+
+export interface Shortage {
+  c: CaseState;
+  days: number; // calendar days from "now" to the day it runs out; negative when past
+  part: string;
+  supplier: string;
+}
+
+export function shortages(s: WorldState, customerId?: string): Shortage[] {
+  const last = s.lastTs ? Date.parse(s.lastTs) : NaN;
+  const at = Number.isFinite(last) ? last : Date.now();
+  const out: Shortage[] = [];
+  for (const c of Object.values(s.cases)) {
+    if (!isOpen(c) || !isShortage(c.type) || !c.deadlineAt) continue;
+    if (customerId && c.customerId !== customerId) continue;
+    const t = Date.parse(c.deadlineAt);
+    if (!Number.isFinite(t)) continue;
+    const subj = c.subject ?? {};
+    out.push({ c, days: Math.floor(t / 864e5) - Math.floor(at / 864e5), // calendar days (UTC)
+       part: String(subj.part ?? ""), supplier: String(subj.supplier ?? "") });
+  }
+  return out.sort((a, b) => a.days - b.days || (b.c.amount ?? 0) - (a.c.amount ?? 0));
+}
+
+/** The case's date is the day the part runs out, or the day it falls below safety stock (D-043): "short" covers both. */
+export function outIn(days: number): string {
+  if (days < 0) return "short already";
+  if (days === 0) return "short today";
+  return `short in ${days} day${days === 1 ? "" : "s"}`;
 }
 
 /* Derived numbers for the HUD. */
