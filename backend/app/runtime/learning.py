@@ -192,9 +192,13 @@ async def digest(c: dict) -> list[dict]:
     if not texts:
         return []
     r = await llm.call(model=MODEL, system=DIGEST_SYSTEM, messages=[{"role": "user", "content": material}],
-                       name="experience-digest", json_schema=DIGEST_SCHEMA, max_tokens=1500,
+                       name="experience-digest", json_schema=DIGEST_SCHEMA, max_tokens=6000, effort="low",
                        metadata={"version": VERSION, "subject": f"{c['subject_kind']}:{c['subject_key']}"})
-    patterns = json.loads(r.text).get("patterns") or []
+    try:
+        patterns = json.loads(r.text or "{}").get("patterns") or []
+    except json.JSONDecodeError:  # a cut-off answer: try again at the next digest
+        log.warning("experience digest for %s was not JSON (%d chars)", c["subject_key"], len(r.text or ""))
+        return []
     keep = []
     for p in patterns[:5]:
         pattern = " ".join((p.get("pattern") or "").split())
