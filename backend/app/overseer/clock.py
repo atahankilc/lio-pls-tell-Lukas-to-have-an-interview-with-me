@@ -18,6 +18,23 @@ OVERSEER_ID = "overseer"
 TICK_SECONDS = 60
 COOLDOWN = {"load": 3600, "stall": 6 * 3600, "eval_alarm": 6 * 3600, "idle_owner": 6 * 3600}
 _last: dict[str, float] = {}
+_load_key: dict[str, str] = {}  # the overloaded owners at the last load wake
+
+
+def _seed_from_events() -> None:
+    """After a restart: when each reason last woke the overseer, and the last load, from the event log."""
+    from app.core.models import Event
+    _last["_seeded"] = 1.0
+    with session() as s:
+        rows = list(s.scalars(select(Event).where(Event.type == "overseer.woke").order_by(Event.id.desc()).limit(200)))
+        hired = s.scalar(select(Agent.created_at).where(Agent.id == OVERSEER_ID))
+    for e in reversed(rows):
+        for r in (e.payload or {}).get("reasons", []):
+            _last[r.split(":")[0]] = e.ts.timestamp()
+        if (e.payload or {}).get("load_key") is not None:
+            _load_key["load"] = e.payload["load_key"]
+    if "review" not in _last and hired is not None:
+        _last["review"] = hired.timestamp()  # the first review comes one period after the hire
 
 
 def ensure_overseer() -> str | None:
@@ -79,22 +96,38 @@ def tick(clock: float | None = None) -> list[str]:
         a = s.get(Agent, OVERSEER_ID)
         if a is None or a.status != "active":
             return []
+    if clock is None and "_seeded" not in _last:
+        _seed_from_events()
     reasons, load = triggers()
-    due = [r for r in reasons if t - _last.get(r.split(":")[0], 0) >= COOLDOWN.get(r.split(":")[0], 3600)]
+    key = load_key(load)
+    due = [r for r in reasons if t - _last.get(r.split(":")[0], 0) >= COOLDOWN.get(r.split(":")[0], 3600)
+           and not (r.startswith("load:") and key == _load_key.get("load") and not _due_work(load))]
     review_s = load["limits"]["review_hours"] * 3600
     if t - _last.setdefault("review", t) >= review_s:
         due.append(f"review: periodic review ({load['limits']['review_hours']:.0f} h)")
     if not due or _busy():
         return []
     for r in due:
-        _last[r.split(":")[0]] = t
-    _last["review"] = t
+        _last[r.split(":")[0]] = t  # the review timer moves only when a review was due
+    if any(r.startswith("load:") for r in due):
+        _load_key["load"] = key
     table = {"owners": load["owners"], "lead_cases_by_supplier": load["lead_cases_by_supplier"][:15],
              "idle_case_owners": load["idle_case_owners"]}
     messaging.send_message("system", OVERSEER_ID, "Wake: " + " | ".join(due) + "\n\nLoad:\n" +
                            json.dumps(table, default=str)[:8000], kind="task")
-    events.emit("overseer.woke", agent_id=OVERSEER_ID, reasons=due)
+    events.emit("overseer.woke", agent_id=OVERSEER_ID, reasons=due, load_key=_load_key.get("load"))
     return due
+
+
+def load_key(load: dict) -> str:
+    """Who is overloaded. The same owners over the limit with no overdue work is not news: the overseer already
+    saw it and decided; it wakes again when the set changes or work falls due."""
+    return ",".join(sorted(o["agent_id"] for o in load["owners"] if o["overloaded"]))
+
+
+def _due_work(load: dict) -> bool:
+    """Work waiting longer than the limit: a reason to look again even if the same owners are over."""
+    return any(o["oldest_due_hours"] > load["limits"]["max_due_hours"] for o in load["owners"])
 
 
 async def run() -> None:
@@ -108,6 +141,7 @@ async def run() -> None:
 
 def reset_clock() -> None:
     _last.clear()
+    _load_key.clear()
 
 
 def recent_wakes(hours: int = 24) -> int:

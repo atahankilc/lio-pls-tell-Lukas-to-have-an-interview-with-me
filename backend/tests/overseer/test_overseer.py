@@ -81,7 +81,18 @@ def test_clock_wakes_the_overseer_once_per_cooldown(clean_db, monkeypatch):
         for m in s.scalars(select(Message).where(Message.to_id == "overseer")):
             m.read_at = now()
     assert clock.tick(clock=t0 + 60) == []  # same reason within its cool-down
-    assert any(r.startswith("load:") for r in clock.tick(clock=t0 + 3700))
+    # the same owners still over the limit, no work waiting past the limit: not news, no new wake
+    assert clock.tick(clock=t0 + 3700) == []
+    # the periodic review comes on its own timer, whatever the other wakes did
+    review = clock.tick(clock=t0 + 6 * 3600 + 1)
+    assert [r for r in review if r.startswith("review:")] and not [r for r in review if r.startswith("load:")]
+    with session() as s:
+        for m in s.scalars(select(Message).where(Message.to_id == "overseer")):
+            m.read_at = now()
+    # a restart forgets nothing: the clock is read back from the event log
+    clock.reset_clock()
+    assert clock.tick() == []
+    assert clock._load_key.get("load") and clock._last.get("load")
 
 
 def test_agents_may_not_touch_evals_and_the_overseer_tests_first(clean_db):

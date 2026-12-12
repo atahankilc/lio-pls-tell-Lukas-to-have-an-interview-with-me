@@ -378,3 +378,13 @@ supplier agreement. Measured on the live funnel; no offline experiment exists fo
 - Money at stake and money closed in `runtime/outcomes` are per currency (they were summed across currencies).
 - A detector case is noted "condition no longer in the data" only if the same detector definition that found
   it no longer finds it; notes written across a redefinition (D-035, 17 cases) are withdrawn.
+
+## D-041: Overseer clock survives restarts; reviews run the experiment loop (Sat 12 Dec)
+The overseer's wake times lived in memory (lost at every restart), every wake reset the 6-hourly review
+timer (so with hourly load wakes the review never came), and the same overloaded dedicated owner woke it
+again and again with nothing to do (four "no change" turns). Now the clock is read back from the
+`overseer.woke` event log, the review keeps its own timer from the overseer's hire, and a load wake
+repeats only when the set of overloaded owners changes or work waits past the limit. The template tells
+the periodic review to pick the role whose spend or failures stand out and run one experiment on it.
+Judge gold labels are produced by a `gold-labeler` subagent (`.claude/agents/gold-labeler.md`), stored
+as `dev-review`, never as human.
