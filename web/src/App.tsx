@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
-import { API_URL, api } from "./api";
+import { API_URL, api, type PersonRow } from "./api";
 import { director, type Snapshot } from "./director";
 import { Timeline } from "./ui/Timeline";
+import { WaitingStrip, waits } from "./ui/Waiting";
 import { World, type WorldTarget } from "./scene/World";
 import { atStake, isOpen, money, spend, type WorldState } from "./state";
 import { Icon } from "./ui/Icon";
@@ -25,6 +26,7 @@ export function App() {
   const snap = useSyncExternalStore(director.subscribe, director.getSnapshot);
   const host = useRef<HTMLDivElement>(null);
   const world = useRef<World | null>(null);
+  const [people, setPeople] = useState<PersonRow[]>([]);
   const [panel, setPanel] = useState<PanelState | null>(() => {
     // /?story=<case id> opens straight into that case's story
     const story = Number(new URLSearchParams(location.search).get("story"));
@@ -70,7 +72,14 @@ export function App() {
       director.attach(w);
       director.start();
       // the people we know at the customer and its suppliers: who they are, who is away
-      const people = () => void api.people().then((rows) => w?.setPeople(rows)).catch(() => undefined);
+      const people = () =>
+        void api
+          .people()
+          .then((rows) => {
+            w?.setPeople(rows);
+            setPeople(rows);
+          })
+          .catch(() => undefined);
       people();
       peopleTimer = window.setInterval(people, 60_000);
       // the vault: at risk, claimed and recovered, per currency, for every customer we serve (never converted)
@@ -146,7 +155,7 @@ export function App() {
       {panel?.kind === "story" && <CaseFlowView key={panel.caseId} caseId={panel.caseId} state={snap.state} onOpen={setPanel} onClose={close} />}
       {snap.ready && panel?.kind !== "story" && <NewsBar state={snap.state} onOpen={openTarget} />}
       <Dock snap={snap} auto={auto} panel={panel} onPanel={setPanel} onRecenter={() => world.current?.recenter()} waiting={needsYou?.total ?? 0} />
-      <Timeline snap={snap} />
+      <Bottom snap={snap} people={people} onOpen={openTarget} />
       <Quiet snap={snap} />
       <Opening ready={snap.settled} lost={snap.link === "lost"} />
       {panel?.kind === "agent" && <Inspector key={panel.id} id={panel.id} state={snap.state} live={live} onClose={close} onOpen={setPanel} />}
@@ -273,6 +282,29 @@ function Dock({ snap, auto, panel, onPanel, onRecenter, waiting }: { snap: Snaps
         </div>
       )}
     </nav>
+  );
+}
+
+/* The bottom of the screen: the timeline, or what the open cases are waiting for. */
+function Bottom({ snap, people, onOpen }: { snap: Snapshot; people: PersonRow[]; onOpen: (t: WorldTarget) => void }) {
+  const [tab, setTab] = useState<"timeline" | "waiting">("timeline");
+  const n = waits(snap.state, people).length;
+  const now = snap.replay && snap.state.lastTs ? Date.parse(snap.state.lastTs) : Date.now();
+  return (
+    <div className="bottom">
+      <div className="bottom-tabs" role="tablist" aria-label="Bottom view">
+        <button role="tab" aria-selected={tab === "timeline"} aria-controls="bottom-timeline" className={tab === "timeline" ? "on" : ""} onClick={() => setTab("timeline")}>
+          <Icon name="replay" size={16} />
+          Timeline
+        </button>
+        <button role="tab" aria-selected={tab === "waiting"} className={tab === "waiting" ? "on" : ""} onClick={() => setTab("waiting")}>
+          <Icon name="wait" size={16} />
+          Waiting
+          {n > 0 && <span className="count">{n}</span>}
+        </button>
+      </div>
+      {tab === "timeline" ? <Timeline snap={snap} /> : <WaitingStrip state={snap.state} people={people} now={now} onOpen={onOpen} />}
+    </div>
   );
 }
 

@@ -214,7 +214,7 @@ export function Timeline({ snap }: { snap: Snapshot }) {
   const before = n > 0 && ms[0] < winStart, after = winEnd < now - span * 0.03;
 
   return (
-    <div className={`timeline${live ? " is-live" : ""}`} role="group" aria-label="Timeline">
+    <div className={`timeline${live ? " is-live" : ""}`} role="group" aria-label="Timeline" id="bottom-timeline">
       <div className="tl-controls">
         <button className="tl-play" onClick={() => director.togglePlay()} disabled={!snap.ready || !n} aria-label={playing ? "Pause" : "Play"} title={playing ? (live ? "Freeze the view here" : "Pause") : "Play from here"}>
           <Icon name={playing ? "pause" : "play"} size={22} />

@@ -51,6 +51,10 @@ export interface CaseState {
   nextActionAt: string | null;
   /** When the case started to wait on "watch": the goods had left the supplier (D-061). */
   watchSince: string | null;
+  /** What the owner will do next, in its own words, at nextActionAt. */
+  nextAction: string | null;
+  /** When the case started to wait on whoever it waits on now. */
+  waitingSince: string | null;
 }
 
 export interface ApprovalState {
@@ -568,6 +572,8 @@ export function reduce(s: WorldState, e: WorldEvent): WorldState {
         waitingOn: null,
         nextActionAt: null,
         watchSince: null,
+        nextAction: null,
+        waitingSince: null,
       };
       s = { ...s, cases: { ...s.cases, [c.id]: c } };
       const worth = c.amount != null ? ` (${money(c.amount, c.currency)})` : "";
@@ -580,7 +586,7 @@ export function reduce(s: WorldState, e: WorldEvent): WorldState {
       const deadline = typeof p.deadline_at === "string" ? p.deadline_at : p.deadline_at === null ? null : undefined;
       const waitingOn = typeof p.waiting_on === "string" ? p.waiting_on || null : p.waiting_on === null ? null : undefined;
       const nextAt = typeof p.next_action_at === "string" ? p.next_action_at : p.next_action_at === null ? null : undefined;
-      const base: CaseState = c ?? { id: p.case_id, title: `Case ${p.case_id}`, type: "", status, amount: null, currency: null, ownerId: owner ?? id, customerId: e.customer_id ?? null, subject: null, deadlineAt: null, waitingOn: null, nextActionAt: null, watchSince: null };
+      const base: CaseState = c ?? { id: p.case_id, title: `Case ${p.case_id}`, type: "", status, amount: null, currency: null, ownerId: owner ?? id, customerId: e.customer_id ?? null, subject: null, deadlineAt: null, waitingOn: null, nextActionAt: null, watchSince: null, nextAction: null, waitingSince: null };
       const won = waitingOn === undefined ? base.waitingOn : waitingOn;
       const watched = won === "watch" || status === "watch";
       const next: CaseState = {
@@ -591,6 +597,9 @@ export function reduce(s: WorldState, e: WorldEvent): WorldState {
         waitingOn: won,
         nextActionAt: nextAt === undefined ? base.nextActionAt : nextAt,
         watchSince: watched ? base.watchSince ?? e.ts : null,
+        nextAction: typeof p.next_action === "string" ? p.next_action || null : p.next_action === null ? null : base.nextAction,
+        // the clock restarts when the case starts waiting on someone else
+        waitingSince: won ? (won === base.waitingOn ? base.waitingSince ?? e.ts : e.ts) : null,
       };
       if (typeof p.case_id !== "number") return s;
       s = { ...s, cases: { ...s.cases, [next.id]: next } };
@@ -849,6 +858,8 @@ export function seedCases(s: WorldState, rows: CaseRow[]): WorldState {
       waitingOn: s.cases[r.id]?.waitingOn ?? null,
       nextActionAt: s.cases[r.id]?.nextActionAt ?? null,
       watchSince: s.cases[r.id]?.watchSince ?? null,
+      nextAction: s.cases[r.id]?.nextAction ?? null,
+      waitingSince: s.cases[r.id]?.waitingSince ?? null,
     };
   return { ...s, cases };
 }
