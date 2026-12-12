@@ -862,12 +862,12 @@ export function skySlot(i: number): THREE.Vector3 {
 /** Two armchairs in front of her desk, turned to it (local to the suite's centre). */
 const SUITE_VISITORS = [[-2.4, 2.0], [2.4, 2.0]];
 
-/** The overseer's office, the first room of our building: dark stone and brass, a window at the back,
+/** The overseer's office, the first room of our building: white stone and brass, a window at the back,
  *  a broad desk with her high-backed chair, a rug, two armchairs for whoever she calls in, plants in the corners. */
 export function buildSuite(): THREE.Group {
   const g = new THREE.Group();
   const W = SUITE_W, D = SUITE_D;
-  const stone = new THREE.MeshStandardMaterial({ color: 0x1f1f23, roughness: 0.25, metalness: 0.1 });
+  const stone = new THREE.MeshStandardMaterial({ color: 0xf7f6f2, roughness: 0.3, metalness: 0.05 });
   const brass = new THREE.MeshStandardMaterial({ color: 0xc9a227, roughness: 0.3, metalness: 0.75 });
   const wood = new THREE.MeshStandardMaterial({ color: 0x4a3122, roughness: 0.45 });
   const leather = new THREE.MeshStandardMaterial({ color: 0x141416, roughness: 0.4 });
@@ -879,9 +879,9 @@ export function buildSuite(): THREE.Group {
   add(g, new THREE.Mesh(new THREE.BoxGeometry(W * 0.56, WH * 0.6, 0.06), night), 0, FLOOR + WH * 0.52, back + 0.15);
   for (let k = -2; k <= 2; k++) add(g, new THREE.Mesh(new THREE.BoxGeometry(0.07, WH * 0.6, 0.08), brass), (k * W * 0.56) / 4, FLOOR + WH * 0.52, back + 0.18);
   for (const y of [0.22, 0.82]) add(g, new THREE.Mesh(new THREE.BoxGeometry(W * 0.56 + 0.1, 0.07, 0.08), brass), 0, FLOOR + WH * y, back + 0.18);
-  // a rug in deep red with a brass border
-  add(g, new THREE.Mesh(new THREE.BoxGeometry(8.4, 0.03, 6.0), brass), 0, SUITE_FLOOR + 0.01, 0.6);
-  add(g, new THREE.Mesh(new THREE.BoxGeometry(8.0, 0.04, 5.6), matte(0x7a1f2b, 0.9)), 0, SUITE_FLOOR + 0.02, 0.6);
+  // a rug in our company's violet, its border a shade deeper
+  add(g, new THREE.Mesh(new THREE.BoxGeometry(8.4, 0.03, 6.0), matte(shade(OURS, 0.3), 0.9)), 0, SUITE_FLOOR + 0.01, 0.6);
+  add(g, new THREE.Mesh(new THREE.BoxGeometry(8.0, 0.04, 5.6), matte(OURS, 0.9)), 0, SUITE_FLOOR + 0.02, 0.6);
   // her chair: a high back in black leather, brass on top
   const cz = VERA.at.z - SUITE.z - 0.75;
   add(g, new THREE.Mesh(new RoundedBoxGeometry(2.2, 0.35, 1.8, 3, 0.12), leather), 0, SUITE_FLOOR + 0.6, cz + 0.6);

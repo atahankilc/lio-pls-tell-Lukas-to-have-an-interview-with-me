@@ -28,10 +28,6 @@
         "role": "tertiary",
         "displayName": "Customer Coral"
       },
-      "overseer-stone": {
-        "role": "neutral",
-        "displayName": "Overseer Stone"
-      },
       "brass": {
         "role": "tertiary",
         "displayName": "Brass"
@@ -128,7 +124,7 @@
   ],
   "narrative": {
     "northStar": "The Architect's Model",
-    "overview": "The company is a clean white architectural model on a pale table, lit softly from above, and alive: small round characters walk between open-topped rooms, carry envelopes, stamp mail and sit at desks. Every building is white with one strip of its own colour along the top edge, so the eye reads who is who before reading any word. The overseer's office is the one dark room: black stone, brass and a red rug, because that is where decisions are made.\n\nThe HUD is restraint. A narrow white dock on the left edge, panels that open beside it at full height, a single waybill card top right. The world keeps the stage; the HUD never floats over its middle. Labels in the world are white cards in the same family as the HUD, so the two read as one material.\n\nThe system rejects the dark dashboard with a 3D widget in a card, and the craft-prop look it replaced (cardboard, masking tape, cutting mat). Nothing is shown that the event stream did not say.",
+    "overview": "The company is a clean white architectural model on a pale table, lit softly from above, and alive: small round characters walk between open-topped rooms, carry envelopes, stamp mail and sit at desks. Every building is white with one strip of its own colour along the top edge, so the eye reads who is who before reading any word. The overseer's office is white stone with brass, a rug in our company's violet, because that is where the company's decisions are made.\n\nThe HUD is restraint. A narrow white dock on the left edge, panels that open beside it at full height, a single waybill card top right. The world keeps the stage; the HUD never floats over its middle. Labels in the world are white cards in the same family as the HUD, so the two read as one material.\n\nThe system rejects the dark dashboard with a 3D widget in a card, and the craft-prop look it replaced (cardboard, masking tape, cutting mat). Nothing is shown that the event stream did not say.",
     "keyCharacteristics": [
       "Warm off-white everywhere; colour only marks identity (a building) or state (waiting, good, money).",
       "One signal orange for anything waiting on a person.",

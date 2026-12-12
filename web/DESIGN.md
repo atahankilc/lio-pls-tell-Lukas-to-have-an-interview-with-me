@@ -28,7 +28,6 @@ colors:
   violet-wash: "#eeeaff"
   violet-ink: "#5b43d6"
   customer-coral: "#ef6f5c"
-  overseer-stone: "#1f1f23"
   brass: "#c9a227"
 typography:
   caption:
@@ -132,7 +131,7 @@ components:
 
 **Creative North Star: "The Architect's Model"**
 
-The company is a clean white architectural model on a pale table, lit softly from above, and alive: small round characters walk between open-topped rooms, carry envelopes, stamp mail and sit at desks. Every building is white with one strip of its own colour along the top edge, so the eye reads who is who before reading any word. The overseer's office is the one dark room: black stone, brass and a red rug, because that is where decisions are made.
+The company is a clean white architectural model on a pale table, lit softly from above, and alive: small round characters walk between open-topped rooms, carry envelopes, stamp mail and sit at desks. Every building is white with one strip of its own colour along the top edge, so the eye reads who is who before reading any word. The overseer's office is white stone with brass, a rug in our company's violet, because that is where the company's decisions are made.
 
 The HUD is restraint. A narrow white dock on the left edge, panels that open beside it at full height, a single waybill card top right. The world keeps the stage; the HUD never floats over its middle. Labels in the world are white cards in the same family as the HUD, so the two read as one material.
 
@@ -159,7 +158,7 @@ A near-neutral warm paper palette with identity colours confined to buildings an
 - **Good** (`#14734c`), **Gold** (`#f5c542`) for money and counts, **Pen** (`#2148b8`) for links into evidence.
 - **Ours violet** (`#7b61ff`): our company's building strip, post box and team identity.
 - **Customer coral** (`#ef6f5c`) and a fixed list of supplier colours: assigned by order of appearance, never by a particular name.
-- **Overseer stone** (`#1f1f23`) and **Brass** (`#c9a227`): only in the overseer's office and the vault.
+- **Brass** (`#c9a227`): only in the overseer's office and the vault.
 
 **The One Loud Colour Rule.** Signal orange is the only saturated colour in the HUD. If something is orange, a person is needed or something went wrong.
 
