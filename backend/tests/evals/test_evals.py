@@ -145,7 +145,7 @@ def test_mutations_make_known_bad_twins(clean_db):
 
 def test_calibration_measures_both_error_rates(clean_db, monkeypatch):
     evaluators.seed_defaults()
-    for i in range(25):
+    for i in range(44):
         for label in ("pass", "fail"):
             key = f"k{i}{label}"
             with session() as s:
@@ -166,6 +166,16 @@ def test_calibration_measures_both_error_rates(clean_db, monkeypatch):
     r = asyncio.run(calibration.calibrate("finding_supported"))
     assert r["calibrated"] and r["tpr_low"] > 0.8
     assert calibration.is_calibrated("finding_supported")
+
+
+
+def test_mutations_alone_do_not_calibrate_a_judge():
+    rows = ([{"label": "fail", "verdict": "fail", "labeler": "mutation"}] * 100
+            + [{"label": "fail", "verdict": "pass", "labeler": "dev-review"}] * 20
+            + [{"label": "pass", "verdict": "pass", "labeler": "dev-review"}] * 30)
+    total = calibration.rates(rows)
+    real = calibration.rates([r for r in rows if r["labeler"] != "mutation"])
+    assert calibration.passes_bar(total) and not calibration.calibrated_from(total, real)
 
 
 def test_wilson_bound_is_honest_about_small_numbers():

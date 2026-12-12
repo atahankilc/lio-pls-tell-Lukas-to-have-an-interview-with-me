@@ -114,6 +114,12 @@ def passes_bar(r: dict) -> bool:
             and (r["tnr"] or 0) >= BAR)
 
 
+def calibrated_from(total: dict, real: dict) -> bool:
+    """The bar must hold overall and on labels about real items (not made bad by code). Mutations are easy
+    negatives: a judge can catch all of them and none of the real bad items (finding_supported v2 did, 0 of 3)."""
+    return passes_bar(total) and passes_bar(real)
+
+
 async def calibrate(judge: str, split: str = "heldout", concurrency: int = 4) -> dict:
     """Run the current version of a judge on the labelled items of one split and record the result."""
     from app.evals import gold
@@ -146,10 +152,12 @@ async def calibrate(judge: str, split: str = "heldout", concurrency: int = 4) ->
 
         def agree(*, output, expected_output, **_):
             from langfuse import Evaluation
-            return Evaluation(name="judge_agrees_with_label", value=1.0 if (output or {}).get("verdict", "pass") ==
-                              (expected_output or {}).get("label") or ((output or {}).get("verdict") is None and
-                                                                       (expected_output or {}).get("label") == "pass")
-                              else 0.0)
+            label = (expected_output or {}).get("label")
+            hit = 1.0 if (output or {}).get("verdict", "pass") == label or (
+                (output or {}).get("verdict") is None and label == "pass") else 0.0
+            # overall agreement, plus one score per label: their means are TPR (on fail) and TNR (on pass)
+            return [Evaluation(name="judge_agrees_with_label", value=hit),
+                    Evaluation(name=f"judge_agrees_on_{label}", value=hit)]
 
         res = await client._run_experiment_async(
             name=f"calibration {judge}", run_name=f"{judge} {version} {split}", data=ds_items, task=task,
@@ -163,7 +171,8 @@ async def calibrate(judge: str, split: str = "heldout", concurrency: int = 4) ->
     rows = [{**by_key[k], **results[k]} for k in by_key]
     total = rates(rows)
     per = {lab: rates([r for r in rows if r["labeler"] == lab]) for lab in sorted({r["labeler"] for r in rows})}
-    ok = passes_bar(total)
+    real = rates([r for r in rows if r["labeler"] != "mutation"])
+    ok = calibrated_from(total, real)
     detail = [{"key": r["key"], "label": r["label"], "labeler": r["labeler"], "verdict": r["verdict"],
                "reason": r["reason"]} for r in rows]
     cost = round(sum(r["cost"] for r in rows), 4)
