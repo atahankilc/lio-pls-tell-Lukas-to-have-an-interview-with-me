@@ -7,6 +7,7 @@ from app.core.models import Agent, Case, Customer, Message, now
 from app.core.tools import ToolError
 from app.mail.models import MailThread
 from app.management import guardrails
+from app.runtime import messaging
 from app.overseer import clock, staffing
 from app.runtime import roles
 
@@ -86,6 +87,12 @@ def test_clock_wakes_the_overseer_once_per_cooldown(clean_db, monkeypatch):
     # the periodic review comes on its own timer, whatever the other wakes did
     review = clock.tick(clock=t0 + 6 * 3600 + 1)
     assert [r for r in review if r.startswith("review:")] and not [r for r in review if r.startswith("load:")]
+    with session() as s:
+        for m in s.scalars(select(Message).where(Message.to_id == "overseer")):
+            m.read_at = now()
+    # an unread report (it never wakes anyone) does not hold the review back (D-045)
+    messaging.send_message("lead-x", "overseer", "a report", kind="report")
+    assert [r for r in clock.tick(clock=t0 + 12 * 3600 + 2) if r.startswith("review:")]
     with session() as s:
         for m in s.scalars(select(Message).where(Message.to_id == "overseer")):
             m.read_at = now()

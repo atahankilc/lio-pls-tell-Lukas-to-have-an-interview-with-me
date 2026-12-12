@@ -83,10 +83,9 @@ def triggers() -> tuple[list[str], dict]:
 
 
 def _busy() -> bool:
-    """The overseer still has unread messages: do not pile up wakes."""
-    with session() as s:
-        return s.scalar(select(Message.id).where(Message.to_id == OVERSEER_ID, Message.read_at.is_(None)).limit(1)) \
-            is not None
+    """A wake for the overseer is already waiting: do not pile up wakes. Unread reports do not count (they never
+    wake anyone, so counting them blocked the overseer for good, D-045)."""
+    return messaging.has_wake(OVERSEER_ID)
 
 
 def tick(clock: float | None = None) -> list[str]:
