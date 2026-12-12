@@ -2,7 +2,7 @@
 
 _Main session, Sat 12 Dec 2026. Research from public sources (links at the end). Numbers
 marked (est.) are our assumptions. The pricing in section 3 is the current pricing,
-accepted by the user (D-045)._
+accepted by the user (D-045, refined in D-046)._
 
 ## 1. What procurement costs a manufacturer
 
@@ -70,6 +70,14 @@ A mid-sized manufacturer with **EUR 100M revenue** (est.):
 **About EUR 390k a year in time and money, plus avoided line stops.** The leakage rate is
 the number to prove per customer; the Acme pilot shows the patterns (below).
 
+**How to read the two halves.** The money (leakage) is cash that comes back or stops going
+out. The time is **capacity, not a cost cut**: nobody is let go, so a CFO will not count
+it as savings. We sell it as "the next buyer you do not have to hire" (operative buyers
+are the hardest procurement role to fill, Hays) and as buyers moving from routine work to
+negotiation and sourcing. Both assumptions (0.5% leakage, 30% routine time) are
+industry estimates from mostly vendor-sponsored surveys; in the pitch they are framed as
+estimates, and the proof is what our agents actually found and closed at Acme.
+
 ## 3. The business model
 
 **One line: a procurement team made of AI agents that a manufacturer hires like a
@@ -88,27 +96,39 @@ back.**
 
 ### How we charge
 
-1. **Monthly fee per plant, tiered by spend under management** (recommended):
+1. **Monthly fee per plant, tiered by spend under management, with a supplier limit:**
 
-   | Tier | Spend under management | Fee per month | Fee per year |
-   |---|---|---|---|
-   | Starter | up to EUR 20M | EUR 2,000 | EUR 24k |
-   | Growth | EUR 20–75M | EUR 4,500 | EUR 54k |
-   | Scale | EUR 75–200M | EUR 8,000 | EUR 96k |
-   | Enterprise | above EUR 200M | custom | custom |
+   | Tier | Spend under management | Active suppliers | Fee per month | Fee per year | Included |
+   |---|---|---|---|---|---|
+   | Starter | up to EUR 20M | up to 25 | EUR 2,000 | EUR 24k | Contract Guard: contracts, prices, receipts, penalties, renewals |
+   | Growth | EUR 20–75M | up to 75 | EUR 4,500 | EUR 54k | Starter plus Negotiator and **Shortage Radar** (line risk) |
+   | Scale | EUR 75–200M | up to 250 | EUR 8,000 | EUR 96k | Growth plus sourcing of new suppliers |
+   | Enterprise | above EUR 200M | more than 250 | custom | custom | |
 
    Covers continuous monitoring and the case work: contract and price checks, supplier
    chasing, decision requests to the customer's people.
-   Spend is the fairest measure of how much work there is. The number of agents is our
-   cost and our internal choice; the customer should not have to think about it.
+   Spend measures the value at stake; the supplier count measures the work. A plant with
+   EUR 20M spread over 300 suppliers is far more work than one with 6, so whichever limit
+   is reached first sets the tier. The number of agents is our cost and our internal
+   choice; the customer should not have to think about it. Line risk (Shortage Radar) is
+   included from Growth up and not billed per event: a line stop that did not happen
+   cannot be proven.
 
-2. **Success share: 15% of verified recoveries** (overpayments credited, contract prices
-   enforced, penalties claimed). "Verified" means the customer's own decider confirmed it
-   in writing, which our product already records as a case outcome. **Capped at the
-   annual fee**, so the CFO can budget the worst case: at most twice the fee.
+2. **Success share: 15%, on two kinds of money, together capped at the annual fee** (the
+   CFO can budget the worst case: at most twice the fee):
+   - **Recoveries:** overpayments credited, penalties claimed. Billed only when the money
+     is real: the supplier's credit note, corrected invoice or payment is in. A decision
+     by the customer's people is not enough; it starts the case's billing, the cash ends it.
+   - **Negotiated savings:** a price the Negotiator holds or brings down, measured against
+     the contract price on the quantities actually ordered, for the first 12 months.
+     Recoveries are one-off and shrink as suppliers stop overcharging; negotiated savings
+     come back with every new price round.
 
-3. **Entry: a free one-week leakage scan**, then a **60-day pilot paid only by the
-   success share (20% during the pilot)**, then the fee starts. The scan costs us about
+3. **Entry: a free one-week leakage scan** on read-only exports (no write access to the
+   customer's systems, which keeps the IT security review short), then a **60-day pilot
+   paid only by the success share (20% during the pilot)**, then a **12-month contract**.
+   The agents' memory of a customer (people, suppliers, habits) is what makes them good;
+   a yearly term protects that investment for both sides. The scan costs us about
    EUR 50–100 in model spend plus onboarding time.
 
 ### The calculation behind the prices
@@ -128,7 +148,7 @@ strategic buyer, EUR 140k for a head of procurement.
 | Leakage (0.5% of spend) | EUR 100k | EUR 250k | EUR 750k |
 | **Value per year** | **EUR 170k** | **EUR 390k** | **EUR 1,073k** |
 | Tier and fee | Starter, EUR 24k | Growth, EUR 54k | Scale, EUR 96k |
-| Success share (15% of recovered half) | EUR 7.5k | EUR 19k | EUR 56k |
+| Success share (15% of recovered half; negotiated savings not counted) | EUR 7.5k | EUR 19k | EUR 56k |
 | **Customer pays per year** | **EUR 31.5k** | **EUR 73k** | **EUR 152k** |
 | Share of value we capture | 19% | 19% | 14% |
 | Customer's payback | about 2 months | about 2 months | under 2 months |
@@ -144,17 +164,20 @@ Checks:
 
 ### Why this shape
 
-- **It prices the value we create.** The fee pays for the time we save, the share pays
-  for the money we recover. For the EUR 100M example: EUR 60k fee plus about EUR 25–50k
-  share is about **25% of the value** created, and below the cost of one strategic
-  buyer (about EUR 100k).
+- **It prices the value we create.** The fee pays for the capacity we give back, the
+  share pays for the money we recover or save. For the EUR 100M example: EUR 54k fee plus
+  about EUR 19k share is about **19% of the value** created, and below the cost of one
+  strategic buyer (about EUR 98k).
 - **It is cheaper than the alternatives.** A Coupa licence costs about USD 93k a year and
   still needs people to do the work. A new buyer costs EUR 70–100k a year and is hard to
   find.
 - **The success share alone would be the wrong model.** As we work, suppliers stop
   overcharging and recoveries shrink. Line stops that never happened are hard to bill.
   The fee carries the business; the share makes the first purchase easy and keeps us on
-  the CFO's side.
+  the CFO's side, and negotiated savings keep it alive after the first clean-up.
+- **The price stays where it is.** About 15–20% of the value and a two-month payback is
+  a fair ask for a new vendor; going lower buys no trust and makes us look like a cheap
+  tool.
 - **Seats are the wrong unit.** The agents do the work, so the customer needs fewer
   seats, not more.
 
@@ -195,12 +218,16 @@ reason to stay.
 
 1. Money: what leaks after the contract is signed (Hackett: up to 16% of negotiated
    savings), and what our agents found at Acme on the first evening.
-2. Time: buyers lose 20–40% of their time to routine work; the Head of Procurement does
-   not carry contract dates in her head. Our agents do the routine work and hand over
-   decisions.
-3. Price: one fee per plant plus 15% of what we recover; about EUR 73k a year for a
-   EUR 100M manufacturer against about EUR 390k of value.
-4. Upside: one avoided hour of line stop is worth EUR 50–120k.
+2. Time as capacity: buyers lose 20–40% of their time to routine work, and buyers are
+   hard to hire. The Head of Procurement does not carry contract dates in her head; our
+   agents do the routine work and hand over decisions. "The next buyer you do not have
+   to hire."
+3. Price: one fee per plant plus 15% of what we recover or save, paid when the money is
+   real; about EUR 73k a year for a EUR 100M manufacturer against about EUR 390k of value.
+4. Upside: Shortage Radar watches the line from the Growth tier up; one avoided hour of
+   line stop is worth EUR 50–120k.
+
+Industry numbers are presented as estimates; the evidence is Acme.
 
 ## 6. Still open
 

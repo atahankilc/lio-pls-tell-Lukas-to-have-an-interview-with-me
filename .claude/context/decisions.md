@@ -430,3 +430,13 @@ EUR 75–200M at EUR 8,000; Enterprise custom), plus 15% of verified recoveries 
 fee; entry is a free one-week leakage scan, then a 60-day pilot paid only by the success share (20%).
 The pitch opens with money and time savings; line-stop risk is the upside. No email to the Head of
 Procurement about her cost of contract drift (user: "dont send email"). Name and brand stay open (Q-041).
+
+## D-046: Business model refined (Sat 12 Dec; user, on Claude's proposal)
+Refines D-045; prices unchanged. In `docs/pitch/business-model-research.md`: (1) recoveries are billed
+only when the money is in (credit note, corrected invoice or payment), not at the decision; (2) the 15%
+share also covers negotiated savings against the contract price for the first 12 months, both kinds
+together capped at the annual fee; Negotiator and Shortage Radar are included from the Growth tier, line
+risk is not billed per event; (3) time is pitched as capacity ("the next buyer you do not have to
+hire"), not as a cost cut; (4) tiers carry a supplier limit (25 / 75 / 250), whichever limit is reached
+first sets the tier; (5) a 12-month contract follows the pilot; the scan runs on read-only exports.
+Industry figures are presented as estimates. User: "evet dokümana işle ve pushla".
