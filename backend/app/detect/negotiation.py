@@ -64,8 +64,7 @@ def _src(path, page=None) -> str:
 def position(customer_id: str, supplier: str, part: str, today: date | None = None) -> dict:
     """The negotiation brief for one supplier and part. Every list item has a `source`."""
     today = today or date.today()
-    sup = _rows(customer_id, "SELECT supplier, name FROM cv_supplier WHERE nk(supplier) = nk(?)", [supplier])
-    names = [r["name"] for r in sup if r.get("name")] or [supplier]
+    supplier, names = resolve_supplier(customer_id, supplier)
     name_match = " OR ".join("nk(supplier) LIKE '%' || nk(?) || '%'" for _ in names)
     out: dict = {"supplier": supplier, "supplier_name": names[0], "part": part, "gaps": []}
 
@@ -141,7 +140,7 @@ def position(customer_id: str, supplier: str, part: str, today: date | None = No
     if asked and q:
         out["increase_per_year"] = {"amount": round((asked["to"] - asked["from"]) * q, 2),
                                     "currency": asked.get("currency") or v.get("currency"),
-                                    "basis": f"({asked['to']} - {asked['from']}) x {q:g} units a year"}
+                                    "basis": f"({asked['to']} - {asked['from']}) x {q:,.0f} units a year"}
     elif not q:
         out["gaps"].append("no order lines for this part and supplier in the last 12 months")
     if asked and contract_price and contract_price["price"] is not None:
@@ -153,8 +152,48 @@ def position(customer_id: str, supplier: str, part: str, today: date | None = No
         if q:
             out["above_contract_per_year"] = {"amount": round((asked["to"] - cp) * q, 2),
                                               "currency": contract_price.get("currency"),
-                                              "basis": f"({asked['to']} - {cp}) x {q:g} units a year"}
+                                              "basis": f"({asked['to']} - {cp}) x {q:,.0f} units a year"}
     return out
+
+
+def resolve_supplier(customer_id: str, supplier: str) -> tuple[str, list[str]]:
+    """The supplier's key in the data and its names, from a key or a name as a case may carry it
+    ('SUP-7', 'Nordwind Castings GmbH'). Unknown: the given value as both."""
+    rows = _rows(customer_id, "SELECT supplier, name FROM cv_supplier WHERE nk(supplier) = nk(?) OR (length(nk(name)) >= 4 "
+                              "AND (nk(?) LIKE '%' || nk(name) || '%' OR nk(name) LIKE '%' || nk(?) || '%'))",
+                 [supplier, supplier, supplier])
+    exact = [r for r in rows if _norm(r["supplier"]) == _norm(supplier)]
+    pick = exact or (rows if len({_norm(r["supplier"]) for r in rows}) == 1 else [])
+    if not pick:
+        return supplier, [supplier]
+    return pick[0]["supplier"], [r["name"] for r in pick if r.get("name")] or [supplier]
+
+
+def split_parts(v) -> list[str]:
+    """A case's part field may hold one part or a list ('P-1, P-2')."""
+    if isinstance(v, list | tuple):
+        return [str(x).strip() for x in v if str(x).strip()]
+    return [x.strip() for x in re.split(r"[,;|]+", str(v or "")) if x.strip()]
+
+
+def notice_parts(customer_id: str, supplier: str, today: date | None = None) -> list[str]:
+    """Parts with a price increase in the supplier's notices: the current ones (taking effect from a month ago, or
+    still to be answered), else all."""
+    today = today or date.today()
+    _, names = resolve_supplier(customer_id, supplier)
+    match = " OR ".join("nk(supplier) LIKE '%' || nk(?) || '%'" for _ in names)
+    rows = _rows(customer_id, f"SELECT DISTINCT part_number, (dt(effective_date) >= ? OR dt(response_deadline) >= ?) AS cur "
+                              f"FROM doc_supplier_notice WHERE ({match}) AND part_number IS NOT NULL "
+                              f"AND num(new_value) > num(old_value)", [today - timedelta(days=30), today, *names])
+    cur = sorted({r["part_number"] for r in rows if r.get("cur")})
+    return cur or sorted({r["part_number"] for r in rows})
+
+
+def case_parties(subject: dict) -> tuple[str | None, list[str]]:
+    """Supplier and parts from a case subject, whatever keys the case was opened with."""
+    sup = next((subject[k] for k in ("supplier", "supplier_id", "supplier_name") if subject.get(k)), None)
+    parts = next((split_parts(subject[k]) for k in ("part", "part_number", "parts") if subject.get(k)), [])
+    return sup, parts
 
 
 def _norm(v) -> str:
@@ -163,7 +202,8 @@ def _norm(v) -> str:
 
 class PricePositionArgs(BaseModel):
     case_id: int | None = Field(None, description="the price case; defaults to the case of this turn")
-    part: str | None = Field(None, description="the part, if the case names several or none")
+    part: str | None = Field(None, description="only this part; by default every part the case names, or, if it names "
+                                               "none, every part in the supplier's price notices")
 
 
 @tool("price_position", "The negotiation brief for a price case, built from the data with a source on every line: the "
@@ -181,11 +221,24 @@ async def price_position(ctx: ToolContext, args: PricePositionArgs) -> str:
         if c is None or (ctx.customer_id and c.customer_id != ctx.customer_id):
             raise ToolError(f"case {case_id} not found for this customer")
         subject, customer_id = dict(c.subject or {}), c.customer_id
-    supplier, part = subject.get("supplier"), args.part or subject.get("part")
-    if not supplier or not part:
-        raise ToolError("the case names no supplier and part; pass part, and make sure the case's subject has the supplier")
-    out = await asyncio.to_thread(position, customer_id, supplier, part)
-    return json.dumps(out, default=str, ensure_ascii=False)
+    supplier, parts = case_parties(subject)
+    if not supplier:
+        raise ToolError("the case names no supplier; update the case's subject with the supplier first")
+    parts = split_parts(args.part) if args.part else parts
+    if not parts:
+        parts = await asyncio.to_thread(notice_parts, customer_id, supplier)
+    if not parts:
+        raise ToolError("the case names no part and the supplier's notices name none; pass part")
+    briefs = [await asyncio.to_thread(position, customer_id, supplier, p) for p in parts[:8]]
+    if len(briefs) == 1:
+        return json.dumps(briefs[0], default=str, ensure_ascii=False)
+    total: dict[str, float] = {}
+    for b in briefs:
+        if b.get("increase_per_year"):
+            cur = b["increase_per_year"]["currency"] or "?"
+            total[cur] = round(total.get(cur, 0.0) + b["increase_per_year"]["amount"], 2)
+    return json.dumps({"supplier": briefs[0]["supplier"], "parts": [b["part"] for b in briefs],
+                       "increase_per_year_total": total, "briefs": briefs}, default=str, ensure_ascii=False)
 
 
 SAVING_VERSION = 1
@@ -208,11 +261,24 @@ def saving(customer_id: str, supplier: str, part: str, resolution: str, agreed: 
         raise ValueError(f"resolution {resolution!r} needs the agreed unit price")
     return {"amount": round((asked["to"] - agreed) * q, 2), "currency": asked.get("currency"),
             "asked": asked["to"], "agreed": agreed, "from": asked["from"], "annual_quantity": q,
-            "basis": f"({asked['to']} - {agreed}) x {q:g} units a year", "source": asked["source"],
+            "basis": f"({asked['to']} - {agreed}) x {q:,.0f} units a year", "source": asked["source"],
             "evaluator_version": SAVING_VERSION}
 
 
 PRICE_CASE_TYPE = "supplier_price_increase"
+
+
+def _sum_savings(found: list[dict]) -> dict | None:
+    """One saving per case: one part as is; several in one currency added up (mixed currencies: the largest)."""
+    if len(found) <= 1:
+        return found[0] if found else None
+    cur = {x["currency"] for x in found}
+    if len(cur) > 1:
+        return max(found, key=lambda x: x["amount"])
+    return {"amount": round(sum(x["amount"] for x in found), 2), "currency": found[0]["currency"],
+            "parts": [{k: x[k] for k in ("asked", "agreed", "from", "annual_quantity", "source")} for x in found],
+            "basis": "; ".join(x["basis"] for x in found), "source": ", ".join(sorted({x["source"] for x in found})),
+            "evaluator_version": SAVING_VERSION}
 
 
 def close_saving(case, resolution: str, agreed: float | None = None) -> dict | None:
@@ -226,7 +292,14 @@ def close_saving(case, resolution: str, agreed: float | None = None) -> dict | N
         if resolution == "negotiated" and agreed is None:
             from app.runtime.decisions import mandate
             agreed = (mandate(case.id) or {}).get("unit_price")  # without a stated figure: the mandate it closed under
-        sv = saving(case.customer_id, subject.get("supplier") or "", subject.get("part") or "", resolution, agreed)
+        supplier, parts = case_parties(subject)
+        if supplier and not parts:
+            parts = notice_parts(case.customer_id, supplier)
+        if resolution == "negotiated" and len(parts) > 1:
+            from app.runtime.decisions import mandate
+            parts = [p for p in parts if _norm(p) == _norm((mandate(case.id) or {}).get("part"))] or parts[:1]
+        found = [x for x in (saving(case.customer_id, supplier or "", p, resolution, agreed) for p in parts) if x]
+        sv = _sum_savings(found)
     except Exception:  # noqa: BLE001  a saving we cannot compute never blocks a close
         logging.getLogger("detect.negotiation").warning("no saving for case %s", case.id, exc_info=True)
         return None

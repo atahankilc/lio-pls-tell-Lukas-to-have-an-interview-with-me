@@ -102,3 +102,23 @@ async def test_the_tool_reads_the_case(market):
     out = json.loads(await get_tool("price_position").fn(ToolContext(agent_id="a", customer_id="testco"),
                                                          get_tool("price_position").args_model(case_id=cid)))
     assert out["asked_increase"]["to"] == 2.4
+
+
+async def test_a_case_with_a_supplier_name_and_no_part_gets_every_notice_part(market):
+    assert negotiation.resolve_supplier("testco", "Nordwind Castings GmbH")[0] == "NW-01"
+    assert negotiation.split_parts("PART-A, PART-B; PART-C") == ["PART-A", "PART-B", "PART-C"]
+    assert negotiation.notice_parts("testco", "NW-01", TODAY) == ["PART-A"]
+    with session() as s:
+        if s.get(Customer, "testco") is None:
+            s.add(Customer(id="testco", name="Test Co"))
+        c = Case(customer_id="testco", type="supplier_price_increase", title="t",
+                 subject={"supplier_id": "Nordwind Castings GmbH", "contract": "K-1"}, stage="detected", status="open")
+        s.add(c)
+        s.flush()
+        cid = c.id
+    tool = get_tool("price_position")
+    out = json.loads(await tool.fn(ToolContext(agent_id="a", customer_id="testco"), tool.args_model(case_id=cid)))
+    assert out["supplier"] == "NW-01" and out["annual_volume"]["quantity"] == 10000
+    with session() as s:
+        case = s.get(Case, cid)
+    assert negotiation.close_saving(case, "rejected_contract_held")["amount"] == 3000.0
