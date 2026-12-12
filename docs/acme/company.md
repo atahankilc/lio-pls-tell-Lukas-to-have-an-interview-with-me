@@ -39,6 +39,18 @@ Behaviour to plan for: they answer only what is asked, are busy and a little ske
 like it when we have read the data, know only the past, do not speak for suppliers, and
 telling them something does not change any data.
 
+How decisions reach them (from their replies to our decision requests, Sat 12 Dec; D-056):
+- Policy PP-07 gives value limits per role and sends every action without a rule to the Head of Procurement as an
+  exception, so MV received about three in four of our decision requests. She answers in minutes but writes the
+  same guardrails again and again.
+- Her standing pattern: no-cost supplier chases (earlier or split delivery, holds) may go ahead without asking; any
+  spend, booking, accepted date, charge, settlement or notice comes back to her, in writing and documented under
+  PP-07. She names owners: quality and drawings to CW, physical movement and shipment checks to RP, supplier
+  messages and planning to FB (with RP), contract wording to Legal.
+- FB wants to see supplier messages before they go out in his name and routes contract and formal-claim questions
+  to the category lead and Legal with MV.
+- The learned instructions live as `guidance` claims per person in the live database, with their quotes.
+
 ## Suppliers
 
 Six, one folder each in the portal under `suppliers/<ID>_<Name>/`, IDs of the form

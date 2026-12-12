@@ -65,6 +65,8 @@ Schäfer, on site Sat about 10:00 to 12:00), or **docs**.
 | Q-051 | When a person grants "stop asking me" for a scope (D-055), should drafts in that scope that are already waiting go out at once? Now they stay held until approved one by one. | user |
 | Q-052 | The user's "kendin yap" idea: may agents also take easy decisions themselves (no decision request) in a trusted scope, and what makes a decision "easy" (amount, case type, reversibility)? Now grants cover mail only; decisions still go to the decider. | user |
 | Q-053 | Turn decision requests back to the in-app channel (`DECISION_CHANNEL=app`, D-054) later? The user kept mail "for now". | user |
+| Q-054 | Scorecard baselines (D-049): minutes an Acme buyer spends on one supplier problem today, and the line-stop cost or chargeback rate in Acme's customer contracts. Without them "vs baseline" and "disruption avoided" stay empty. One mail to Acme, held on the user's word ("maili şimdilik atma"). | MV, FB; user to release the mail |
+| Q-055 | Who decides a matter while both the Plant Manager (out of office to 21 Dec) and the CPO are absent? Case #7 / request #14 is stuck since 07:49. The org chart and PP-07 deputies may answer it. | data (org chart), MV |
 
 ## Answered
 
