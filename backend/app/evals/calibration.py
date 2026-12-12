@@ -36,11 +36,14 @@ def current_version(judge: str) -> str:
     return str(e.version) if e else "?"
 
 
-def latest(judge: str, version: str | None = None) -> JudgeCalibration | None:
+def latest(judge: str, version: str | None = None, split: str = "heldout") -> JudgeCalibration | None:
+    """The latest calibration of a judge version on one split. Only held-out runs decide or are reported:
+    a dev run is the half the judge was tuned on."""
     version = version or current_version(judge)
     with session() as s:
         return s.scalars(select(JudgeCalibration).where(JudgeCalibration.judge == judge,
-                                                        JudgeCalibration.version == version)
+                                                        JudgeCalibration.version == version,
+                                                        JudgeCalibration.split == split)
                          .order_by(JudgeCalibration.id.desc())).first()
 
 
@@ -254,7 +257,12 @@ def status() -> dict:
     rows.append({"name": MAIL_JUDGE, "kind": "judge (pre-send mail checker)", "version": current_version(MAIL_JUDGE),
                  "active": True, "used": bool(mail and mail.calibrated), "calibration": _cal(mail),
                  "alarm": alarm(MAIL_JUDGE), "pass_rates": _pass_rates(MAIL_JUDGE)})
-    return {"evaluators": rows, "gold": gold.status(), "bar": {"tpr": BAR, "tnr": BAR, "min_per_label": MIN_PER_LABEL}}
+    return {"evaluators": rows, "gold": gold.status(), "bar": {"tpr": BAR, "tnr": BAR, "min_per_label": MIN_PER_LABEL},
+            "reported_split": "heldout",
+            "labels_note": ("Label sources: 'dev-review' is a developer-side review by Claude Code subagents that read the "
+                            "sources (not people); 'human' is a person's decision on a mail draft; 'mutation' is made bad "
+                            "by code; 'outcome' is what happened afterwards. A judge counts as calibrated only if the bar "
+                            "holds on the held-out half overall and on labels other than mutations.")}
 
 
 def _cal(c: JudgeCalibration | None) -> dict | None:

@@ -50,14 +50,14 @@ def test_export_scrubs_data_and_keeps_words(shop):
     _, out = shop
     add_thread("Fjord Fasteners order OR-55123", [
         ("out", ("Dear Ola,\nIs order OR-55123 (1,200 bolts, EUR 4,500) from Fjord Fasteners AS on time? "
-                 "Ingrid at Fjord said PO4500318981 ships Friday.")),
+                 "Ingrid at Fjord said PO4500990017 ships Friday.")),
         ("in", "hi lea. fjord is always late, ask ingrid. reach me at ola@buyer.test. in 2026 we fix it.\nola")])
     add_thread("never sent", [("out", "dry run only")], dry=True)
     [path] = export.export(out)
     text = path.read_text()
     assert path.name == "widgetco-on.md" and text.startswith("# Ola Nordmann (ON), Plant Buyer")
     assert "@" not in text and "[address]" in text
-    for leak in ("Fjord", "fjord", "OR-55123", "1,200", "4,500", "Ingrid", "ingrid", "4500318981"):
+    for leak in ("Fjord", "fjord", "OR-55123", "1,200", "4,500", "Ingrid", "ingrid", "4500990017"):
         assert leak not in text, leak
     assert "the bolts vendor in NO" in text and "[an order number]" in text and "[a quantity] bolts" in text
     assert "[an amount]" in text and "a contact at the bolts vendor in NO" in text
