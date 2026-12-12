@@ -129,7 +129,9 @@ class UpdateCaseArgs(BaseModel):
     stage: str | None = Field(default=None, description="detected | evidenced | routed | action_out | awaiting | decided | "
                               "executing | verified. Closing is close_case")
     next_action: str | None = Field(default=None, description="What you do next")
-    next_action_at: str | None = Field(default=None, description="ISO time when; this wakes you. At most 30 minutes ahead; later times are brought forward")
+    next_action_at: str | None = Field(default=None, description="ISO time when; this wakes you. Kept near (later times are brought forward), except "
+                                "when a supplier gave a date: with waiting_on supplier and their words in wait_reason, set "
+                                "their date; their reply wakes you earlier")
     waiting_on: str | None = Field(default=None, description='"" | supplier | decision | customer | data | watch '
                                    '(watch: nothing can be done now, e.g. the goods already left the supplier; the '
                                    'case sleeps until next_action_at, such as the arrival date)')
@@ -163,7 +165,7 @@ async def update_case(ctx: ToolContext, args: UpdateCaseArgs) -> str:
         reason = args.wait_reason if args.wait_reason is not None else (c.wait_reason if nxt is None else "")
         stage = args.stage or c.stage
         waiting = args.waiting_on if args.waiting_on is not None else c.waiting_on
-        nxt, capped = cases.cap_schedule(nxt, waiting)
+        nxt, capped = cases.cap_schedule(nxt, waiting, reason)
         if stage == "awaiting" and (not waiting or not (nxt or c.next_action_at)):
             raise ToolError("awaiting needs waiting_on and next_action_at (when you follow up)")
         if stage != "awaiting" and args.waiting_on is None and args.stage:

@@ -35,6 +35,9 @@ def is_no_action(option: dict) -> bool:
 # Our own next look at a case is never far away (D-045): a counterpart's later date is context, not a reason to sit.
 MAX_WAIT = timedelta(minutes=float(os.environ.get("CASE_MAX_WAIT_MINUTES", "30")))
 IDLE_PUSH = timedelta(minutes=30)
+# A supplier who gave a date is not chased before it (user, D-062): their mail wakes the owner anyway, so looking
+# every few minutes only spends money. Bounded so a wrong date cannot park a case for long.
+SUPPLIER_DATE_MAX = timedelta(days=float(os.environ.get("CASE_SUPPLIER_DATE_MAX_DAYS", "4")))
 STALL_AFTER = 3
 
 
@@ -132,12 +135,16 @@ def parse_when(value: str | None) -> datetime | None:
     return d
 
 
-def cap_schedule(next_action_at: datetime | None, waiting_on: str | None = None) -> tuple[datetime | None, bool]:
+def cap_schedule(next_action_at: datetime | None, waiting_on: str | None = None,
+                 wait_reason: str | None = None) -> tuple[datetime | None, bool]:
     """Bring a wake time to at most MAX_WAIT from now. Returns the time and whether it was moved. A case only being
-    watched (the goods already left the supplier) sleeps until its own date; mail about it still wakes the owner."""
+    watched (the goods already left the supplier) sleeps until its own date; a case waiting on a supplier who gave a
+    date (in wait_reason) sleeps until that date, at most SUPPLIER_DATE_MAX. Mail about either still wakes the owner."""
     limit = now() + MAX_WAIT
     if waiting_on == "watch":
         return next_action_at, False
+    if waiting_on == "supplier" and (wait_reason or "").strip():
+        limit = now() + SUPPLIER_DATE_MAX
     if next_action_at and next_action_at > limit:
         return limit, True
     return next_action_at, False
@@ -148,7 +155,9 @@ def capped_note(moved: bool) -> str:
         return ""
     return (f" Your next look is capped at {int(MAX_WAIT.total_seconds() // 60)} minutes: a counterpart's later date "
             "stays as wait_reason, but on the next wake move the case another way (close it on the evidence, or ask "
-            "the decider to choose between outcomes) instead of waiting for that date.")
+            "the decider to choose between outcomes) instead of waiting for that date. Only a supplier's own date "
+            "(waiting_on supplier, their words in wait_reason) lets the case sleep until then; their reply wakes you "
+            "earlier.")
 
 
 # ---------- exit check ----------

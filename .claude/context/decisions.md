@@ -639,3 +639,12 @@ open case moves to `watch` too, except while it waits on a person at the custome
 terms-mismatch findings carry no amount (a difference in terms is not money at risk until someone prices it). The
 one-off revaluation of open cases from D-060 lives in `detect/revalue.py` ("Uygulamada kalan işler", applied
 20:4x on 12 cases).
+
+## D-062: A supplier's own date is not chased before it
+
+User, Sat 12 Dec ~21:10 ("evet, ikisini de yap"). Found at 21:03: 30 of 33 case wakes since 20:00 sent nothing
+(about 2 USD), because the 10-minute wait cap (D-045, D-058) woke cases whose suppliers had promised Monday. Now a
+case waiting on a supplier, with the supplier's date in its words in wait_reason, sleeps until that date, at most
+`CASE_SUPPLIER_DATE_MAX_DAYS` (default 4); the supplier's reply still wakes the owner at once. Waits on people at
+the customer, on data, or without a stated date keep the short cap. Replaces the supplier part of D-045's "never a
+long sit".

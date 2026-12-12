@@ -86,7 +86,8 @@ async def test_waits_are_dated_and_short(world):
     await call("update_case", ctx(agent), case_id=cid, stage="awaiting", waiting_on="supplier", next_action_at=in_hours(9),
                wait_reason="the supplier promised the corrected confirmation by Tuesday")
     c = case(cid)
-    assert c.status == "waiting_supplier" and c.next_action_at <= now() + cases.MAX_WAIT
+    # D-062: a supplier's own date is kept (their reply wakes the owner earlier)
+    assert c.status == "waiting_supplier" and c.next_action_at > now() + cases.MAX_WAIT
     assert "Tuesday" in c.wait_reason
     with pytest.raises(ToolError, match="close_case"):
         await call("update_case", ctx(agent), case_id=cid, stage="closed")

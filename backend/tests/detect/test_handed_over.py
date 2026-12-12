@@ -70,3 +70,12 @@ def test_a_terms_mismatch_carries_no_amount():
     f = [{"case_type": "terms_mismatch", "amount": 500.0, "currency": "EUR", "summary": "Incoterm differs"}]
     detectors.drop_order_value(f)
     assert f[0]["amount"] is None and "order value 500.00 EUR" in f[0]["summary"]
+
+
+def test_a_supplier_date_is_kept_but_bounded_and_other_waits_stay_near():
+    monday = cases.now() + timedelta(days=2)
+    assert cases.cap_schedule(monday, "supplier", "“We will reply on Monday 14 December.”") == (monday, False)
+    assert cases.cap_schedule(monday, "supplier", "")[1] is True  # no date of theirs: stays near
+    assert cases.cap_schedule(monday, "customer", "Maren said Monday")[1] is True  # people at the customer: near
+    far, moved = cases.cap_schedule(cases.now() + timedelta(days=30), "supplier", "next quarter")
+    assert moved and far <= cases.now() + cases.SUPPLIER_DATE_MAX
