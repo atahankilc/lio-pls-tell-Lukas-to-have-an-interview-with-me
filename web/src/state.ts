@@ -99,7 +99,7 @@ export function objectiveOf(s: WorldState, agentId: string): ObjectiveState | nu
   return mine[0] ?? null;
 }
 
-/** Intake: every file of a customer is read once at ingestion (D-029). Fed by document.indexed. */
+/** Intake: every file of a customer is read once at ingestion (D-030). Fed by document.indexed. */
 export interface IntakeState {
   indexed: number;
   failed: number;

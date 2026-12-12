@@ -1,4 +1,4 @@
-"""Agents' tools on the knowledge layer (D-029): claims, the company model, indexed documents.
+"""Agents' tools on the knowledge layer (D-030): claims, the company model, indexed documents.
 
 Agents read through these tools and write claims only through `note`, whose trust is set here from the
 source, never by the agent.

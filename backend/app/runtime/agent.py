@@ -235,7 +235,7 @@ def _tool_defs(names: list[str]) -> tuple[list[dict], list[str]]:
 
 
 def _briefing(customer_id: str | None, case_ids: list[int]) -> tuple[str, dict]:
-    """The knowledge-layer briefing (D-029); without a customer, a short note."""
+    """The knowledge-layer briefing (D-030); without a customer, a short note."""
     if not customer_id:
         return "", {}
     try:

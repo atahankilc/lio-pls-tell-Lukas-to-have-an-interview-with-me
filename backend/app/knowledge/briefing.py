@@ -1,4 +1,4 @@
-"""What each turn sees (D-029, foundations §4.4): a capped customer card and the task context.
+"""What each turn sees (D-030, foundations §4.4): a capped customer card and the task context.
 
 Replaces the recency briefing of notes. Returns the text and the ids it injected, so a turn can record
 what it was shown and later evals can measure whether it was used.

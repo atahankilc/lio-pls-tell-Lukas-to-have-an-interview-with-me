@@ -70,7 +70,7 @@ Step-1 result with checker-v3 (00:21–01:05 UTC): 13 cases (9 awaiting supplier
 "one clear ask"; to be measured on a labelled set in step 4, not loosened by eye); USD 1.23 for 20 turns.
 Committed as 58f83bc (not pushed).
 
-**Sat 12 Dec, foundations step 2 (knowledge foundation) built, D-029.** Contract in
+**Sat 12 Dec, foundations step 2 (knowledge foundation) built, D-030.** Contract in
 `docs/architecture.md` ("Knowledge layer: step 2"). Ingestion reads every file once outside the agent
 loop (junior model, quote check, `doc_<type>` SQL tables, background loop while the clock runs, USD cap per
 batch); document-type registry (`app/knowledge/seeds/doc_types.json`); company model from the customer's

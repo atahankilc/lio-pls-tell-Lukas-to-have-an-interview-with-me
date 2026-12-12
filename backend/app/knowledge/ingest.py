@@ -1,4 +1,4 @@
-"""Ingestion: every file is read once, outside the agent loop (foundations §4.1, D-029).
+"""Ingestion: every file is read once, outside the agent loop (foundations §4.1, D-030).
 
 Per file: the transcript (text layer, or the vision reader for scans; cached by checksum, so
 `read_document` serves the same text later without a model call), then one cheap-model call that

@@ -94,7 +94,7 @@ def coverage(customer: Customer) -> dict:
     opened_sha: dict[str, set[str]] = defaultdict(set)
     read_paths, table_paths = set(), set()
     last_open: dict[str, datetime] = {}
-    # Read at ingestion (D-029): every indexed version counts as read, like an agent's own read.
+    # Read at ingestion (D-030): every indexed version counts as read, like an agent's own read.
     for path, sha in indexed:
         opened_sha[path].add(sha)
         read_paths.add(path)

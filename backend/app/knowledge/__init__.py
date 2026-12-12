@@ -1,4 +1,4 @@
-"""Knowledge layer (D-020, D-021, D-029; foundations §4): records from ingestion, the company model as
+"""Knowledge layer (D-020, D-021, D-030; foundations §4): records from ingestion, the company model as
 master data, claims about entities, and the briefing each turn sees. See docs/architecture.md.
 """
 from app.knowledge import models, store, tools  # noqa: F401

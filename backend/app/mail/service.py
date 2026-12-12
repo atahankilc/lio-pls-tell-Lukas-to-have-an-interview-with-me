@@ -783,7 +783,7 @@ def is_auto_reply(msg: InboundMessage) -> bool:
 
 
 def _availability_claim(t: MailThread, m: MailMessage, msg: InboundMessage) -> None:
-    """An automatic reply becomes an availability claim on the person it came instead of (D-029)."""
+    """An automatic reply becomes an availability claim on the person it came instead of (D-030)."""
     if not t.customer_id:
         return
     try:

@@ -255,7 +255,7 @@ subdomain `team.atem-lab.com` (user: "alt domain olsun"), added in Resend on 12 
 receiving on (region eu-west-1); its DNS records (DKIM TXT, two SPF CNAMEs, one MX) go into GoDaddy.
 Open: the 100/day quota caps how much the agents can mail.
 
-## D-029: Step 2 contracts accepted: ingestion, document types, company model, claims, layered briefing (Sat 12 Dec; user)
+## D-030: Step 2 contracts accepted: ingestion, document types, company model, claims, layered briefing (Sat 12 Dec; user)
 
 The user approved the "Knowledge layer: step 2" section of `docs/architecture.md`: "onaylıyorum,
 koda geç". Every file is read once outside the agent loop with a cheap model and a USD cap per batch;

@@ -148,7 +148,7 @@ const DOC_TYPE: Record<string, string> = {
   table: "table", other: "document",
 };
 
-/** Intake: the customer's files being read once, outside the agents (D-029). */
+/** Intake: the customer's files being read once, outside the agents (D-030). */
 function Intake({ s }: { s: WorldState }) {
   const entries = Object.entries(s.intake).filter(([, i]) => i.indexed + i.pending + i.failed > 0);
   if (!entries.length) return null;
