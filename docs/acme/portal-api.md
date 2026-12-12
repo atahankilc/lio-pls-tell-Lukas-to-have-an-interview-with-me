@@ -44,6 +44,34 @@ operations map directly onto agent tools.
 Design consequence: the product should re-read current state and diff by checksum, not
 depend on a snapshot taken at kickoff.
 
+### What the drops look like (observed Sat 12 Dec 2026)
+
+Three drops by Sat midday (about Fri 22:06, Sat 08:20, Sat 11:00 Berlin; times from our
+20-minute sync, so approximate). Each adds 7 to 9 files and changes about 5. The pattern
+repeats: ERP tables (orders, receipts, stock, shipments) are rewritten; new documents land in
+supplier folders (order confirmations, shipping advice, notices, a contract redline, a capacity
+offer, a revised schedule); Acme context files change (policy change sheet, plan, org chart);
+and each drop brings an `acme/news/*.json` that foreshadows the next problem (e.g. a raw
+material lead-time story before a supplier's lead-time notice).
+
+**The drops are scripted, not caused by our mail.** Evidence:
+
+- All news files carry the same `generated_at` (Fri 11 Dec, 19:00, kickoff), with
+  `published_at` times spread over the following hours: the timeline was generated at once.
+- Document metadata puts creation shortly before each drop, in one case before we had asked
+  the supplier about that order at all.
+- The one strong correlation (we asked a supplier about a contract renewal, its redline arrived
+  the next morning) does not hold up: the redline ignores what we proposed and adds terms of
+  its own, and the supplier persona had announced it hours earlier. Personas know the script
+  and may hint at upcoming documents.
+- Some apparent links run the other way: our agents mailed about new documents after they
+  landed.
+- File URLs carry no team id, so all teams likely see the same data.
+
+This matches the organisers' line below ("talking to anyone does not change the data"). What
+we can show is not that mail moves the data, but that the company notices an unannounced drop
+by itself and reacts correctly.
+
 ## Data conventions
 
 - **Column names, delimiters, encodings and date formats differ between files. That is
