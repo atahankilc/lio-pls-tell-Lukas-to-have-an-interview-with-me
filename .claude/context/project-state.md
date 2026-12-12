@@ -1,6 +1,6 @@
 # Project state
 
-_Last updated: Sat 12 Dec 2026, 22:35 CET. Update this file whenever the state changes._
+_Last updated: Sat 12 Dec 2026, 23:05 CET. Update this file whenever the state changes._
 
 ## Phase
 
@@ -34,6 +34,22 @@ benchmark runs (separate databases, not in the turns table; C's reports).
     (OpenAI failing); rerun once the provider works.
   - The 3D world (UI session): post office, rulebooks with learned patterns, vault, ships, jury lamp,
     data-room reader, and a timeline in place of Replay.
+- The web UI was reorganised (22:00–23:05, UI session fc21a6, pushed through d715e36). See "What is live",
+  World UI:
+  - Two screens, switched at the top centre: **Map** and **Cases**. The left dock and the Mail panel are gone.
+    The top-right figures (agents, open cases, at stake, spent) are gone too.
+  - On the map, cards fold to their tabs:
+    - Top left, "Now | Jury": what runs out first, objectives, the case funnel, scorecard tiles; the judges as
+      gauges against the bar.
+    - Top right, "For you | Learned from you": what waits for you case by case; the learned rules with the
+      person's own words.
+    - Recenter sits next to the switch; Working and Stop/Start sit in the timeline.
+  - Cases screen, no 3D: the list (search, Your move / Open / Closed / All) on the left, the case's flow chart
+    in the middle at full height (`ui/FlowChart.tsx`), and a right column with "Your move", "The case" and
+    the step picked in the chart.
+    - The vertical list view was tried and removed: the user wants the flow chart; it explains the system.
+    - "Your move" was only checked with a fake item in the browser (nothing waited for a person). Look again
+      once the company runs and a decision or held mail comes in.
 - State at 22:16: 34 open cases (28 waiting on suppliers, mostly dates on Mon 14 Dec; 6 on people at the customer),
   40 closed (23 by the agents alone, 2 after a hint).
 - Uncommitted in the tree, not the main session's: the "Langfuse vizyonumuzun gerçekleşme durumu" session (overseer
@@ -124,10 +140,13 @@ benchmark runs (separate databases, not in the turns table; C's reports).
   reviewed by their manager (D-018).
 - A real portal data drop (Fri 22:06) was synced automatically and led to new objectives
   and cases: proof on data not seen at kickoff.
-- World UI (http://localhost:5173): grows with the company, suppliers appear when
-  discovered, case pins, speech bubbles, narrator line, Now panel (objectives), data room
-  and supplier buildings show how much has been read, "follow this case" story view with
-  step cards linked to Langfuse traces, director camera.
+- World UI (http://localhost:5173) has two screens, switched at the top centre:
+  - **Map**: the 3D company with speech bubbles, the news bar and the timeline (with the run switch); folding
+    cards "Now | Jury" at top left and "For you | Learned from you" at top right; an agent opens in a left
+    panel.
+  - **Cases**: the case list, the case as a sequence chart (one row per actor, step cards linked to Langfuse
+    traces), and a right column with your move, the case summary and the picked step. `?case=<id>` opens a
+    case directly; old `?story=` links still work.
 - Langfuse: every turn traced, tool spans tagged with case ids, evaluator scores, draft
   review and CEO review scores on the judged traces; calibration queue
   `judge-calibration-v1` (21 items) waiting for human labels.
