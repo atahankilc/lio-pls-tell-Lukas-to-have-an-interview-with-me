@@ -908,7 +908,9 @@ def ingest(msg: InboundMessage, inbox: MailInbox | None = None) -> MailMessage |
         _availability_claim(t, m, msg)
     if t.kind == "supplier" and t.place_id:
         _discover_place(t.place_id, t.party_key, msg.from_address, None, t.customer_id)
-    owner = _case_owner(t) or (t.owner_agent_id if _active(t.owner_agent_id) else triage_agent(t.customer_id))
+    from app.runtime.roles import owner_for_supplier
+    owner = _case_owner(t) or (t.owner_agent_id if _active(t.owner_agent_id) else None) or (
+        owner_for_supplier(t.customer_id, t.party_key) if t.kind == "supplier" else None) or triage_agent(t.customer_id)
     if owner and owner != t.owner_agent_id:
         with session() as s:
             s.get(MailThread, t.id).owner_agent_id = owner

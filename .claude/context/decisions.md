@@ -343,3 +343,12 @@ supplier status conflicts, stale trackers, lots failed but used, and two checks 
 this data (cancelled-but-received, stock below safety). Not chased by looking at the key.
 Known limits: incoterm and drawing amounts are the affected line values (the real cost is not in the data);
 "unclaimed" means no claim record exists, since the data holds none.
+
+## D-037: The overseer, and case owners per supplier (Sat 12 Dec; user)
+Step 5 contract accepted with the two proposed choices: the overseer model decides staffing within code
+caps, and case owners are per customer and supplier. The overseer is one company-wide agent (template
+`overseer.md`, senior) woken by code on load (an owner over 15 open cases or due work older than 2 h),
+stalled cases (24 h), eval alarms, idle owners and a 6-hourly review. It staffs with `staff_supplier`
+(template-only hire, cases and threads move with it), releases with `release_owner`, and changes agents'
+configs only after an experiment of exactly that change. No agent may create, change or run evaluators
+(D-033 enforced in code). Contract: `docs/architecture.md`, "Overseer: step 5".

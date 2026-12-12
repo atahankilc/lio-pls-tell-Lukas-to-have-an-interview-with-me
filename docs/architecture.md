@@ -541,6 +541,82 @@ and runner, `benchmark.py` the key scoring. New tables: `judge_calibrations` and
 `outcome_snapshots`. API: `GET /api/evals/status` (evaluators with version, calibrated flag and
 TPR/TNR), `POST /api/evals/calibrate/{judge}`, `GET /api/evals/outcomes?customer_id=`.
 
+## Overseer: step 5 (foundations §6.2, §6.4, §10 step 5)
+
+Status: accepted (D-037). Code: `app/overseer/` (`staffing.py` load and case owners, `clock.py` wake rules,
+`tools.py`), templates `app/runtime/roles/overseer.md` and `case_owner.md`, guardrails in
+`app/management/guardrails.py` (`check_not_an_agent`, `check_tested_before_change`), `GET /api/overseer/status`.
+
+### Why now
+
+One account lead owns every case of a customer (55 open at Acme) and moves at most three per turn;
+case owners "as needed" (D-024) are never hired, because hiring was the CEO's job and the CEO is not
+seeded. The overseer is the one role that watches the whole company and changes the organisation.
+
+### Who
+
+- One persistent agent per company, not per customer: `overseer`, template
+  `app/runtime/roles/overseer.md`, tier `senior`, seeded at startup like the account lead. Place: the
+  office balcony (W-world-cast).
+- New role template `case_owner.md`: a persistent agent for one customer and **one supplier** (its
+  cases with that supplier, its mail threads, its decision requests). By supplier, because a
+  supplier's cases share contacts, threads and history; one owner per supplier never sends two
+  people's mails to the same contact.
+
+### What it may do (tools)
+
+| Group | Tools | Notes |
+|---|---|---|
+| See | `team_performance`, `agent_performance`, `compare_versions`, `budget_status`, `list_team`, `change_history`, new `company_load` (open and due cases per owner, oldest due, cases without step progress), funnel and eval status (read) | Read-only |
+| Staff | `hire_agent` **from a template only** (`case_owner`, scope = customer + supplier), new `reassign_cases` (move a supplier's open cases with their threads to an owner), `fire_agent` (open cases go back to the account lead) | Guardrails in code: headcount cap, cool-down, budget, reason that cites numbers |
+| Improve | `build_dataset`, `run_experiment`, `update_agent` | Only through the forced loop below |
+| **Not** | `create_evaluator`, `update_evaluator`, `run_evaluators`, gold sets, calibration, datasets of the judges | D-033: the overseer monitors the evals and may not change them. Removed from its tool list and refused in code for its role |
+
+### When it wakes (code decides, not the model)
+
+- **Load**: an owner has more than `OVERSEER_MAX_OPEN` open cases (default 15) or due work older than
+  `OVERSEER_MAX_DUE_HOURS` (default 2): wake with the load table.
+- **Stall**: cases with no funnel step for `OVERSEER_STALL_HOURS` (default 24).
+- **Eval alarm**: `calibration.alarm()` fires, or a judge loses its calibrated flag: wake with it. It may
+  write a note to the founder (an event and a UI line); it may not touch the judge.
+- **Idle owner**: a case owner without open cases for `OVERSEER_IDLE_HOURS` (default 6): fire it.
+- **Review**: every `OVERSEER_REVIEW_HOURS` (default 6), a review that must end in a change through the
+  loop or a written "no change" naming the metric it checked.
+
+### The forced loop for config changes (§6.4)
+
+1. A change starts as a `ChangeAttempt` with the failure cluster (trace ids, scores), the hypothesis,
+   the metric and the predicted value, written before any test.
+2. Only prompts, tiers, models, steps and procedures of agents change; never evaluators or datasets.
+3. `run_experiment` on the frozen dataset version, several runs, against the live config.
+4. `update_agent` is refused unless the experiment moved the named metric beyond its noise band and no
+   hard check regressed (code checks the experiment record).
+5. Observed value recorded against the prediction after the change has run. Staffing (hire,
+   reassign, fire) is not an experiment, but it also records the expected effect on load or the funnel
+   and the observed one 24 h later.
+
+### How the overseer is measured (§6.2)
+
+Share of changes with a written prediction (target: all, enforced), prediction error, changes that held
+on held-out data, load after staffing (due backlog, time to decision request), its own cost share of
+the company. Shown in `GET /api/evals/status` under `overseer`.
+
+### Events
+
+`agent.hired`, `agent.fired`, `agent.updated`, `case.updated` (owner changed) exist; new
+`overseer.woke` (reason, numbers) and `overseer.note` (to the founder).
+
+### Choices made (D-037)
+
+1. Staffing is decided by the overseer model within code caps (headcount `MAX_HEADCOUNT`, reason with
+   numbers, recorded prediction).
+2. Case owners per supplier. New detector cases and supplier mail on unowned threads go to the
+   supplier's owner when one exists.
+3. No agent, the overseer included, may create, change or run evaluators (refused in code); the
+   overseer changes a measured field of an agent only after `run_experiment` tried exactly that change
+   in the last 48 h. Not yet enforced: that the experiment moved the metric beyond its noise (the
+   overseer must say so in its reason).
+
 ## Events added by step 1
 
 | Type | Payload | Emitted by |

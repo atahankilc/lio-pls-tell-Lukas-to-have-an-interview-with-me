@@ -191,7 +191,8 @@ async def run(customer_id: str, today: date | None = None) -> dict:
         outcome, case_id = "unchanged", c.id if c else None
         if c is None:
             if owner and f["dedupe_key"] in new_keys:
-                case_id = await asyncio.to_thread(_open, customer_id, owner, f, run_id)
+                who = roles.owner_for_supplier(customer_id, f.get("supplier")) or owner
+                case_id = await asyncio.to_thread(_open, customer_id, who, f, run_id)
                 opened.append(case_id)
                 outcome = "opened"
             else:

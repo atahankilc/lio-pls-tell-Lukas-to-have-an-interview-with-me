@@ -251,6 +251,7 @@ async def update_agent(ctx: ToolContext, args: UpdateAgentArgs) -> str:
     if "status" in args.changes and args.changes["status"] not in ("active", "paused"):
         raise ToolError('status can be "active" or "paused"; use fire_agent to fire.')
     guardrails.check_max_steps(args.changes)
+    guardrails.check_tested_before_change(ctx.agent_id, a, args.changes, MEASURED_FIELDS)
     before = a.version
     described = change_log.describe_changes(a, args.changes)
     snap = await _snapshot(a.id)
@@ -327,6 +328,7 @@ class CreateEvaluatorArgs(BaseModel):
       "reasoning. It scores new turns from now on; run_evaluators applies it immediately.", CreateEvaluatorArgs,
       mutating=True)
 async def create_evaluator(ctx: ToolContext, args: CreateEvaluatorArgs) -> str:
+    guardrails.check_not_an_agent(ctx.agent_id)
     try:
         e = evals.create_evaluator(**args.model_dump(), by=ctx.agent_id)
     except ValueError as err:
@@ -344,6 +346,7 @@ class UpdateEvaluatorArgs(BaseModel):
       "targets, or set active false. A changed rubric scores turns again under a new evaluator version.",
       UpdateEvaluatorArgs, mutating=True)
 async def update_evaluator(ctx: ToolContext, args: UpdateEvaluatorArgs) -> str:
+    guardrails.check_not_an_agent(ctx.agent_id)
     try:
         e = evals.update_evaluator(args.name, args.changes, by=ctx.agent_id)
     except ValueError as err:
@@ -362,6 +365,7 @@ class RunEvaluatorsArgs(BaseModel):
       "scores to Langfuse. Runs on a schedule anyway; call it when you need fresh numbers now or after adding an "
       "evaluator. Returns means per evaluator and agent, and the failures with reasons.", RunEvaluatorsArgs, mutating=True)
 async def run_evaluators(ctx: ToolContext, args: RunEvaluatorsArgs) -> str:
+    guardrails.check_not_an_agent(ctx.agent_id)
     ctx.set_state(activity="Scoring recent work")
     return _json(await evals.run_evaluators(args.agent_id, limit=args.limit, since_hours=args.since_hours,
                                             names=args.names, by=ctx.agent_id))

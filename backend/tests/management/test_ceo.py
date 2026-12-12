@@ -221,20 +221,20 @@ async def test_experiment_runs_as_langfuse_experiment_on_the_dataset(company, us
 async def test_evaluator_tools(company, monkeypatch):
     a = hire()
     add_turn(a.id, status="error")
-    made = await use("create_evaluator", name="deadline_stated", description="Emails say by when an answer is needed.",
-                     applies_to="email", prompt="Pass only if the email names a date by which an answer is expected.")
-    assert "deadline_stated" in made
-    with pytest.raises(ToolError, match="rubric"):
-        await use("create_evaluator", name="vague", description="d", prompt="be good")
-    assert "inactive" in await use("update_evaluator", name="deadline_stated", changes={"active": False})
+    # D-033: agents read the evaluators and never change or run them; the system and people do
+    for name, kw in (("create_evaluator", {"name": "x", "description": "d", "prompt": "Pass only if ..." * 5}),
+                     ("update_evaluator", {"name": "no_tool_errors", "changes": {"active": False}}),
+                     ("run_evaluators", {"agent_id": a.id})):
+        with pytest.raises(ToolError, match="not changed by agents"):
+            await use(name, **kw)
     listed = await use("list_evaluators")
-    assert len(listed["evaluators"]) == 7 and "evidence_cited" in listed["code_checks_available"]
+    assert "evidence_cited" in listed["code_checks_available"]
 
     async def no_judge(**kw):
         return LLMResult(text=json.dumps({"reasoning": "r", "applicable": True, "passed": True}))
 
     monkeypatch.setattr(llm, "call", no_judge)
-    ran = await use("run_evaluators", agent_id=a.id)
+    ran = await evals.run_evaluators(a.id)
     assert ran["scored"]["no_tool_errors"][a.id] == {"mean": 0.0, "n": 1}
     perf = await use("agent_performance", agent_id=a.id)
     assert perf["scores"]["no_tool_errors"] == {"mean": 0.0, "n": 1}

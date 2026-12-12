@@ -17,5 +17,6 @@ MODULES = [
     "app.mail",         # email in and out
     "app.management",   # CEO loop: reviews, hiring, retuning, evals
     "app.evals",        # hard checks, gold sets, calibrated judges, outcome funnel (D-033)
+    "app.overseer",     # load, case owners per supplier, the forced loop (D-037)
     "app.dev.mock_world",  # dev only, active when MOCK_WORLD=1
 ]

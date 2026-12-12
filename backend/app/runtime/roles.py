@@ -111,3 +111,31 @@ def ensure_account_leads() -> list[str]:
     with session() as s:
         ids = list(s.scalars(select(Customer.id)))
     return [x for x in (ensure_account_lead(c) for c in ids) if x]
+
+
+# --------------------------------------------------------------------------- case owners per supplier (step 5)
+
+CASE_OWNER = "case_owner"
+OVERSEER = "overseer"
+
+
+def supplier_key(value) -> str | None:
+    """One spelling for a supplier reference: the id as written, lower case."""
+    if isinstance(value, list):
+        value = value[0] if len(value) == 1 else None
+    if not isinstance(value, str) or not value.strip():
+        return None
+    return value.strip().lower()
+
+
+def owner_for_supplier(customer_id: str | None, supplier) -> str | None:
+    """The active case owner of this customer and supplier, if the overseer staffed one."""
+    key = supplier_key(supplier)
+    if not customer_id or not key:
+        return None
+    with session() as s:
+        for a in s.scalars(select(Agent).where(Agent.role == CASE_OWNER, Agent.status == "active")):
+            sc = a.scope or {}
+            if sc.get("customer") == customer_id and supplier_key(sc.get("supplier")) == key:
+                return a.id
+    return None

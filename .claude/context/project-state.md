@@ -129,6 +129,10 @@ questions, 5 decision requests, 3 decided, 0 resolved. Next: new detectors for t
 (subagent working on cancelled-but-received, receipt without order, stock below safety, incoterm, drawing
 revision, unclaimed late-delivery charges, contract expiry fix), then watch whether cases reach a resolution.
 Done as D-036: recall 0.60, money-weighted 0.64; 8 new cases opened. Next: watch the funnel.
+Step 5 built (D-037): overseer plus case owners per supplier (`app/overseer/`). Parallel briefs written for
+other sessions: `docs/workstreams/F-portability.md` (Nordholz on its own DB and port), `G-detectors.md`
+(remaining checks, no access to the key), `H-langfuse.md` (project views), `W-world-cast.md` (UI: show
+workers, auditors, the mail desk, the jury and the overseer).
 Caveat: case inputs show the case as it is now, not when it was written; mail inputs are cut at check time.
 
 Earlier notes (before the retrospective):

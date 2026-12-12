@@ -144,3 +144,31 @@ def check_max_steps(changes: dict) -> None:
     lo, hi = MAX_STEPS_RANGE
     if not isinstance(v, int) or isinstance(v, bool) or not lo <= v <= hi:
         raise ToolError(f"max_steps must be a whole number from {lo} to {hi}, or null for the tier default.")
+
+
+def check_not_an_agent(actor: str) -> None:
+    """D-033: the measures are set by people and code, never by the agents they measure (the overseer included)."""
+    if actor in ("system", "human"):
+        return
+    raise ToolError("Evaluators, judges and their gold sets are not changed by agents (D-033): the people who are "
+                    "measured must not set the measure. Read them, and tell the founder with note_founder.")
+
+
+def check_tested_before_change(actor: str, agent: Agent, changes: dict, measured: tuple[str, ...],
+                               hours: int = 48) -> None:
+    """D-037: the overseer changes a measured field only after run_experiment tried exactly that change."""
+    with session() as s:
+        role = s.scalar(select(Agent.role).where(Agent.id == actor))
+    if role != "overseer":
+        return
+    wanted = {k: v for k, v in changes.items() if k in measured and v != getattr(agent, k, None)}
+    if not wanted:
+        return
+    from app.core.models import now as _now
+    from app.management.models import ExperimentRecord
+    with session() as s:
+        recs = list(s.scalars(select(ExperimentRecord).where(ExperimentRecord.agent_id == agent.id,
+                                                             ExperimentRecord.created_at > _now() - timedelta(hours=hours))))
+    if not any(all(r.candidate.get(k) == v for k, v in wanted.items()) for r in recs):
+        raise ToolError(f"Run run_experiment with exactly these changes for {agent.id} first ({sorted(wanted)}); change "
+                        "only if it moved the metric you named beyond its noise.")
