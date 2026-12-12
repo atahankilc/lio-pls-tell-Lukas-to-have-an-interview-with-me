@@ -726,3 +726,16 @@ template sync. Built (contract in `docs/architecture.md`, "Experiments that deci
   address, identifier or a known person, supplier, customer or agent (D-063, hard rule 2).
 Not live yet: needs the user's word to commit and restart the API. First real run was stopped: the OpenAI account
 answered 429 "account is not active" (billing) at 22:23.
+
+## D-068: The product is Atem; the pitch video is a general product film (Sat 12 Dec; user)
+User: "bizim ürünümüzün adı atem". The name is Atem (answers Q-041; filed as D-059 on branch `storyline`). The video is a general product pitch,
+not an Acme story: a creative opening, then a short visual tour of the product, then Acme as the example, what Atem
+did for Acme leading into the business model, then the pricing tiers in one table. Script:
+`docs/pitch/pitch-script.md`.
+
+## D-069: The pitch shows Acme's own business case with illustrative figures; Acme is on Starter (Sat 12 Dec; user; filed as D-060 on branch `storyline`)
+User: use Acme's numbers instead of the EUR 100M example, invented figures that fit the case are fine, Acme is most
+likely on the Starter tier. Script section 5 uses: spend EUR 18M, leakage stopped EUR 90k, buyer time back EUR 92k,
+value EUR 182k, Acme pays EUR 31k (fee EUR 24k + share EUR 7k), about 6:1, payback about 2 months. These are
+illustrative (Acme's spend and team size are not in its data), computed with the method in
+`docs/pitch/business-model-research.md`, and kept apart from the measured product figures, which stay real.

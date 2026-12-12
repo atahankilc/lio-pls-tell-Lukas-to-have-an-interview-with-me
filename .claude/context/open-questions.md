@@ -53,7 +53,7 @@ Schäfer, on site Sat about 10:00 to 12:00), or **docs**.
 | ID | Question | Ask |
 |---|---|---|
 | Q-040 | Concept is set (D-006). Which Acme pain is the company's first real job? Decide after data discovery (D-008). | user |
-| Q-041 | Startup name and brand (business model decided, D-051). | user |
+| Q-041 | **Answered by D-068:** the name is Atem. | user |
 | Q-042 | Stack and architecture. | user |
 | Q-043 | What is our eval story: what do we measure, on which dataset, and what improvement do we show? | user |
 
