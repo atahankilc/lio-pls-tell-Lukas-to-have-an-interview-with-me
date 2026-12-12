@@ -345,6 +345,11 @@ export class Character {
     return this.path.length ? this.path[this.path.length - 1].p : this.root.position;
   }
 
+  /** Paint the eyes with another material (the overseer's eyes glow out of her dark body). */
+  setEyes(mat: THREE.Material) {
+    for (const e of this.eyes) e.material = mat;
+  }
+
   teleport(p: THREE.Vector3) {
     this.path = [];
     this.root.position.copy(p);
@@ -529,7 +534,7 @@ export class Character {
     const s = this.sel.step(this.selected ? 1 : this.hovered ? 0.5 : 0, dt);
     const ringMat = this.ring.material as THREE.MeshBasicMaterial;
     ringMat.opacity = clamp(s, 0, 1) * 0.95;
-    this.ring.visible = s > 0.01 && pos.y < 0.5;
+    this.ring.visible = s > 0.01 && pos.y > -1 && pos.y < 2; // on the ground or on a chair
     this.ring.scale.setScalar(size * (0.9 + 0.1 * clamp(s, 0, 1.3)));
     if (this.selected) this.ring.rotation.z = t * 0.6;
 

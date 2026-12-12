@@ -524,6 +524,21 @@ async function post<T>(path: string, body?: unknown, method = "POST"): Promise<T
   return r.json();
 }
 
+/** One of the customer's or a supplier's people, as the backend knows them. */
+export interface PersonRow {
+  id: string;
+  name: string;
+  kind: string; // customer | supplier
+  place: string; // the place id they belong to
+  role: string | null; // their title, from the customer's own documents
+  unit: string | null;
+  mails_in: number;
+  mails_out: number;
+  cases: number;
+  last: string | null;
+  away: { until: string | null; since: string } | null;
+}
+
 export const api = {
   agents: () => get<AgentPublic[]>("/api/agents"),
   world: () => get<{ customers: { id: string; name: string }[]; places: PlaceRow[] }>("/api/world"),
@@ -536,6 +551,7 @@ export const api = {
   chat: (id: string, body: string, thread_id?: string) =>
     post<MessageRow>(`/api/agents/${encodeURIComponent(id)}/chat`, { body, thread_id }),
   runtimeStatus: () => get<RuntimeStatus>("/api/runtime/status"),
+  people: () => get<PersonRow[]>("/api/runtime/people"),
   resume: () => post<RuntimeStatus>("/api/runtime/resume"),
   pause: () => post<RuntimeStatus>("/api/runtime/pause"),
   workspaceFiles: (customerId: string) => get<{ count: number }>(`/api/workspace/${encodeURIComponent(customerId)}/files`),

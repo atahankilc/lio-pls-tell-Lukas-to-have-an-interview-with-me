@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { API_URL } from "./api";
+import { API_URL, api } from "./api";
 import { SPEEDS, director, type Snapshot } from "./director";
 import { World, type WorldTarget } from "./scene/World";
 import { atStake, isOpen, money, spend, type WorldState } from "./state";
@@ -42,6 +42,7 @@ export function App() {
   useEffect(() => {
     let w: World | null = null;
     let dead = false;
+    let peopleTimer = 0;
     // the mat prints its numbers in our own face, so wait for it (briefly)
     const fonts = Promise.race([document.fonts.load('600 20px "Sofia Sans Condensed Variable"'), new Promise((r) => setTimeout(r, 1200))]);
     void fonts.then(() => {
@@ -51,9 +52,14 @@ export function App() {
       w.setInset(panelOpen.current ? PANEL_W : 0); // the Now panel is open from the start
       director.attach(w);
       director.start();
+      // the people we know at the customer and its suppliers: who they are, who is away
+      const people = () => void api.people().then((rows) => w?.setPeople(rows)).catch(() => undefined);
+      people();
+      peopleTimer = window.setInterval(people, 60_000);
     });
     return () => {
       dead = true;
+      window.clearInterval(peopleTimer);
       if (w) {
         director.detach(w);
         w.dispose();

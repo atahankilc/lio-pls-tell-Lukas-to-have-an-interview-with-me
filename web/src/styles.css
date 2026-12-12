@@ -882,15 +882,28 @@ input[type="range"]::-moz-range-thumb {
 }
 
 .site-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   padding: 3px 8px 2px;
-  background: var(--kraft);
+  background: rgba(255, 255, 255, 0.94);
   color: var(--ink);
-  border-radius: 2px;
+  border-radius: 4px;
   font: 800 12.5px/1.15 var(--cond);
   letter-spacing: 0.1em;
   text-transform: uppercase;
   white-space: nowrap;
-  box-shadow: inset 0 0 0 1.5px rgba(28, 27, 24, 0.55), 0 4px 10px -3px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 1px 0 rgba(28, 27, 24, 0.08), 0 4px 12px -4px rgba(28, 27, 24, 0.25);
+}
+
+/* the place's own colour, as on its floor and wall */
+.site-name::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--site, var(--ink));
+  flex: none;
 }
 
 .tag.site.fresh .site-name {
@@ -2864,4 +2877,119 @@ a.chipbtn {
 
 .radar li.urgent .radar-when {
   color: var(--signal-ink);
+}
+
+/* ---------- the customer's and the suppliers' people ---------- */
+
+.tag.who {
+  width: auto;
+  height: auto;
+  margin: -24px 0 0 0;
+  translate: -50% 0;
+  padding: 2px 7px 1px;
+  background: rgba(255, 255, 255, 0.95);
+  border-radius: 4px;
+  font: 700 11.5px/1.2 var(--cond);
+  letter-spacing: 0.03em;
+  color: var(--ink);
+  white-space: nowrap;
+  box-shadow: 0 3px 10px -4px rgba(28, 27, 24, 0.35);
+  z-index: 900;
+}
+
+.tag.who.away {
+  color: #8a877f;
+  background: rgba(244, 243, 239, 0.95);
+}
+
+.tag.who.hover,
+.tag.who.selected {
+  z-index: 3000;
+  background: var(--ink);
+  color: #fff;
+}
+
+.person-card {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 260px;
+  padding: 14px 16px 12px;
+  background: #fff;
+  border-radius: 10px;
+  box-shadow: 0 12px 32px -12px rgba(28, 27, 24, 0.35), 0 0 0 1px rgba(28, 27, 24, 0.06);
+  pointer-events: auto;
+  color: var(--ink);
+  font-size: 13px;
+  z-index: 4000;
+}
+
+.person-card h3 {
+  margin: 0 22px 2px 0;
+  font: 800 16px/1.2 var(--cond);
+  letter-spacing: 0.02em;
+}
+
+.person-card .role {
+  color: var(--ink-2);
+  font-size: 12px;
+  margin-bottom: 10px;
+}
+
+.person-card .pc-status {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-weight: 700;
+  font-size: 11.5px;
+  margin-bottom: 10px;
+}
+
+.person-card .pc-status.ok {
+  background: #e3f4ea;
+  color: #1f7a4d;
+}
+
+.person-card .pc-status.away {
+  background: #efeee9;
+  color: #6b6860;
+}
+
+.person-card dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 12px;
+  margin: 0 0 10px;
+}
+
+.person-card dt {
+  color: var(--ink-2);
+}
+
+.person-card dd {
+  margin: 0;
+}
+
+.person-card .note {
+  font-size: 11.5px;
+  color: var(--ink-2);
+  border-top: 1px solid rgba(28, 27, 24, 0.08);
+  padding-top: 8px;
+}
+
+.person-card .x {
+  position: absolute;
+  top: 8px;
+  right: 10px;
+  border: 0;
+  background: none;
+  font-size: 18px;
+  line-height: 1;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+
+/* the jurors: the bench's label carries their scoreboard; their own tags show on hover */
+.tag.agent.juror:not(.hover):not(.selected) .tag-stack > :not(.stamps):not(.bubble) {
+  display: none;
 }

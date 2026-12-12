@@ -28,6 +28,13 @@ def pause():
     return scheduler.pause()
 
 
+@router.get("/people")
+def get_people(customer_id: str | None = None):
+    """The people we know at the customer and its suppliers: title, mail exchanged, whether they are away."""
+    from app.runtime.people import people
+    return people(customer_id)
+
+
 @router.get("/turns")
 def turns(agent_id: str | None = None, limit: int = 100):
     with session() as s:

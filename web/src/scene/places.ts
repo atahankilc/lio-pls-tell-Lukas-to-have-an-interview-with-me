@@ -1,53 +1,78 @@
-/* Where things stand on the mat, and the cartons that stand there.
+/* Where things stand in the world, and what stands there.
 
-   The office is an open tray in the middle, the data room a smaller tray beside it, the
-   customer's plant to the right. Suppliers are built along the far edge in the order they
-   are discovered, each at the end of its own strip of tape from the junction. */
+   A white world read left to right as a triangle: our headquarters at the front left, the
+   customer in the middle at the back, its suppliers to the right. Every company is built the
+   same way: a round floor in its colour with a curved wall behind it, and desks where its
+   people sit. Beside us: the data room (a round library) and the bench (the judges, seated
+   like a chamber). The overseer watches from behind the horizon.
+
+   Suppliers and further customers are placed in the order they are discovered. Nothing here
+   knows about a particular company. */
 import * as THREE from "three";
-import { C, addEdges, carton, clamp, hash, kraft, labelTexture, matte, overshoot, rng, strip } from "./kit";
+import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
+import { C, clamp, matte, overshoot, rng } from "./kit";
 
-const V = (x: number, z: number, y = 0) => new THREE.Vector3(x, y, z);
+/** Height of every floor; people walk on it. */
+export const FLOOR = 0.4;
+const V = (x: number, z: number, y = FLOOR) => new THREE.Vector3(x, y, z);
 
-export const HUB = V(0, 0);
-export const JUNCTION = V(0, -8.2);
-export const SKY_Y = 7.2;
-export const HQ_BACK = V(0, -3.7);
-const HQ_LEFT = V(-5.7, 0.2);
-const HQ_RIGHT = V(5.7, 0.2);
-const ARCHIVE = V(-10.9, 0.2);
-const ARCHIVE_DOOR = V(-7.9, 0.2);
-const JURY = V(-8.6, 9.0);
-/** Where the mail desk's clerk stands: just outside the office's right door, where mail leaves. */
-export const POST_DOOR = V(7.2, 2.3);
+export const tint = (hex: THREE.ColorRepresentation, k: number) => new THREE.Color(hex).lerp(new THREE.Color(0xffffff), k);
+export const shade = (hex: THREE.ColorRepresentation, k: number) => new THREE.Color(hex).lerp(new THREE.Color(0x111111), k);
 
-// the middle of the far edge stays free: that is where the sky hangs
-const SUPPLIER_ANGLES = [-24, 24, -50, 50, -73, 73, -92, 92];
-const SUPPLIER_ANGLES_OUTER = [-12, 12, -37, 37, -61, 61, -83, 83];
-const ACCENTS = ["#e4572e", "#2f6fde", "#e9b213", "#1f9d6b", "#b04fd1", "#16a3b8", "#e0457b"];
+/* ---------- the layout ---------- */
+
+const HQ = V(-18, 11);
+const ARCHIVE = V(-33, 2);
+const BENCH = V(-19, -20);
+/** The lane behind the front row of desks: everyone leaving or reaching a desk passes through it. */
+const HQ_LANE_Z = 0.1;
+export const HUB = V(HQ.x, HQ.z + HQ_LANE_Z);
+const HQ_EAST = V(HQ.x + 9.4, HQ.z + HQ_LANE_Z + 0.4);
+const HQ_WEST = V(HQ.x - 9.4, HQ.z + HQ_LANE_Z + 0.4);
+/** The mail desk's clerk stands at the front of the office, toward the customer. */
+export const POST_DOOR = V(HQ.x + 4.4, HQ.z + 4.6);
+
+/** The overseer: one of our bots, enormous, behind the horizon. */
+export const VERA = { at: new THREE.Vector3(1, -19 * 0.8, -52), size: 19, tilt: -0.32 };
+/** The world ends in mist a little behind the customer. */
+export const WORLD_END_Z = -24;
+
+const SUPPLIER_SPOTS = [[15, 1], [26, 3], [13, 12], [24, 14], [18, 24], [30, 24], [7, 22], [36, 13]];
+const SUPPLIER_COLORS = ["#e4572e", "#3a86ff", "#f2b705", "#1f9d6b", "#ff6fa8", "#16a3b8", "#9b5de5", "#f77f00"];
+const CUSTOMER_COLORS = ["#ef6f5c", "#00a6a6", "#c05299"];
+const CUSTOMER_R = 10, SUPPLIER_R = 4.6;
 
 export function supplierSpot(n: number): THREE.Vector3 {
-  const ring = Math.floor(n / 8);
-  const list = ring % 2 ? SUPPLIER_ANGLES_OUTER : SUPPLIER_ANGLES;
-  const a = (list[n % 8] * Math.PI) / 180;
-  const grow = 1 + ring * 0.46;
-  return V(Math.sin(a) * 16.8 * grow, -5.6 - Math.cos(a) * 9.4 * grow);
+  if (n < SUPPLIER_SPOTS.length) return V(SUPPLIER_SPOTS[n][0], SUPPLIER_SPOTS[n][1]);
+  const k = n - SUPPLIER_SPOTS.length;
+  return V(12 + (k % 3) * 11.5, 35 + Math.floor(k / 3) * 11.5);
 }
 
 export function customerSpot(n: number): THREE.Vector3 {
-  if (n === 0) return V(12, -0.2);
-  const side = n % 2 ? 1 : -1;
-  return V(13.5, -0.2 + side * Math.ceil(n / 2) * 9.5);
+  return V(1 + n * 24, -13);
 }
+
+/** Where agents step onto and off the customer's floor, left and right. */
+const customerGates = (n: number) => {
+  const c = customerSpot(n);
+  return { in: V(c.x - CUSTOMER_R - 0.2, c.z + 6.4), out: V(c.x + CUSTOMER_R + 0.2, c.z + 6.4) };
+};
+/** Between the office and the customer: where agents wait who are on their way somewhere. */
+export const JUNCTION = HQ_EAST.clone().lerp(customerGates(0).in, 0.5);
+export const ROAD_ROUTE = [HQ_EAST, JUNCTION];
 
 export interface Site {
   id: string;
   kind: string;
+  color: string;
   group: THREE.Group;
   road: THREE.Group | null;
   centre: THREE.Vector3;
-  /** Points from the office hub out to this place's gate. */
+  /** Points from the office out to this place's gate. */
   route: THREE.Vector3[];
   slot(i: number): THREE.Vector3;
+  /** A point to pass on the way to or from a spot, so nobody walks through the furniture. */
+  lane?: (p: THREE.Vector3) => THREE.Vector3;
   labelAt: THREE.Vector3;
   mailAt: THREE.Vector3;
   radius: number; // how far it reaches, for framing the camera
@@ -56,217 +81,212 @@ export interface Site {
   tick?: (t: number) => void;
   /** The office: one desk per agent who works there; an empty desk for one who left. */
   setDesks?: (desks: { color: string; vacant: boolean }[], now: number, instant: boolean) => void;
+  /** A company's own people: desks for them, returned as the seats they sit on (world positions). */
+  setPeople?: (n: number) => THREE.Vector3[];
   /** The data room: what the company has been given, read and learned. */
   setKnowledge?: (k: Knowledge, now: number, instant: boolean) => void;
   /** A supplier: how much of its paperwork we have read. */
   setStack?: (files: number, opened: number, unseen: number) => void;
-  /** A customer's plant: something threatens its supply. */
+  /** A customer: something threatens its supply. */
   setAlarm?: (on: boolean) => void;
 }
 
-/** A row-by-row grid of standing spots, filled from the middle outwards. */
-function grid(origin: THREE.Vector3, cols: number[], rows: number[]): (i: number) => THREE.Vector3 {
-  return (i) => {
-    const r = Math.floor(i / cols.length);
-    const z = r < rows.length ? rows[r] : rows[rows.length - 1] + (r - rows.length + 1) * 1.9;
-    return V(origin.x + cols[i % cols.length], origin.z + z);
-  };
-}
+/* ---------- building blocks ---------- */
 
-function tray(w: number, d: number, doors: { side: "back" | "left" | "right"; at: number }[]): THREE.Group {
-  const g = new THREE.Group();
-  const H = 0.8, T = 0.12, GAP = 2.3;
-  const floor = carton(w, 0.1, d, kraft(C.kraftLight));
-  floor.position.y = 0.05;
-  floor.castShadow = false;
-  g.add(floor);
-  const wall = (len: number, x: number, z: number, alongX: boolean, h = H) => {
-    if (len <= 0.05) return;
-    const m = alongX ? carton(len, h, T) : carton(T, h, len);
-    m.position.set(x, h / 2 + 0.1, z);
-    g.add(m);
-  };
-  const run = (side: "back" | "left" | "right", len: number, fixed: number, alongX: boolean) => {
-    const door = doors.find((x) => x.side === side);
-    if (!door) return wall(len, alongX ? 0 : fixed, alongX ? fixed : 0, alongX);
-    const a = door.at - GAP / 2 + len / 2, b = len / 2 - door.at - GAP / 2;
-    const ca = -len / 2 + a / 2, cb = len / 2 - b / 2;
-    wall(a, alongX ? ca : fixed, alongX ? fixed : ca, alongX);
-    wall(b, alongX ? cb : fixed, alongX ? fixed : cb, alongX);
-  };
-  run("back", w, -d / 2, true);
-  run("left", d, -w / 2, false);
-  run("right", d, w / 2, false);
-  wall(w, 0, d / 2, true, 0.22); // a low lip at the front, so everyone inside stays in view
-  return g;
-}
-
-function flap(len: number, depth: number): THREE.Mesh {
-  const m = carton(len, 0.07, depth, kraft(), false);
-  m.geometry.translate(0, 0, -depth / 2);
-  addEdges(m);
+function add<T extends THREE.Object3D>(g: THREE.Object3D, m: T, x: number, y: number, z: number): T {
+  m.position.set(x, y, z);
+  m.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (mesh.isMesh) mesh.castShadow = mesh.receiveShadow = true;
+  });
+  g.add(m);
   return m;
 }
 
-function sticker(w: number, h: number, seed: number, accent: string): THREE.Mesh {
-  const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ map: labelTexture(seed, accent), roughness: 0.8 }));
-  return m;
+/** Every company is built like our headquarters: a round floor, a curved wall behind. Returns the wall's top. */
+function campus(g: THREE.Group, r: number, color: string, wallH: number): { top: number; rim: THREE.Mesh } {
+  add(g, new THREE.Mesh(new THREE.CylinderGeometry(r, r * 1.03, FLOOR, 96), matte(tint(color, 0.38))), 0, FLOOR / 2, 0);
+  const wall = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.94, r * 0.94, wallH, 96, 1, true, Math.PI / 2, Math.PI), new THREE.MeshStandardMaterial({ color, roughness: 0.8, side: THREE.DoubleSide }));
+  add(g, wall, 0, FLOOR + wallH / 2, 0);
+  const rim = add(g, new THREE.Mesh(new THREE.TorusGeometry(r * 0.94, 0.12, 8, 96, Math.PI), new THREE.MeshStandardMaterial({ color: shade(color, 0.2), roughness: 0.85 })), 0, FLOOR + wallH, 0);
+  rim.rotation.x = -Math.PI / 2; // the half ring on top of the wall, at the back like the wall
+  return { top: FLOOR + wallH, rim };
 }
 
-/** Office width for a head count: a plot for the founder, growing to the full tray. */
-function hqWidth(desks: number): number {
-  if (desks === 0) return 5.2;
-  if (desks <= 2) return 7.4;
-  if (desks <= 4) return 9.6;
-  return 11.6;
-}
-
-/** Where desk i stands in an office of width w: along the back wall first, then along the sides. */
-function deskSpot(i: number, w: number): { x: number; z: number; rot: number } {
-  const back: number[] = [];
-  for (let x = 1.7; x + 0.62 < w / 2 - 0.15; x += 1.8) back.push(-x, x);
-  if (i < back.length) return { x: back[i], z: -3.2, rot: 0 };
-  const k = i - back.length;
-  const side = k % 2 ? 1 : -1;
-  const zs = [-1.7, 2.3, 3.3];
-  return { x: side * (w / 2 - 0.55), z: zs[Math.floor(k / 2) % zs.length], rot: (side * Math.PI) / 2 };
-}
-
-function buildDesk(color: string, vacant: boolean, seed: number): THREE.Group {
-  const g = new THREE.Group();
-  const r = rng(seed);
-  const d = carton(1.25, 0.62, 0.7, kraft(C.kraftDark));
-  d.position.y = 0.41;
-  g.add(d);
-  const chair = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.27, 0.4, 16), matte(vacant ? 0xb9ad94 : color));
-  chair.castShadow = true;
-  chair.position.set(0, 0.3, 0.68);
+/** A desk with a screen and a sheet of paper, a chair behind it. Returns where a sitter sits (local). */
+function workstation(g: THREE.Group, x: number, z: number, chair: THREE.ColorRepresentation, vacant = false): THREE.Vector3 {
+  const white = matte(0xffffff, 0.7), chairM = matte(chair, 0.7), dark = matte(0x2a2a2e, 0.5);
+  const seat = new THREE.Group();
+  add(seat, new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.2, 0.35, 16), dark), 0, 0.17, 0);
+  add(seat, new THREE.Mesh(new RoundedBoxGeometry(1.35, 0.18, 1.2, 2, 0.08), chairM), 0, 0.42, 0);
+  add(seat, new THREE.Mesh(new RoundedBoxGeometry(1.35, 1.1, 0.18, 2, 0.08), chairM), 0, 0.95, -0.62);
+  add(g, seat, x, FLOOR, z);
   if (vacant) {
     // pushed back and turned away: nobody sits here now
-    chair.position.set(0.35, 0.3, 0.95);
-    chair.rotation.z = 0.25;
-    const card = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 0.5, 3, 1, true), matte(C.paper));
-    const tent = new THREE.Group();
-    for (const sgn of [-1, 1]) {
-      const leaf = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.02, 0.24), matte(C.paper));
-      leaf.position.set(0, 0.84, sgn * 0.08);
-      leaf.rotation.x = sgn * 1.0;
-      leaf.castShadow = true;
-      tent.add(leaf);
-    }
-    card.visible = false;
-    g.add(tent, card);
-  } else {
-    const sheet = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.02, 0.36), matte(C.paper));
-    sheet.position.set((r() - 0.5) * 0.4, 0.735, 0);
-    sheet.rotation.y = (r() - 0.5) * 0.7;
-    const mug = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.07, 0.16, 12), matte(color));
-    mug.position.set(0.45, 0.8, -0.15);
-    g.add(sheet, mug);
+    seat.position.z -= 0.6;
+    seat.rotation.y = 0.5;
   }
-  g.add(chair);
+  const dz = z + 1.25;
+  add(g, new THREE.Mesh(new RoundedBoxGeometry(2, 0.12, 0.95, 2, 0.04), white), x, FLOOR + 0.95, dz);
+  for (const sx of [-0.88, 0.88]) add(g, new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.9, 0.8), white), x + sx, FLOOR + 0.45, dz);
+  // a screen turned to the sitter, out of the way of its face, and a sheet of paper
+  const screen = add(g, new THREE.Mesh(new RoundedBoxGeometry(0.6, 0.4, 0.05, 2, 0.03), matte(vacant ? 0x9a9a9a : shade(chair, 0.45), 0.4)), x + 0.62, FLOOR + 1.25, dz + 0.1);
+  screen.rotation.set(-0.15, -0.5, 0);
+  if (!vacant) add(g, new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.02, 0.56), matte(0xfbfaf6, 0.9)), x - 0.45, FLOOR + 1.02, dz - 0.05).rotation.y = 0.25;
+  return new THREE.Vector3(x, FLOOR + 0.5, z);
+}
+
+/** Seats for n people: rows facing the viewer, the back rows shifted so every face shows. */
+function seatsFor(n: number, perRow: number, dx: number, rowZ: number[]): THREE.Vector3[] {
+  const out: THREE.Vector3[] = [];
+  for (let i = 0; i < n; i++) {
+    const row = Math.floor(i / perRow), k = i % perRow;
+    const inRow = Math.min(perRow, n - row * perRow);
+    const shift = row % 2 && inRow === perRow ? dx / 4 : 0;
+    const z = rowZ[row] ?? rowZ[rowZ.length - 1] + 3.5 * (row - rowZ.length + 1);
+    out.push(new THREE.Vector3((k - (inRow - 1) / 2) * dx + shift, 0, z));
+  }
+  return out;
+}
+
+/** Desks for a company's people, rebuilt when the head count changes. */
+function staff(g: THREE.Group, centre: THREE.Vector3, color: string, at: { x: number; perRow: number; dx: number; rowZ: number[] }) {
+  const desks = new THREE.Group();
+  g.add(desks);
+  let count = -1;
+  let seats: THREE.Vector3[] = [];
+  return (n: number) => {
+    if (n !== count) {
+      count = n;
+      desks.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
+      desks.clear();
+      seats = seatsFor(n, at.perRow, at.dx, at.rowZ).map((p) => workstation(desks, p.x + at.x, p.z, shade(color, 0.1)).add(centre));
+    }
+    return seats.map((s) => s.clone());
+  };
+}
+
+/** A bookcase of documents in tones of one colour. `fill` 0..1 is how full its shelves are. */
+function bookcase(len: number, shelves: number, color: string, seed: number) {
+  const g = new THREE.Group();
+  const frame = matte(0xffffff, 0.9);
+  const H = 0.95, D = 0.9;
+  const box = (w: number, h: number, d: number, m: THREE.Material, px: number, py: number, pz: number) => add(g, new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m), px, py, pz);
+  for (const sx of [-len / 2, len / 2]) box(0.14, shelves * H + 0.14, D, frame, sx, (shelves * H) / 2 + 0.07, 0);
+  for (let k = 0; k <= shelves; k++) box(len, 0.1, D, frame, 0, k * H + 0.05, 0);
+  box(len, shelves * H, 0.06, frame, 0, (shelves * H) / 2, -D / 2 + 0.03);
+  const r = rng(seed);
+  const tones = [new THREE.Color(color), tint(color, 0.35), tint(color, 0.6), shade(color, 0.25), new THREE.Color(0xf5f3ec)].map((c) => matte(c, 0.8));
+  const books: THREE.Mesh[] = [];
+  for (let k = 0; k < shelves; k++) {
+    let at = -len / 2 + 0.12;
+    while (at < len / 2 - 0.3) {
+      const w = 0.12 + r() * 0.2;
+      const h = H * (0.55 + r() * 0.32);
+      const b = add(g, new THREE.Mesh(new THREE.BoxGeometry(w, h, D * 0.72), tones[Math.floor(r() * tones.length)]), at + w / 2, k * H + 0.1 + h / 2, 0.02);
+      if (r() < 0.08) b.rotation.z = -0.2;
+      books.push(b);
+      at += w + 0.015;
+    }
+  }
+  return {
+    g,
+    top: shelves * H + 0.2,
+    fill: (k: number) => books.forEach((b, i) => (b.visible = i < Math.round(clamp(k, 0, 1) * books.length))),
+  };
+}
+
+const SHEET_GEO = new THREE.BoxGeometry(0.85, 0.03, 1.15);
+
+/** A pile of loose paper: what nobody has read yet. */
+function pile(g: THREE.Group, n: number, seed: number, accent: string) {
+  g.clear();
+  const r = rng(seed);
+  for (let i = 0; i < n; i++) {
+    const p = add(g, new THREE.Mesh(SHEET_GEO, matte(i % 4 === 3 ? tint(accent, 0.7) : 0xfbfaf6, 0.9)), (r() - 0.5) * 0.3, 0.02 + i * 0.032, (r() - 0.5) * 0.3);
+    p.rotation.y = (r() - 0.5) * 1.0;
+  }
+}
+
+/** A closed box with signal tape: new files nobody has opened. */
+function parcel(color: number = C.signal): THREE.Group {
+  const g = new THREE.Group();
+  add(g, new THREE.Mesh(new RoundedBoxGeometry(0.8, 0.6, 0.65, 2, 0.05), matte(0xf3efe6)), 0, 0.3, 0);
+  add(g, new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.08, 0.2), matte(color, 0.6)), 0, 0.6, 0);
   return g;
 }
+
+/* ---------- headquarters ---------- */
+
+/** Office radius for a head count. */
+const hqRadius = (desks: number) => (desks <= 5 ? 7 : desks <= 10 ? 8.6 : 10);
+const hqRows = (desks: number) => (desks <= 5 ? [1.4] : [1.4, -2.2, -5.4]);
 
 function buildHQ(): Partial<Site> & { group: THREE.Group } {
   const g = new THREE.Group();
+  const color = "#7b61ff";
   let shell = new THREE.Group();
   g.add(shell);
-  let width = -1;
+  let radius = -1;
+  let seats: THREE.Vector3[] = [];
   let desks: { g: THREE.Group; born: number; key: string }[] = [];
   let shellBorn = -100;
 
-  // a flag on a stick: the company exists from its first moment
-  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 4.2, 8), matte(0xd9c7a0));
-  pole.castShadow = true;
-  const shape = new THREE.Shape();
-  shape.moveTo(0, 0);
-  shape.lineTo(1.5, -0.42);
-  shape.lineTo(0, -0.84);
-  shape.closePath();
-  const pennant = new THREE.Mesh(new THREE.ShapeGeometry(shape), new THREE.MeshStandardMaterial({ color: C.signal, roughness: 0.8, side: THREE.DoubleSide }));
-  pennant.castShadow = true;
-  g.add(pole, pennant);
-
-  const buildShell = (w: number) => {
-    g.remove(shell);
-    shell.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
-    shell = tray(w, 7.6, [{ side: "back", at: 0 }, { side: "left", at: 0.2 }, { side: "right", at: 0.2 }]);
-    // the lid, folded back
-    for (const sg of [-1, 1]) {
-      const f = flap(w * 0.39, 2.2);
-      f.position.set(sg * w * 0.3, 0.9, -3.8);
-      f.rotation.x = 0.95;
-      shell.add(f);
+  const setDesks = (list: { color: string; vacant: boolean }[], now: number, instant: boolean) => {
+    const r = hqRadius(list.length);
+    if (r !== radius) {
+      radius = r;
+      g.remove(shell);
+      shell.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
+      shell = new THREE.Group();
+      campus(shell, r, color, 2.6);
+      g.add(shell);
+      shellBorn = instant ? -100 : now;
+      for (const d of desks) g.remove(d.g);
+      desks = [];
     }
-    for (const sg of [-1, 1]) {
-      const f = carton(0.07, 1.5, 2.6, kraft(), false);
-      f.geometry.translate(0, 0.75, 0);
-      addEdges(f);
-      f.position.set(sg * (w / 2 - 0.0), 0.9, -1.9);
-      f.rotation.z = -sg * 1.15;
-      shell.add(f);
-    }
-    if (w > 8) {
-      const label = sticker(1.9, 1.2, 3, "#1c1b18");
-      label.rotation.x = -Math.PI / 2;
-      label.position.set(w / 2 - 1.9, 0.115, 2.6);
-      label.rotation.z = 0.08;
-      shell.add(label);
-    }
-    g.add(shell);
-    pole.position.set(-(w / 2 - 0.6), 2.1, -3.3);
-    pennant.position.set(-(w / 2 - 0.6), 4.15, -3.3);
+    seats = seatsFor(list.length, 5, 2.5, hqRows(list.length));
+    list.forEach((d, i) => {
+      const key = `${d.color}:${d.vacant}:${seats[i].x}:${seats[i].z}`;
+      const cur = desks[i];
+      if (cur && cur.key === key) return;
+      if (cur) g.remove(cur.g);
+      const dg = new THREE.Group();
+      workstation(dg, 0, 0, d.vacant ? 0xc9c7c0 : d.color, d.vacant);
+      dg.position.set(seats[i].x, 0, seats[i].z);
+      g.add(dg);
+      desks[i] = { g: dg, born: instant ? -100 : now, key };
+    });
+    for (const d of desks.slice(list.length)) g.remove(d.g);
+    desks = desks.slice(0, list.length);
   };
+  setDesks([], 0, true);
 
-  const site: Partial<Site> & { group: THREE.Group } = {
+  return {
     group: g,
+    color,
     route: [],
+    // 0..99: the desks, in hiring order; from 100: standing room in front of them
     slot: (i) => {
-      const cols = width >= 9 ? [-1.35, 1.35, -3.6, 3.6] : [-1.15, 1.15];
-      return grid(HUB, cols, [1.5, -0.9])(i);
+      if (i < 100 && seats[i]) return V(HQ.x + seats[i].x, HQ.z + seats[i].z, FLOOR + 0.5);
+      const k = i < 100 ? i : i - 100;
+      const row = Math.floor(k / 4);
+      return V(HQ.x - 3.6 + (k % 4) * 2.2 + (row % 2) * 1.1, HQ.z + 4.4 + row * 1.6);
     },
-    labelAt: V(0, -3.9, 2.7),
-    mailAt: V(0, -3.6, 1.2),
-    radius: 7.5,
-    setDesks: (list, now, instant) => {
-      const w = hqWidth(list.length);
-      if (w !== width) {
-        width = w;
-        buildShell(w);
-        shellBorn = instant ? -100 : now;
-        for (const d of desks) shell.add(d.g); // re-parent: keep the desks on the new floor
-      }
-      list.forEach((d, i) => {
-        const key = `${d.color}:${d.vacant}`;
-        const spot = deskSpot(i, w);
-        let cur = desks[i];
-        if (!cur || cur.key !== key) {
-          if (cur) shell.remove(cur.g);
-          cur = { g: buildDesk(d.color, d.vacant, 11 + i), born: instant ? -100 : now, key };
-          desks[i] = cur;
-          shell.add(cur.g);
-        }
-        cur.g.position.set(spot.x, 0, spot.z);
-        cur.g.rotation.y = spot.rot;
-        if (!cur.g.parent) shell.add(cur.g);
-      });
-      for (const d of desks.slice(list.length)) shell.remove(d.g);
-      desks = desks.slice(0, list.length);
-    },
+    lane: (p) => V(p.x, HQ.z + HQ_LANE_Z),
+    labelAt: V(HQ.x, HQ.z, FLOOR + 2.6 + 0.8),
+    mailAt: V(HQ.x, HQ.z - 2, 2.2),
+    radius: 8,
+    setDesks,
     tick: (t) => {
-      pennant.rotation.y = Math.sin(t * 1.7) * 0.22 + 0.15;
-      for (const d of desks) {
-        const k = clamp((t - d.born) / 0.55, 0, 1);
-        d.g.scale.setScalar(Math.max(0.001, overshoot(k)));
-      }
+      for (const d of desks) d.g.scale.setScalar(Math.max(0.001, overshoot(clamp((t - d.born) / 0.55, 0, 1))));
       const k = clamp((t - shellBorn) / 0.5, 0, 1);
-      shell.scale.set(1, 1, 1);
-      if (k < 1) shell.scale.set(0.96 + 0.04 * overshoot(k), 1, 1);
+      shell.scale.set(k < 1 ? 0.96 + 0.04 * overshoot(k) : 1, 1, k < 1 ? 0.96 + 0.04 * overshoot(k) : 1);
     },
   };
-  return site;
 }
+
+/* ---------- the data room: a round library ---------- */
 
 export interface Knowledge {
   files: number; // files the customer has given us
@@ -276,41 +296,72 @@ export interface Knowledge {
   notes: number; // what the company has learned: memories and knowledge-base entries
 }
 
-/** The data room shows what the company knows: raw boxes and loose paper for what nobody has read yet,
-    labelled folders on the shelves for what has been read, and a bookcase for what was learned. */
+/** The shelves fill with what has been read; unread paper waits on the reading table; new deliveries
+    stand as taped boxes by the door. */
 function buildArchive(): Partial<Site> & { group: THREE.Group } {
-  const g = tray(6.2, 5.6, [{ side: "right", at: 0 }]);
-  const tabs = [0xf5f0e2, 0xf0532d, 0x8fb7d9, 0xe9b213, 0xf5f0e2, 0x7fc8a9];
-  const shelfXs = [-1.95, 0, 1.95];
-  for (let i = 0; i < 3; i++) {
-    const x = shelfXs[i];
-    const box = carton(1.7, 1.7, 1.15, kraft(i === 1 ? C.kraft : C.kraftDark));
-    box.position.set(x, 0.95, -2.0);
-    g.add(box);
-    const lab = sticker(0.8, 0.5, 20 + i, "#1c1b18");
-    lab.position.set(x, 0.9, -1.415);
-    g.add(lab);
+  const g = new THREE.Group();
+  const c = "#2f6fde";
+  add(g, new THREE.Mesh(new THREE.CylinderGeometry(6.4, 6.4 * 1.02, FLOOR, 96), matte(tint(c, 0.45), 0.95)), 0, FLOOR / 2, 0);
+  add(g, new THREE.Mesh(new THREE.CylinderGeometry(2.4, 2.4, 0.04, 64), matte(tint("#f2b705", 0.35))), 0, FLOOR + 0.03, 1.2); // a rug
+  const R0 = 5.6, LEVELS = 4, LH = 1.05;
+  const white = matte(0xffffff, 0.8);
+  add(g, new THREE.Mesh(new THREE.CylinderGeometry(R0, R0, LEVELS * LH + 0.2, 96, 1, true, Math.PI / 2, Math.PI), new THREE.MeshStandardMaterial({ color: tint(c, 0.15), roughness: 0.85, side: THREE.DoubleSide })), 0, FLOOR + (LEVELS * LH + 0.2) / 2, 0);
+  for (let l = 0; l <= LEVELS; l++) {
+    const sh = new THREE.Shape();
+    sh.absarc(0, 0, R0, Math.PI, Math.PI * 2, false);
+    sh.absarc(0, 0, R0 - 0.75, Math.PI * 2, Math.PI, true);
+    const geo = new THREE.ExtrudeGeometry(sh, { depth: 0.1, bevelEnabled: false, curveSegments: 64 });
+    geo.rotateX(Math.PI / 2);
+    add(g, new THREE.Mesh(geo, white), 0, FLOOR + l * LH + 0.1, 0);
   }
-  // the bookcase along the left wall
-  const caseW = 0.5, caseH = 2.2, caseD = 3.2;
-  const bookcase = carton(caseW, caseH, caseD, kraft(C.kraftDark));
-  bookcase.position.set(-2.75, caseH / 2 + 0.1, 0.3);
-  g.add(bookcase);
-  for (const y of [0.75, 1.45]) {
-    const board = new THREE.Mesh(new THREE.BoxGeometry(caseW + 0.06, 0.05, caseD), kraft(C.kraftLight));
-    board.position.set(-2.45, y, 0.3);
-    g.add(board);
+  for (let k = 0; k <= 6; k++) {
+    const a = Math.PI * (1 + k / 6);
+    add(g, new THREE.Mesh(new THREE.BoxGeometry(0.12, LEVELS * LH, 0.75), white), Math.cos(a) * (R0 - 0.38), FLOOR + (LEVELS * LH) / 2, Math.sin(a) * (R0 - 0.38)).rotation.y = -a - Math.PI / 2;
   }
-
-  const filed = new THREE.Group(); // folders on the shelves
-  const raw = new THREE.Group(); // loose paper and unopened parcels
-  const books = new THREE.Group();
-  g.add(filed, raw, books);
-  const paperGeo = new THREE.BoxGeometry(0.7, 0.03, 0.95);
-  const paperMat = matte(C.paper);
-  const folderGeos = [0.55, 0.65, 0.75, 0.85].map((h) => new THREE.BoxGeometry(0.08, h, 0.92));
-  const tabMats = tabs.map((c) => matte(c));
-  const bookMats = [0x2f6fde, 0xf0532d, 0xe9b213, 0x1f9d6b, 0x7a4b2a, 0xf5f0e2].map((c) => matte(c));
+  // every place a book can stand, in reading order: bottom shelf first, left to right
+  const SPINES = ["#1e3a8a", "#2f6fde", "#93c5fd", "#f2b705", "#b45309", "#7f1d1d", "#0f766e", "#f5f0e6", "#e4572e", "#334155"].map((s) => matte(s, 0.75));
+  const r = rng(7);
+  const books: THREE.Mesh[] = [];
+  for (let l = 0; l < LEVELS; l++) {
+    let th = Math.PI * 1.04;
+    while (th < Math.PI * 1.96) {
+      const w = 0.16 + r() * 0.18, h = LH * (0.6 + r() * 0.3);
+      const rad = R0 - 0.38, step = w / rad, a = th + step / 2;
+      const b = add(g, new THREE.Mesh(new THREE.BoxGeometry(w * 0.92, h, 0.55), SPINES[Math.floor(r() * SPINES.length)]), Math.cos(a) * rad, FLOOR + 0.1 + l * LH + h / 2, Math.sin(a) * rad);
+      b.rotation.y = -a - Math.PI / 2;
+      if (r() < 0.06) b.rotation.z = 0.25;
+      b.visible = false;
+      books.push(b);
+      th += step + 0.004;
+    }
+  }
+  { // a ladder leaning on the books
+    const a = Math.PI * 1.3;
+    const ladder = new THREE.Group();
+    const wood = matte("#b45309", 0.7);
+    for (const sx of [-0.35, 0.35]) add(ladder, new THREE.Mesh(new THREE.BoxGeometry(0.08, 4.2, 0.08), wood), sx, 2.1, 0);
+    for (let k = 0; k < 9; k++) add(ladder, new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.06, 0.06), wood), 0, 0.35 + k * 0.45, 0);
+    add(g, ladder, Math.cos(a) * (R0 - 1.2), FLOOR, Math.sin(a) * (R0 - 1.2)).rotation.set(-0.22, -a - Math.PI / 2, 0, "YXZ");
+  }
+  // the reading table: a pedestal, the paper waiting to be read, a lamp
+  add(g, new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.35, 0.9, 24), white), 0, FLOOR + 0.45, 1.2);
+  add(g, new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.15, 0.1, 48), white), 0, FLOOR + 0.95, 1.2);
+  const unread = new THREE.Group();
+  add(g, unread, -0.2, FLOOR + 1.0, 1.35);
+  add(g, new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.7, 8), matte(0x2a2a2e)), 0.7, FLOOR + 1.35, 0.9);
+  add(g, new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.32, 24, 1, true), new THREE.MeshStandardMaterial({ color: 0xf2b705, emissive: 0xf2b705, emissiveIntensity: 0.35, roughness: 0.6, side: THREE.DoubleSide })), 0.7, FLOOR + 1.75, 0.9);
+  const ARMCHAIRS = [V(-2.3, 1.6, FLOOR + 0.55), V(2.3, 1.6, FLOOR + 0.55)];
+  for (const [i, p] of ARMCHAIRS.entries()) { // two armchairs turned to the table
+    const sx = i ? 1 : -1;
+    const ch = new THREE.Group();
+    const m = matte(tint("#f2b705", 0.1), 0.7);
+    add(ch, new THREE.Mesh(new RoundedBoxGeometry(1.2, 0.45, 1.1, 3, 0.18), m), 0, 0.25, 0);
+    add(ch, new THREE.Mesh(new RoundedBoxGeometry(1.2, 1, 0.3, 3, 0.14), m), 0, 0.7, -0.45);
+    for (const ax of [-0.55, 0.55]) add(ch, new THREE.Mesh(new RoundedBoxGeometry(0.22, 0.55, 1.1, 2, 0.1), m), ax, 0.55, 0);
+    add(g, ch, p.x, FLOOR, p.z).rotation.y = -sx * 1.2;
+  }
+  const boxes = new THREE.Group();
+  g.add(boxes);
   let parcels: { m: THREE.Object3D; born: number }[] = [];
   let last = "";
   let lastDrops = -1;
@@ -319,294 +370,193 @@ function buildArchive(): Partial<Site> & { group: THREE.Group } {
     const key = `${k.files}:${k.read}:${k.drops}:${k.notes}:${k.unseen ?? 0}`;
     if (key === last) return;
     last = key;
-    const r = rng(5);
-    // filed: one folder per two files read, up to what three shelves hold
-    filed.clear();
-    const folders = Math.min(54, Math.ceil(k.read / 2));
-    for (let i = 0; i < folders; i++) {
-      const shelf = i % 3, n = Math.floor(i / 3);
-      const f = new THREE.Mesh(folderGeos[Math.floor(r() * 4)], tabMats[Math.floor(r() * tabMats.length)]);
-      f.position.set(shelfXs[shelf] - 0.75 + n * 0.085, 1.85, -2.0);
-      f.rotation.z = (r() - 0.5) * 0.12;
-      f.castShadow = true;
-      filed.add(f);
-    }
-    // raw: what nobody has read yet
-    raw.clear();
-    const unread = Math.max(0, k.files - k.read);
-    const share = k.files ? unread / k.files : 0;
-    const sheets = unread ? Math.round(3 + share * 30) : 0;
-    for (let i = 0; i < sheets; i++) {
-      const p = new THREE.Mesh(paperGeo, paperMat);
-      const col = Math.floor(i / 12);
-      p.position.set(-1.4 + col * 0.95, 0.12 + (i % 12) * 0.035, 1.75 - col * 0.12);
-      p.rotation.y = 0.3 + (r() - 0.5) * 0.9;
-      p.castShadow = true;
-      raw.add(p);
-    }
-    const fresh = k.unseen != null ? Math.min(3, Math.ceil(k.unseen / 5)) : Math.min(3, k.drops);
-    const boxes = unread ? Math.min(7, Math.max(1, Math.round(share * 4)) + fresh) : 0;
+    // the shelves: the share of the files that has been read (all of them when there is no count yet)
+    const share = k.files ? clamp(k.read / k.files, 0, 1) : k.read ? 1 : 0;
+    const shown = Math.round(share * books.length);
+    books.forEach((b, i) => (b.visible = i < shown));
+    // the table: paper nobody has read yet
+    const unreadShare = k.files ? clamp((k.files - k.read) / k.files, 0, 1) : 0;
+    pile(unread, k.files > k.read ? Math.round(2 + unreadShare * 12) : 0, 11, c);
+    // by the door: one taped box per few new or changed files
+    const fresh = k.unseen != null ? Math.min(4, Math.ceil(k.unseen / 5)) : Math.min(4, k.drops);
     const newBox = !instant && lastDrops >= 0 && k.drops > lastDrops;
+    boxes.clear();
     parcels = [];
-    for (let i = 0; i < boxes; i++) {
-      const b = carton(0.75, 0.55, 0.6, kraft(i % 2 ? C.kraft : C.kraftDark));
-      const layer = i >= 4 ? 1 : 0;
-      const j = layer ? i - 4 : i;
-      b.position.set(1.0 + (j % 2) * 0.85 - layer * 0.2, 0.38 + layer * 0.55, 0.9 + Math.floor(j / 2) * 0.75);
-      b.rotation.y = (r() - 0.5) * 0.5;
-      raw.add(b);
-      parcels.push({ m: b, born: newBox && i === boxes - 1 ? now : -100 });
+    for (let i = 0; i < fresh; i++) {
+      const b = add(boxes, parcel(), 3.2 + (i % 2) * 0.9, FLOOR + Math.floor(i / 2) * 0.62, -1.6 + (i % 2) * 0.5);
+      b.rotation.y = 0.3 - i * 0.15;
+      parcels.push({ m: b, born: newBox && i === fresh - 1 ? now : -100 });
     }
     lastDrops = k.drops;
-    // the bookcase fills with what was learned
-    books.clear();
-    const n = Math.min(60, k.notes);
-    for (let i = 0; i < n; i++) {
-      const row = Math.floor(i / 20), at = i % 20;
-      const h = 0.42 + r() * 0.2;
-      const b = new THREE.Mesh(new THREE.BoxGeometry(0.34, h, 0.12), bookMats[Math.floor(r() * bookMats.length)]);
-      b.position.set(-2.45, [0.1, 0.78, 1.48][row] + h / 2 + 0.03, -1.15 + at * 0.145);
-      b.rotation.x = (r() - 0.5) * 0.08;
-      b.castShadow = true;
-      books.add(b);
-    }
   };
+  const door = V(ARCHIVE.x + 3.4, ARCHIVE.z + 5.4);
   return {
+    group: g,
+    color: c,
     setKnowledge,
     tick: (t: number) => {
       for (const p of parcels) p.m.scale.setScalar(Math.max(0.001, overshoot(clamp((t - p.born) / 0.5, 0, 1))));
     },
-    group: g,
-    route: [HQ_LEFT, ARCHIVE_DOOR],
-    slot: grid(ARCHIVE, [0.3, -1.1, 1.7], [0.9, -0.5]),
-    labelAt: V(ARCHIVE.x, ARCHIVE.z - 2.0, 2.9),
-    mailAt: V(ARCHIVE.x, ARCHIVE.z - 2, 2),
-    radius: 4.6,
+    route: [HQ_WEST, door],
+    // the two armchairs first, then standing room in front of the table
+    slot: (i) => {
+      if (i < 2) return V(ARCHIVE.x + ARMCHAIRS[i].x, ARCHIVE.z + ARMCHAIRS[i].z, ARMCHAIRS[i].y);
+      const [x, z] = ARCHIVE_STANDING[(i - 2) % ARCHIVE_STANDING.length];
+      const ring = Math.floor((i - 2) / ARCHIVE_STANDING.length);
+      return V(ARCHIVE.x + x, ARCHIVE.z + z + ring * 1.2);
+    },
+    labelAt: V(ARCHIVE.x, ARCHIVE.z, FLOOR + LEVELS * LH + 0.9),
+    mailAt: V(ARCHIVE.x, ARCHIVE.z, 2.4),
+    radius: 6.4,
   };
 }
 
-/** The jury room: a closed tray with a bench. No door and no road: nobody who is judged walks in (D-033). */
-function buildJury(): Partial<Site> & { group: THREE.Group } {
-  const W = 7.4, D = 4.6;
-  const g = tray(W, D, []);
-  const bench = carton(W - 1.0, 0.7, 0.9, kraft(C.kraftDark));
-  bench.position.set(0, 0.45, -1.45);
-  g.add(bench);
-  // the front of the bench: a strip of paper like a court's nameboard
-  const board = new THREE.Mesh(new THREE.BoxGeometry(W - 1.4, 0.3, 0.02), matte(C.paper));
-  board.position.set(0, 0.55, -0.99);
-  g.add(board);
-  // a ruler on the floor: the code checks measure, they do not judge
-  const ruler = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.03, 0.32), matte(0xe9b213, 0.7));
-  ruler.position.set(-1.6, 0.12, 1.55);
-  ruler.rotation.y = 0.12;
-  ruler.castShadow = true;
-  g.add(ruler);
-  for (let i = 0; i < 12; i++) {
-    const tick = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.035, i % 4 === 0 ? 0.18 : 0.1), matte(C.ink));
-    tick.position.set(-2.7 + i * 0.2, 0.135, 1.44);
-    tick.rotation.y = 0.12;
-    g.add(tick);
-  }
-  // a gavel block
-  const block = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.24, 0.1, 18), matte(0x7a4b2a));
-  block.position.set(W / 2 - 1.1, 0.85, -1.45);
-  g.add(block);
-  return {
-    group: g,
-    route: [], // no road: see above
-    slot: grid(JURY, [0, -1.3, 1.3, -2.6, 2.6], [-0.55, 0.9]),
-    labelAt: V(JURY.x, JURY.z - 2.0, 1.1),
-    mailAt: V(JURY.x, JURY.z, 1.4),
-    radius: 4.8,
-  };
-}
+/* ---------- the bench: judges seated high like a chamber, the code checks on the side benches ---------- */
 
-function buildCustomer(centre: THREE.Vector3, seed: number): Partial<Site> & { group: THREE.Group } {
+/** Standing room in the data room, round the reading table, spaced so nobody overlaps. */
+const ARCHIVE_STANDING = [[-1.3, 4.3], [1.3, 4.3], [-3.7, 3.3], [3.7, 3.3], [-4.6, 0.8], [4.6, 0.8], [0, 5.6], [-2.6, 5.4], [2.6, 5.4]];
+
+const BENCH_R = 5.8, BENCH_Z = 1;
+/** No door and no road: nobody who is judged walks in (D-033). */
+function buildBench(): Partial<Site> & { group: THREE.Group } {
   const g = new THREE.Group();
-  const pad = carton(7.4, 0.1, 4.2, kraft(C.kraftLight));
-  pad.position.set(0, 0.05, 2.3);
-  pad.castShadow = false;
-  const hall = carton(6.0, 2.5, 3.2);
-  hall.position.set(0, 1.25, -1.6);
-  g.add(pad, hall);
-  // saw-tooth roof
-  const tooth = new THREE.Shape();
-  tooth.moveTo(0, 0);
-  tooth.lineTo(2, 0);
-  tooth.lineTo(0, 0.95);
-  tooth.closePath();
-  const toothGeo = new THREE.ExtrudeGeometry(tooth, { depth: 3.2, bevelEnabled: false });
-  for (let i = 0; i < 3; i++) {
-    const m = new THREE.Mesh(toothGeo, kraft(C.kraftDark));
-    m.position.set(-3 + i * 2, 2.5, -3.2);
-    m.castShadow = true;
-    g.add(m);
-  }
-  const stack = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.4, 2.6, 20), kraft(C.kraftDark));
-  stack.position.set(2.35, 3.3, -2.5);
-  stack.castShadow = true;
-  const band = new THREE.Mesh(new THREE.CylinderGeometry(0.385, 0.385, 0.22, 20), matte(C.signal));
-  band.position.set(2.35, 4.25, -2.5);
-  g.add(stack, band);
-  const door = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 1.5), matte(0x3a2c1c));
-  door.position.set(-1.6, 0.85, 0.005);
-  const lab = sticker(1.5, 0.95, seed, "#f0532d");
-  lab.position.set(1.4, 1.35, 0.006);
-  g.add(door, lab);
-  // smoke: a few paper puffs rising from the stack
-  const puffs: THREE.Mesh[] = [];
-  const puffMat = matte(0xfbf8ef, 1);
-  const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.26, 16, 12), new THREE.MeshStandardMaterial({ color: C.signal, emissive: C.signal, emissiveIntensity: 0 }));
-  beacon.position.set(2.35, 4.75, -2.5);
-  beacon.visible = false;
-  g.add(beacon);
-  let alarm = false;
-  const calm = new THREE.Color(0xfbf8ef), hot = new THREE.Color(0xf0532d);
-  for (let i = 0; i < 4; i++) {
-    const p = new THREE.Mesh(new THREE.SphereGeometry(0.3, 14, 10), puffMat);
-    g.add(p);
-    puffs.push(p);
-  }
-  const gate = V(centre.x - 3.9, centre.z + 2.2);
+  const c = "#8a2846";
+  add(g, new THREE.Mesh(new THREE.CylinderGeometry(7.5, 7.5 * 1.02, FLOOR, 96), matte(tint(c, 0.6), 0.95)), 0, FLOOR / 2, 0);
+  const arc = (rIn: number, rOut: number, h: number, y: number, mat: THREE.Material) => {
+    const a0 = Math.PI * 1.22, a1 = Math.PI * 1.78;
+    const sh = new THREE.Shape();
+    sh.absarc(0, 0, rOut, a0, a1, false);
+    sh.absarc(0, 0, rIn, a1, a0, true);
+    const geo = new THREE.ExtrudeGeometry(sh, { depth: h, bevelEnabled: false, curveSegments: 48 });
+    geo.rotateX(Math.PI / 2);
+    add(g, new THREE.Mesh(geo, mat), 0, y + h, BENCH_Z);
+  };
+  arc(BENCH_R - 0.7, BENCH_R + 1.2, 1.1, FLOOR, matte(0xffffff));
+  arc(BENCH_R - 0.7, BENCH_R + 0.5, 0.5, FLOOR + 1.1, matte(tint(c, 0.3)));
+  arc(BENCH_R - 0.95, BENCH_R - 0.7, 0.5, FLOOR + 1.6, matte(c)); // a low front rail, so the judges show above it
+  for (const side of [-1, 1]) for (let r = 0; r < 2; r++)
+    add(g, new THREE.Mesh(new THREE.BoxGeometry(1, 0.45 + r * 0.35, 5), matte(r ? shade(c, 0.1) : c, 0.9)), side * (3.9 + r * 1.1), FLOOR + 0.22 + r * 0.17, 2.2);
+  // the clerks' table in front, and a gavel
+  add(g, new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.8, 1.2), matte(0xffffff)), 0, FLOOR + 0.4, 1.4);
+  add(g, new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.24, 0.1, 18), matte(0x7a4b2a)), 1.6, FLOOR + 0.85, 1.4);
   return {
     group: g,
-    route: [HQ_RIGHT, gate],
-    slot: grid(V(centre.x, centre.z), [0, -2.1, 2.1], [1.9, 3.4]),
-    labelAt: V(centre.x, centre.z - 1.6, 4.4),
-    mailAt: V(centre.x, centre.z + 0.2, 1.6),
-    radius: 4.4,
+    color: c,
+    route: [],
+    // 0..99: the judges on the arc, from the middle outwards; from 100: the code checks on the side benches
+    slot: (i) => {
+      if (i < 100) {
+        const k = Math.min(i, 6);
+        const a = Math.PI / 2 + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 0.13 * Math.PI;
+        return V(BENCH.x + BENCH_R * Math.cos(a), BENCH.z + BENCH_Z - BENCH_R * Math.sin(a), FLOOR + 1.65);
+      }
+      const k = i - 100;
+      const side = k % 2 ? 1 : -1, row = Math.floor(k / 2) % 2, along = Math.floor(k / 4);
+      return V(BENCH.x + side * (3.9 + row * 1.1), BENCH.z + 1.0 + (along % 3) * 1.5, FLOOR + 0.45 + row * 0.35);
+    },
+    labelAt: V(BENCH.x, BENCH.z, FLOOR + 3.6),
+    mailAt: V(BENCH.x, BENCH.z, 2.4),
+    radius: 7.5,
+  };
+}
+
+/* ---------- a customer ---------- */
+
+function buildCustomer(n: number): Partial<Site> & { group: THREE.Group } {
+  const centre = customerSpot(n);
+  const color = CUSTOMER_COLORS[n % CUSTOMER_COLORS.length];
+  const g = new THREE.Group();
+  const { top, rim } = campus(g, CUSTOMER_R, color, 3.4);
+  const shelf = bookcase(2.4, 2, color, 21 + n); // what we hold on this customer
+  add(g, shelf.g, -CUSTOMER_R + 1.6, FLOOR, 1.4).rotation.y = Math.PI / 2;
+  const setPeople = staff(g, centre, color, { x: 0, perRow: 5, dx: 2.9, rowZ: [-4.6, -1.1, 2.4] });
+  // the alarm: a light on the wall that pulses when its supply is at risk
+  const beaconMat = new THREE.MeshStandardMaterial({ color: C.signal, emissive: C.signal, emissiveIntensity: 0, roughness: 0.4 });
+  const beacon = add(g, new THREE.Mesh(new THREE.SphereGeometry(0.45, 20, 14), beaconMat), 0, top + 0.5, -CUSTOMER_R * 0.94);
+  beacon.visible = false;
+  const rimMat = rim.material as THREE.MeshStandardMaterial;
+  let alarm = false;
+  const gates = customerGates(n);
+  const front = (i: number) => V(centre.x - 1 + (i % 2 ? 1 : -1) * Math.ceil(i / 2) * 2.4, centre.z + 7.6 + Math.floor(i / 7) * 1.3);
+  return {
+    group: g,
+    color,
+    route: [HQ_EAST, gates.in],
+    slot: front,
+    labelAt: V(centre.x, centre.z, top + 0.8),
+    mailAt: V(centre.x, centre.z + 2, 2.2),
+    radius: CUSTOMER_R,
+    setPeople,
     setAlarm: (on) => {
       alarm = on;
       beacon.visible = on;
-      puffMat.color.copy(on ? hot : calm);
+      if (!on) rimMat.emissiveIntensity = 0;
     },
     tick: (t) => {
-      if (alarm) {
-        const k = 0.5 + 0.5 * Math.sin(t * 6);
-        (beacon.material as THREE.MeshStandardMaterial).emissiveIntensity = 0.4 + k * 1.4;
-        beacon.scale.setScalar(0.9 + k * 0.35);
-      }
-      puffs.forEach((p, i) => {
-        const k = (t * 0.22 + i / puffs.length) % 1;
-        p.position.set(2.35 + Math.sin(k * 5 + i) * 0.25 + k * 0.6, 4.7 + k * 2.4, -2.5);
-        p.scale.setScalar(Math.sin(k * Math.PI) * (0.6 + k * 0.9) + 0.001);
-      });
+      if (!alarm) return;
+      const k = 0.5 + 0.5 * Math.sin(t * 6);
+      beaconMat.emissiveIntensity = 0.4 + k * 1.4;
+      beacon.scale.setScalar(0.9 + k * 0.35);
+      rimMat.emissive.set(C.signal);
+      rimMat.emissiveIntensity = k * 0.6;
     },
   };
 }
 
-function buildSupplier(id: string, centre: THREE.Vector3): Partial<Site> & { group: THREE.Group } {
+/* ---------- a supplier ---------- */
+
+function buildSupplier(n: number): Partial<Site> & { group: THREE.Group } {
+  const centre = supplierSpot(n);
+  const color = SUPPLIER_COLORS[n % SUPPLIER_COLORS.length];
   const g = new THREE.Group();
-  const h = hash(id);
-  const r = rng(h);
-  const accent = ACCENTS[h % ACCENTS.length];
-  const variant = (h >>> 5) % 3;
-  const w = 2.8 + r() * 0.8, ht = 1.7 + r() * 0.8, d = 2.1 + r() * 0.4;
-  const pad = carton(5.0, 0.1, 3.0, kraft(C.kraftLight));
-  pad.position.set(0, 0.05, 2.5);
-  pad.castShadow = false;
-  const box = carton(w, ht, d, kraft(r() < 0.5 ? C.kraft : C.kraftDark));
-  box.position.set(0, ht / 2, -0.4);
-  box.rotation.y = (r() - 0.5) * 0.12;
-  g.add(pad, box);
-  const tapeMat = matte(accent, 0.75);
-  const band = new THREE.Mesh(new THREE.BoxGeometry(w + 0.03, 0.26, d + 0.03), tapeMat);
-  band.position.set(0, ht * 0.78, -0.4);
-  band.rotation.y = box.rotation.y;
-  g.add(band);
-  const lab = sticker(1.15, 0.72, h, accent);
-  lab.position.set(w * 0.2, ht * 0.38, -0.4 + d / 2 + 0.012);
-  lab.rotation.y = box.rotation.y;
-  const door = new THREE.Mesh(new THREE.PlaneGeometry(0.95, Math.min(1.1, ht * 0.6)), matte(0x3a2c1c));
-  door.position.set(-w * 0.26, Math.min(1.1, ht * 0.6) / 2 + 0.1, -0.4 + d / 2 + 0.012);
-  g.add(lab, door);
-  let top = ht;
-  if (variant === 0) {
-    const up = carton(w * 0.55, 1.0, d * 0.6, kraft(C.kraftLight));
-    up.position.set(-w * 0.12, ht + 0.5, -0.5);
-    up.rotation.y = 0.3;
-    g.add(up);
-    top = ht + 1;
-  } else if (variant === 1) {
-    const silo = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.62, ht + 1.1, 24), kraft(C.kraftDark));
-    silo.position.set(w / 2 + 0.75, (ht + 1.1) / 2, -0.6);
-    silo.castShadow = true;
-    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.66, 0.66, 0.14, 24), tapeMat);
-    cap.position.set(w / 2 + 0.75, ht + 1.15, -0.6);
-    g.add(silo, cap);
-    top = ht + 1.2;
-  } else {
-    for (const s of [-1, 1]) {
-      const f = flap(w / 2 - 0.05, 0.9);
-      f.position.set(s * (w / 4), ht, -0.4 + (s > 0 ? d / 2 : -d / 2));
-      f.rotation.x = s > 0 ? Math.PI - 0.7 : 0.7;
-      g.add(f);
-    }
-    top = ht + 0.6;
-  }
-  const gate = V(centre.x, centre.z + 2.6);
-  // its paperwork, on the pad: loose sheets nobody has read, a box of folders we have
-  const stackG = new THREE.Group();
-  g.add(stackG);
-  const sheetGeo = new THREE.BoxGeometry(0.55, 0.03, 0.75);
-  const sheetMat = matte(C.paper);
-  const folderGeo = new THREE.BoxGeometry(0.07, 0.5, 0.62);
+  const { top } = campus(g, SUPPLIER_R, color, 2.2);
+  // its paperwork: the shelf fills with what we have read, loose sheets on top for the rest, a taped box for new files
+  const shelf = bookcase(1.5, 2, color, 30 + n);
+  add(g, shelf.g, -3.2, FLOOR, 0.6).rotation.y = Math.PI / 2;
+  shelf.fill(0);
+  const loose = new THREE.Group();
+  add(g, loose, -3.2, FLOOR + shelf.top, 0.6);
+  const fresh = parcel();
+  add(g, fresh, -2.4, FLOOR, 2.4);
+  fresh.visible = false;
   let stackKey = "";
   const setStack = (files: number, opened: number, unseen: number) => {
     const key = `${files}:${opened}:${unseen}`;
     if (key === stackKey) return;
     stackKey = key;
-    stackG.clear();
-    const sr = rng(h + 7);
-    const loose = Math.min(16, Math.ceil(Math.max(0, files - opened) / 5));
-    for (let i = 0; i < loose; i++) {
-      const p = new THREE.Mesh(sheetGeo, sheetMat);
-      p.position.set(-1.55, 0.13 + i * 0.032, 2.55);
-      p.rotation.y = (sr() - 0.5) * 0.9;
-      p.castShadow = true;
-      stackG.add(p);
-    }
-    if (opened > 0) {
-      const tray = carton(1.15, 0.4, 0.85, kraft(C.kraftDark));
-      tray.position.set(1.4, 0.3, 2.6);
-      stackG.add(tray);
-      const n = Math.min(13, Math.ceil(opened / 2));
-      for (let i = 0; i < n; i++) {
-        const f = new THREE.Mesh(folderGeo, matte(i % 3 === 0 ? accent : 0xf5f0e2));
-        f.position.set(0.92 + i * 0.075, 0.55, 2.6);
-        f.rotation.z = (sr() - 0.5) * 0.1;
-        f.castShadow = true;
-        stackG.add(f);
-      }
-    }
-    if (unseen > 0) {
-      const box = carton(0.6, 0.45, 0.5, kraft(C.kraft));
-      box.position.set(-0.4, 0.33, 2.9);
-      const tape = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.08, 0.52), matte(C.signal));
-      tape.position.set(-0.4, 0.5, 2.9);
-      stackG.add(box, tape);
-    }
+    shelf.fill(files ? opened / files : 0);
+    pile(loose, Math.min(10, Math.ceil(Math.max(0, files - opened) / 5)), n + 3, color);
+    fresh.visible = unseen > 0;
   };
+  const setPeople = staff(g, centre, color, { x: 0.6, perRow: 2, dx: 2.4, rowZ: [-0.6, 2.2] });
+  const custOut = customerGates(0).out;
+  const gate = V(centre.x - SUPPLIER_R + 0.6, centre.z + 3.6);
   return {
-    setStack,
     group: g,
-    route: [HQ_BACK, JUNCTION, gate],
-    slot: grid(V(centre.x, centre.z), [-1.15, 1.15, 0], [2.4, 3.8]),
-    labelAt: V(centre.x, centre.z - 0.4, top + 0.35),
-    mailAt: V(centre.x, centre.z - 0.4, top * 0.6),
-    radius: 3.6,
+    color,
+    setStack,
+    setPeople,
+    route: [HQ_EAST, customerGates(0).in, custOut, gate],
+    slot: (i) => V(centre.x - 1.4 + (i % 3) * 1.7, centre.z + 3.3 + Math.floor(i / 3) * 1.2 - (i % 3 === 1 ? 0.3 : 0)),
+    labelAt: V(centre.x, centre.z, top + 0.8),
+    mailAt: V(centre.x, centre.z, 2),
+    radius: SUPPLIER_R + 1,
   };
 }
 
-/** Tape from a to b that can unroll: scale.x of the returned group runs 0..1. */
-export function tapeRoad(a: THREE.Vector3, b: THREE.Vector3, width = 1.15): THREE.Group {
+/* ---------- roads ---------- */
+
+const roadMat = new THREE.MeshStandardMaterial({ color: 0xe3e1da, roughness: 1 });
+
+/** A path from a to b that can unroll: scale.x of the returned group runs 0..1. */
+export function tapeRoad(a: THREE.Vector3, b: THREE.Vector3, width = 0.75): THREE.Group {
   const g = new THREE.Group();
   const len = Math.hypot(b.x - a.x, b.z - a.z);
-  const mat = new THREE.MeshStandardMaterial({ color: C.tape, roughness: 0.95, transparent: true, opacity: 0.92 });
-  const m = strip(V(0, 0), V(len, 0), width, mat, 0.012);
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(len, width).translate(len / 2, 0, 0), roadMat);
+  m.rotation.x = -Math.PI / 2;
+  m.receiveShadow = true;
   g.add(m);
-  g.position.set(a.x, 0, a.z);
+  g.position.set(a.x, 0.02, a.z);
   g.rotation.y = -Math.atan2(b.z - a.z, b.x - a.x);
   return g;
 }
@@ -616,29 +566,30 @@ export function buildSite(id: string, kind: string, indexOfKind: number, now: nu
   let part: Partial<Site> & { group: THREE.Group };
   let road: THREE.Group | null = null;
   if (kind === "hq") {
-    centre = HUB.clone();
+    centre = HQ.clone();
     part = buildHQ();
   } else if (kind === "archive") {
     centre = ARCHIVE.clone();
     part = buildArchive();
-    road = tapeRoad(HQ_LEFT, ARCHIVE_DOOR);
+    road = tapeRoad(HQ_WEST, part.route![1]);
   } else if (kind === "jury") {
-    centre = JURY.clone();
-    part = buildJury();
+    centre = BENCH.clone();
+    part = buildBench();
   } else if (kind === "customer") {
     centre = customerSpot(indexOfKind);
-    part = buildCustomer(centre, hash(id));
-    road = tapeRoad(HQ_RIGHT, part.route![1]);
+    part = buildCustomer(indexOfKind);
+    road = tapeRoad(HQ_EAST, part.route![1]);
   } else {
     centre = supplierSpot(indexOfKind);
-    part = buildSupplier(id, centre);
-    road = tapeRoad(JUNCTION, part.route![2]);
+    part = buildSupplier(indexOfKind);
+    road = tapeRoad(part.route![2], part.route![3]);
   }
-  part.group.position.copy(centre);
+  part.group.position.set(centre.x, 0, centre.z);
   return {
     id,
     kind,
-    centre,
+    color: "#9aa3ad",
+    centre: centre.setY(0),
     road,
     born: instant ? -100 : now,
     leaving: -1,
@@ -651,41 +602,26 @@ export function buildSite(id: string, kind: string, indexOfKind: number, now: nu
   };
 }
 
-/** The fixed furniture: the trunk road to the junction and its signpost. */
+/** The fixed furniture: a dashed line from the office to the suppliers (we also write to them directly). */
 export function buildJunction(): THREE.Group {
   const g = new THREE.Group();
-  g.add(tapeRoad(HQ_BACK, JUNCTION));
-  const post = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 2.3, 8), matte(0xd9c7a0));
-  post.position.set(JUNCTION.x + 1.3, 1.15, JUNCTION.z - 0.9);
-  post.castShadow = true;
-  g.add(post);
-  const arrow = new THREE.Shape();
-  arrow.moveTo(0, 0);
-  arrow.lineTo(1.0, 0);
-  arrow.lineTo(1.25, 0.16);
-  arrow.lineTo(1.0, 0.32);
-  arrow.lineTo(0, 0.32);
-  arrow.closePath();
-  const geo = new THREE.ExtrudeGeometry(arrow, { depth: 0.04, bevelEnabled: false });
-  [[2.0, 0.5], [1.55, 2.6], [1.1, -2.2]].forEach(([y, rot], i) => {
-    const m = new THREE.Mesh(geo, matte(i === 1 ? C.signal : C.paper));
-    m.position.set(JUNCTION.x + 1.3, y, JUNCTION.z - 0.9);
-    m.rotation.y = rot;
-    m.castShadow = true;
-    g.add(m);
-  });
+  const a = V(HQ.x + 7.2, HQ.z + 1, 0.06), b = V(8.6, 12, 0.06);
+  const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([a, b]), new THREE.LineDashedMaterial({ color: 0xb9b6ad, dashSize: 0.9, gapSize: 0.8 }));
+  line.computeLineDistances();
+  g.add(line);
   return g;
 }
 
 export function roadSlot(i: number): THREE.Vector3 {
   const a = -0.6 + i * 1.15;
-  return V(JUNCTION.x - 0.4 + Math.sin(a) * 1.9, JUNCTION.z + 0.6 + Math.cos(a) * 1.5);
+  return V(JUNCTION.x + Math.sin(a) * 1.9, JUNCTION.z + Math.cos(a) * 1.5);
 }
 
+/** The overseer stands behind the horizon; anyone else up there floats beside her. */
 export function skySlot(i: number): THREE.Vector3 {
-  if (i === 0) return V(0, -3.4, SKY_Y);
+  if (i === 0) return VERA.at.clone();
   const side = i % 2 ? -1 : 1;
-  return V(side * Math.ceil(i / 2) * 5.2, -4.6, SKY_Y - 0.9);
+  return new THREE.Vector3(VERA.at.x + side * Math.ceil(i / 2) * 16, 7, -30);
 }
 
 /** The way from one place to another: out to the shared trunk, then in. */

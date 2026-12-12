@@ -6,13 +6,13 @@
    about particular agents, suppliers or customers. */
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import type { WorldEvent } from "../api";
+import type { PersonRow, WorldEvent } from "../api";
 import { iconSvg } from "../icons";
 import { FIXED_KINDS, caseFamily, isLiveObjective, isOpen, isShortage, jurorName, mailAgent, money, objectiveOf, outIn, placeOfCase, rates, shortages, tierRank, toolFamily, type AgentState, type JurorState, type WorldState } from "../state";
 import { BEAT_COLOR, type Beat } from "../ui/caseStory";
 import { BODY_R, Character, type Waypoint } from "./character";
-import { C, Spring, carton, clamp, easeInOut, easeOut, lerp, matte, overshoot, rng } from "./kit";
-import { HQ_BACK, HUB, JUNCTION, POST_DOOR, SKY_Y, buildJunction, buildSite, roadSlot, routeBetween, skySlot, type Site } from "./places";
+import { C, Spring, clamp, easeInOut, easeOut, lerp, matte, overshoot } from "./kit";
+import { HUB, POST_DOOR, ROAD_ROUTE, VERA, WORLD_END_Z, buildJunction, buildSite, roadSlot, routeBetween, shade, skySlot, tint, type Site } from "./places";
 
 export type WorldTarget = { kind: "agent"; id: string } | { kind: "mail"; threadId?: number } | { kind: "cases"; caseId?: number } | { kind: "story"; caseId: number };
 
@@ -93,8 +93,53 @@ interface AgentTag extends Tag {
 }
 
 const TIER_SIZE: Record<string, number> = { junior: 0.84, mid: 1, senior: 1.15 };
-const MAT_W = 64, MAT_D = 44, MAT_Z = -5;
-const ROAD_ROUTE = [HQ_BACK, JUNCTION];
+/** The room colour: sky, mist and the far ground all fade to it. */
+const SKY = 0xf4f3ef;
+/** Characters are drawn larger than the body radius the rest of the code reasons with. */
+const SCALE = 1.5;
+const JUDGE_MAT = new THREE.MeshStandardMaterial({ color: 0x7a2440, roughness: 0.75 });
+
+/** Dress a person by what their title says (generic words, not names). */
+const ROLE_LOOK: [RegExp, string][] = [
+  [/head|director|chief|managing|vp\b|vice president|owner|ceo|cfo|coo/i, "tophat"],
+  [/buyer|purchas|procure|sourcing/i, "bowtie"],
+  [/logistic|warehouse|shipping|transport|planner|supply chain/i, "cap"],
+  [/\bit\b|system|software|data|digital/i, "antenna"],
+  [/quality|compliance|audit/i, "monocle"],
+  [/engineer|production|plant|operations|technical/i, "hardhat"],
+  [/sales|account|customer service|key account/i, "scarf"],
+  [/finance|account(ing|ant)|controller|legal|contract/i, "glasses"],
+];
+
+/** Blend a material into the room colour: below `a` gone, above `b` whole, along z ("back") or height. */
+function fadeOut(mat: THREE.Material, mode: "back" | "height", a: number, b: number) {
+  mat.onBeforeCompile = (sh) => {
+    sh.uniforms.roomCol = { value: new THREE.Vector3(((SKY >> 16) & 255) / 255, ((SKY >> 8) & 255) / 255, (SKY & 255) / 255) };
+    sh.vertexShader = sh.vertexShader
+      .replace("#include <common>", "#include <common>\nvarying vec3 vWP;")
+      .replace("#include <project_vertex>", "#include <project_vertex>\nvWP = (modelMatrix * vec4(transformed, 1.0)).xyz;");
+    const k = mode === "back" ? `1.0 - smoothstep(${a.toFixed(1)}, ${b.toFixed(1)}, vWP.z)` : `1.0 - smoothstep(${a.toFixed(1)}, ${b.toFixed(1)}, vWP.y)`;
+    sh.fragmentShader = sh.fragmentShader
+      .replace("#include <common>", "#include <common>\nvarying vec3 vWP;\nuniform vec3 roomCol;")
+      .replace("#include <dithering_fragment>", `#include <dithering_fragment>\ngl_FragColor.rgb = mix(gl_FragColor.rgb, roomCol, ${k});`);
+  };
+  mat.needsUpdate = true;
+}
+
+function mistTexture(): THREE.CanvasTexture {
+  const cv = document.createElement("canvas");
+  cv.width = cv.height = 256;
+  const g = cv.getContext("2d")!;
+  const gr = g.createRadialGradient(128, 128, 0, 128, 128, 128);
+  gr.addColorStop(0, "rgba(255,255,255,1)");
+  gr.addColorStop(0.45, "rgba(255,255,255,0.55)");
+  gr.addColorStop(1, "rgba(255,255,255,0)");
+  g.fillStyle = gr;
+  g.fillRect(0, 0, 256, 256);
+  const t = new THREE.CanvasTexture(cv);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
 const tmp = new THREE.Vector3();
 const tmp2 = new THREE.Vector3();
 
@@ -108,77 +153,6 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, parent?:
   e.className = cls;
   parent?.appendChild(e);
   return e;
-}
-
-function matTexture(): THREE.CanvasTexture {
-  const PX = 32;
-  const c = document.createElement("canvas");
-  c.width = MAT_W * PX;
-  c.height = MAT_D * PX;
-  const g = c.getContext("2d")!;
-  g.fillStyle = "#1d6a57";
-  g.fillRect(0, 0, c.width, c.height);
-  const r = rng(3);
-  for (let i = 0; i < 9000; i++) {
-    g.fillStyle = r() < 0.5 ? `rgba(255,255,255,${r() * 0.035})` : `rgba(0,0,0,${r() * 0.05})`;
-    g.fillRect(r() * c.width, r() * c.height, 2 + r() * 3, 2);
-  }
-  const line = (x0: number, y0: number, x1: number, y1: number, w: number, a: number) => {
-    g.strokeStyle = `rgba(191,233,216,${a})`;
-    g.lineWidth = w;
-    g.beginPath();
-    g.moveTo(x0, y0);
-    g.lineTo(x1, y1);
-    g.stroke();
-  };
-  const M = 2 * PX; // margin to the printed frame
-  for (let x = 2; x <= MAT_W - 2; x++) line(x * PX, M, x * PX, c.height - M, x % 5 === 2 ? 2 : 1, x % 5 === 2 ? 0.3 : 0.13);
-  for (let y = 2; y <= MAT_D - 2; y++) line(M, y * PX, c.width - M, y * PX, y % 5 === 2 ? 2 : 1, y % 5 === 2 ? 0.3 : 0.13);
-  // the angle guides every cutting mat has
-  const cx = c.width / 2, cy = c.height - M;
-  for (const deg of [30, 45, 60, 120, 135, 150]) {
-    const a = (deg * Math.PI) / 180;
-    line(cx, cy, cx + Math.cos(a) * 1500, cy - Math.sin(a) * 1500, 1.5, 0.12);
-  }
-  g.strokeStyle = "rgba(191,233,216,0.14)";
-  g.lineWidth = 1.5;
-  for (const rad of [10, 20]) {
-    g.beginPath();
-    g.arc(cx, cy, rad * PX, Math.PI, 2 * Math.PI);
-    g.stroke();
-  }
-  g.strokeStyle = "rgba(191,233,216,0.5)";
-  g.lineWidth = 3;
-  g.strokeRect(M, M, c.width - 2 * M, c.height - 2 * M);
-  g.fillStyle = "rgba(191,233,216,0.62)";
-  g.font = `600 ${PX * 0.62}px "Sofia Sans Condensed Variable", "Arial Narrow", sans-serif`;
-  g.textAlign = "center";
-  g.textBaseline = "middle";
-  for (let x = 2; x <= MAT_W - 2; x += 5) g.fillText(String(x - 2), x * PX, c.height - M * 0.5);
-  for (let x = 2; x <= MAT_W - 2; x += 5) g.fillText(String(x - 2), x * PX, M * 0.5);
-  for (let y = 7; y <= MAT_D - 2; y += 5) {
-    g.fillText(String(MAT_D - 2 - y), M * 0.5, y * PX);
-    g.fillText(String(MAT_D - 2 - y), c.width - M * 0.5, y * PX);
-  }
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 8;
-  return t;
-}
-
-function roundedRect(w: number, h: number, r: number): THREE.Shape {
-  const s = new THREE.Shape();
-  const x = -w / 2, y = -h / 2;
-  s.moveTo(x + r, y);
-  s.lineTo(x + w - r, y);
-  s.quadraticCurveTo(x + w, y, x + w, y + r);
-  s.lineTo(x + w, y + h - r);
-  s.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
-  s.lineTo(x + r, y + h);
-  s.quadraticCurveTo(x, y + h, x, y + h - r);
-  s.lineTo(x, y + r);
-  s.quadraticCurveTo(x, y, x + r, y);
-  return s;
 }
 
 const INTAKE_ID = "intake";
@@ -198,7 +172,7 @@ const pct = (v: number | null) => (v == null ? "?" : `${Math.round(v * 100)}%`);
 export class World {
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
-  private camera = new THREE.PerspectiveCamera(30, 1, 0.5, 400);
+  private camera = new THREE.PerspectiveCamera(36, 1, 0.5, 700);
   private controls: OrbitControls;
   private layer: HTMLDivElement;
   private raf = 0;
@@ -236,13 +210,26 @@ export class World {
   private dim = new Spring(0, 40, 12);
   private dimTo = 0;
   private hemi: THREE.HemisphereLight;
+  private mists: { s: THREE.Sprite; v: number; base: number; ph: number }[] = [];
+  /** Spots that belong to someone: an agent's own desk, a judge's seat on the bench. */
+  private fixed = new Map<string, { place: string; index: number }>();
+  private deskKey = "";
+  /** The overseer's gaze moves from agent to agent. */
+  private gaze = { at: 0, next: 0 };
+  /** The customer's and the suppliers' people. Not agents: they are shown, never selected. */
+  private people = new Map<string, { ch: Character; row: PersonRow; tag: HTMLDivElement }>();
+  private peopleRows: PersonRow[] = [];
+  private peopleKey = "";
+  private card: HTMLDivElement | null = null;
+  private cardFor: string | null = null;
+  private overseerId: string | null = null;
   private key: THREE.DirectionalLight;
 
   constructor(private host: HTMLElement, private hooks: WorldHooks) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
     this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.toneMapping = THREE.NeutralToneMapping;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -250,28 +237,25 @@ export class World {
     host.appendChild(this.renderer.domElement);
     this.layer = el("div", "world-tags", host);
 
-    this.scene.background = new THREE.Color(C.desk);
-    this.scene.fog = new THREE.Fog(C.desk, 95, 210);
+    this.scene.background = new THREE.Color(SKY);
 
-    this.hemi = new THREE.HemisphereLight(0xfff7e6, 0x1f5a4a, 1.25);
-    this.key = new THREE.DirectionalLight(0xfff0d8, 2.3);
-    this.key.position.set(-16, 30, 16);
-    this.key.target.position.set(0, 0, -5);
+    this.hemi = new THREE.HemisphereLight(0xffffff, 0xdcd8ce, 1.75);
+    this.key = new THREE.DirectionalLight(0xffffff, 1.55);
+    this.key.position.set(20, 50, 34);
+    this.key.target.position.set(0, 0, 0);
     this.key.castShadow = true;
     this.key.shadow.mapSize.set(4096, 4096);
     const sc = this.key.shadow.camera;
-    sc.left = -40; sc.right = 40; sc.top = 32; sc.bottom = -32; sc.near = 1; sc.far = 90;
+    sc.left = -60; sc.right = 60; sc.top = 60; sc.bottom = -60; sc.near = 1; sc.far = 220;
     this.key.shadow.bias = -0.0004;
     this.key.shadow.normalBias = 0.03;
     this.key.shadow.radius = 5;
-    const fill = new THREE.DirectionalLight(0xcfe8ff, 0.5);
-    fill.position.set(14, 10, 20);
-    this.scene.add(this.hemi, this.key, this.key.target, fill);
+    this.scene.add(this.hemi, this.key, this.key.target);
 
     this.buildGround();
     this.scene.add(buildJunction());
 
-    this.camDir.setFromSphericalCoords(1, THREE.MathUtils.degToRad(57), 0.12);
+    this.camDir.setFromSphericalCoords(1, THREE.MathUtils.degToRad(60), 0);
     this.camera.position.copy(this.goal.target).addScaledVector(this.camDir, this.goal.dist);
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.target.copy(this.goal.target);
@@ -288,6 +272,7 @@ export class World {
     dom.addEventListener("pointerup", this.onUp);
     dom.addEventListener("pointerleave", this.onLeave);
     dom.addEventListener("wheel", this.takeOver, { passive: true });
+    window.addEventListener("keydown", this.onKey);
 
     this.ro = new ResizeObserver(() => this.resize());
     this.ro.observe(host);
@@ -297,21 +282,34 @@ export class World {
 
   /* ---------- ground ---------- */
 
+  /** A white ground that ends a little behind the customer in drifting mist. */
   private buildGround() {
-    const desk = new THREE.Mesh(new THREE.PlaneGeometry(600, 600), matte(0x132b25, 1));
-    desk.rotation.x = -Math.PI / 2;
-    desk.position.y = -0.16;
-    desk.receiveShadow = true;
-    const geo = new THREE.ExtrudeGeometry(roundedRect(MAT_W, MAT_D, 1.4), { depth: 0.15, bevelEnabled: false, curveSegments: 10 });
-    const uv = geo.attributes.uv as THREE.BufferAttribute;
-    const pos = geo.attributes.position as THREE.BufferAttribute;
-    for (let i = 0; i < uv.count; i++) uv.setXY(i, pos.getX(i) / MAT_W + 0.5, pos.getY(i) / MAT_D + 0.5);
-    geo.rotateX(-Math.PI / 2);
-    geo.translate(0, -0.15, MAT_Z);
-    const mat = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map: matTexture(), roughness: 0.93 }));
-    mat.receiveShadow = true;
-    mat.castShadow = true;
-    this.scene.add(desk, mat);
+    const mat = new THREE.MeshStandardMaterial({ color: 0xf1f0ec, roughness: 1 });
+    fadeOut(mat, "back", WORLD_END_Z - 26, WORLD_END_Z + 4);
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(600, 440).translate(0, -220 - WORLD_END_Z + 30, 0), mat);
+    ground.rotation.x = -Math.PI / 2;
+    ground.receiveShadow = true;
+    this.scene.add(ground);
+    const tex = mistTexture();
+    // low, wide banks: they veil the far ground and the overseer's base, not her face
+    for (let i = 0; i < 26; i++) {
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, color: SKY, transparent: true, opacity: 0.6, depthWrite: false, fog: false }));
+      const sc = 26 + ((i * 37) % 22);
+      sp.scale.set(sc * 1.7, sc * 0.38, 1);
+      sp.position.set(-90 + ((i * 53) % 180), 0.5 + ((i * 7) % 4), WORLD_END_Z - 4 - ((i * 13) % 24));
+      sp.renderOrder = 2;
+      this.scene.add(sp);
+      this.mists.push({ s: sp, v: 0.6 + ((i * 17) % 10) / 10, base: 0.5 + ((i * 11) % 5) / 12, ph: i * 1.7 });
+    }
+    // a thin bank drawn after her, over her base only, where the ground cuts her
+    for (let i = 0; i < 10; i++) {
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, color: SKY, transparent: true, opacity: 0.7, depthWrite: false, fog: false }));
+      sp.scale.set(30 + (i % 3) * 8, 4.5, 1);
+      sp.position.set(VERA.at.x - 37 + i * 8, 0.6, VERA.at.z + 2);
+      sp.renderOrder = 20;
+      this.scene.add(sp);
+      this.mists.push({ s: sp, v: 0.4, base: 0.6, ph: i * 2.3 });
+    }
   }
 
   /* ---------- places ---------- */
@@ -338,6 +336,7 @@ export class World {
       this.scene.add(site.group);
       if (site.road) this.scene.add(site.road);
       const tagEl = el("div", `tag site kind-${p.kind}`, this.layer);
+      tagEl.style.setProperty("--site", site.color);
       const stack = el("div", "tag-stack", tagEl);
       const stamps = el("div", "stamps", stack);
       const bubble = el("div", "bubble", stack);
@@ -389,8 +388,14 @@ export class World {
     this.release(agentId);
     let row = this.occupancy.get(place);
     if (!row) this.occupancy.set(place, (row = []));
-    let i = row.indexOf(null);
-    if (i < 0) i = row.length;
+    const own = this.fixed.get(agentId);
+    let i: number;
+    if (own && own.place === place && !row[own.index]) i = own.index;
+    else {
+      // the office's desks and the judges' seats belong to someone: others take the standing room
+      i = place === "hq" || place === "jury" ? 100 : 0;
+      while (row[i]) i++;
+    }
     row[i] = agentId;
     this.where.set(agentId, { place, index: i });
     return this.spot(place, i);
@@ -415,8 +420,11 @@ export class World {
     const from = this.where.get(agentId)?.place ?? "hq";
     const place = this.placeOf(to);
     if (place === from) return;
+    const here = ch.root.position.clone();
     const dest = this.take(agentId, place);
     const pts: Waypoint[] = [];
+    const outLane = this.sites.get(from)?.lane?.(here);
+    const inLane = this.sites.get(place)?.lane?.(dest);
     if (place === "sky") pts.push({ p: dest, fly: true });
     else if (from === "sky") {
       // down to the office first, then out by road like everyone else
@@ -424,10 +432,13 @@ export class World {
       else {
         pts.push({ p: HUB.clone(), fly: true });
         for (const p of this.routeOf(place)) pts.push({ p });
+        if (inLane) pts.push({ p: inLane });
         pts.push({ p: dest });
       }
     } else {
+      if (outLane) pts.push({ p: outLane });
       for (const p of routeBetween(this.routeOf(from), this.routeOf(place))) pts.push({ p });
+      if (inLane) pts.push({ p: inLane });
       pts.push({ p: dest });
     }
     ch.walk(pts);
@@ -436,15 +447,46 @@ export class World {
   /* ---------- agents ---------- */
 
   private sizeOf(a: AgentState, state: WorldState): number {
-    if (a.role === "worker") return BODY_R * 0.55;
-    if (a.role === "juror") return BODY_R * 0.72;
+    if (a.role === "overseer") return VERA.size;
+    if (a.role === "worker") return BODY_R * 0.55 * SCALE;
+    if (a.role === "juror") return this.isJudge(a.id, state) ? 1.15 : 0.8;
     const boss = /ceo|chief exec/.test(a.role.toLowerCase()) || (!a.managerId && Object.values(state.agents).some((o) => o.managerId === a.id));
-    return BODY_R * (TIER_SIZE[a.tier] ?? 1) * (boss ? 1.5 : 1);
+    return BODY_R * SCALE * (TIER_SIZE[a.tier] ?? 1) * (boss ? 1.3 : 1);
+  }
+
+  private isJudge(id: string, state: WorldState): boolean {
+    return id.startsWith(JUROR("")) && state.jury[id.slice(JUROR("").length)]?.kind === "judge";
+  }
+
+  /** What only some figures wear: the overseer's dark body, the judges' robes. */
+  private dress(ch: Character, a: AgentState, state: WorldState) {
+    if (a.role === "overseer") {
+      ch.root.rotation.x = VERA.tilt; // stands behind the horizon, tipped back so her face turns to the world
+      ch.root.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (!m.isMesh || m.userData.vera) return;
+        m.userData.vera = true;
+        m.castShadow = m.receiveShadow = false;
+        m.renderOrder = 10; // drawn after the mist, so the mist never veils her face
+        const mat = (m.material as THREE.Material).clone();
+        mat.transparent = true;
+        m.material = mat;
+      });
+      // flat black, untouched by light: no shading, no highlight, no shadow on her
+      if (!(ch.bodyMesh.material as THREE.Material).userData.vera) {
+        const body = new THREE.MeshBasicMaterial({ color: 0x0b0b0c, transparent: true });
+        body.userData.vera = true;
+        ch.bodyMesh.material = body;
+        ch.setEyes(new THREE.MeshBasicMaterial({ color: 0xf6f4ee, transparent: true }));
+      }
+    } else if (a.role === "juror" && this.isJudge(a.id, state)) ch.bodyMesh.material = JUDGE_MAT;
   }
 
   private addChar(a: AgentState, state: WorldState): Character {
     const ch = new Character(a.id, this.sizeOf(a, state));
     ch.setLook(a.role, a.accessory, a.color);
+    this.dress(ch, a, state);
+    if (a.role === "overseer") this.overseerId = a.id;
     this.chars.set(a.id, ch);
     this.scene.add(ch.root);
     ch.teleport(this.take(a.id, this.placeOf(a.location)));
@@ -502,9 +544,10 @@ export class World {
     tag.obj.classList.toggle("is-waiting", o?.status === "waiting");
     tag.el.classList.toggle("waiting", Object.values(state.approvals).some((p) => p.agentId === a.id));
     tag.el.classList.toggle("selected", this.selected === a.id);
-    ch.thinking = a.thinking;
+    ch.thinking = a.role === "overseer" ? false : a.thinking; // her thinking shows on her tag, not as dots over the sky
     ch.sizeTo = this.sizeOf(a, state);
     ch.setLook(a.role, a.accessory, a.color);
+    this.dress(ch, a, state);
   }
 
   /* ---------- intake (D-031): reading the customer's files, shown as its own ball in the data room ---------- */
@@ -610,6 +653,35 @@ export class World {
     const title = j.kind === "code" ? "Code check · always trusted" : `${j.version} · ${j.calibrated ? "trusted" : "still in training"}`;
     const color = j.kind === "code" ? "#e9b213" : j.calibrated ? "#1f9d6b" : "#9aa3ad";
     return standIn(JUROR(j.name), jurorName(j.name), title, "juror", j.kind === "code" ? "glasses" : "tophat", color, "jury");
+  }
+
+  /** Who owns which spot: each agent its desk (hiring order), each judge a seat on the bench, each code check one on the side benches. */
+  private learnSpots(state: WorldState) {
+    state.desks.forEach((d, i) => {
+      if (!d.vacant) this.fixed.set(d.id, { place: "hq", index: i });
+    });
+    const jurors = Object.values(state.jury).sort((x, y) => x.name.localeCompare(y.name));
+    jurors.filter((j) => j.kind === "judge").forEach((j, k) => this.fixed.set(JUROR(j.name), { place: "jury", index: k }));
+    jurors.filter((j) => j.kind !== "judge").forEach((j, k) => this.fixed.set(JUROR(j.name), { place: "jury", index: 100 + k }));
+  }
+
+  /** The office's desks; when the layout changes, whoever sits moves to their desk's new place. */
+  private syncDesks(state: WorldState, instant: boolean) {
+    this.learnSpots(state);
+    const hq = this.sites.get("hq");
+    hq?.setDesks?.(
+      state.desks.map((d) => ({ color: this.chars.get(d.id)?.look.color ?? "#cbbf9f", vacant: d.vacant })),
+      this.now,
+      instant,
+    );
+    const key = String(state.desks.length);
+    if (key === this.deskKey) return;
+    this.deskKey = key;
+    for (const [id, w] of this.where) {
+      if (w.place !== "hq") continue;
+      const ch = this.chars.get(id);
+      if (ch && !ch.moving) ch.teleport(this.spot("hq", w.index));
+    }
   }
 
   private syncStandIns(state: WorldState, instant: boolean) {
@@ -731,6 +803,8 @@ export class World {
     for (const site of this.sites.values()) site.born = -100;
     for (const t of this.siteTags.values()) t.stamps.replaceChildren();
     this.dimTo = 0;
+    this.deskKey = "";
+    this.syncDesks(state, true);
     for (const a of Object.values(state.agents)) this.addChar(a, state).appear(true);
     for (const t of [...this.tags.values(), ...this.siteTags.values()]) this.hush(t);
     for (const pin of this.pins.values()) this.scene.remove(pin.g);
@@ -1051,11 +1125,12 @@ export class World {
 
   private makeCrate(size: number): THREE.Group {
     const g = new THREE.Group();
-    const box = carton(size, size, size);
+    const box = new THREE.Mesh(new THREE.BoxGeometry(size, size, size), matte(0xf3efe6, 0.8));
     box.position.y = size / 2;
-    const tape = new THREE.Mesh(new THREE.BoxGeometry(size * 0.24, 0.02, size + 0.02), matte(C.tape));
+    box.castShadow = true;
+    const tape = new THREE.Mesh(new THREE.BoxGeometry(size * 0.24, 0.02, size + 0.02), matte(C.signal, 0.6));
     tape.position.y = size + 0.011;
-    const side = new THREE.Mesh(new THREE.BoxGeometry(size * 0.24, size * 0.36, size + 0.02), matte(C.tape));
+    const side = new THREE.Mesh(new THREE.BoxGeometry(size * 0.24, size * 0.36, size + 0.02), matte(C.signal, 0.6));
     side.position.y = size * 0.83;
     g.add(box, tape, side);
     return g;
@@ -1064,6 +1139,10 @@ export class World {
   private hire(a: AgentState, state: WorldState, by: unknown) {
     if (this.chars.has(a.id)) this.removeChar(a.id, "now");
     const ch = this.addChar(a, state);
+    if (a.role === "overseer") {
+      ch.appear();
+      return;
+    }
     const boss = typeof by === "string" ? this.chars.get(by) : undefined;
     const spot = ch.root.position.clone();
     if (spot.y > 3 || !boss) {
@@ -1293,12 +1372,8 @@ export class World {
   /* ---------- the world follows the state: office size, data pile, alarms, case pins ---------- */
 
   private syncWorld(state: WorldState, instant: boolean) {
-    const hq = this.sites.get("hq");
-    hq?.setDesks?.(
-      state.desks.map((d) => ({ color: this.chars.get(d.id)?.look.color ?? "#cbbf9f", vacant: d.vacant })),
-      this.now,
-      instant,
-    );
+    this.syncDesks(state, instant);
+    this.placePeople();
     this.syncKnowledge(state, instant);
     this.syncIntake(state);
     this.syncStandIns(state, instant);
@@ -1599,7 +1674,7 @@ export class World {
 
   private agentSpot(id: string | null | undefined): THREE.Vector3 | null {
     const ch = id ? this.chars.get(id) : undefined;
-    return ch && ch.root.position.y < 3 ? ch.root.position.clone() : null;
+    return ch && ch.root.position.y < 3 && ch.root.position.y > -1 ? ch.root.position.clone() : null;
   }
 
   /** Show one case as a path through the world, or (null) go back to the normal view. */
@@ -1794,11 +1869,124 @@ export class World {
     st.tag.el.style.zIndex = "4000";
   }
 
+  /* ---------- the overseer's gaze ---------- */
+
+  /** She looks at one agent at a time, a few seconds each. */
+  private tickGaze(t: number) {
+    const vera = this.overseerId ? this.chars.get(this.overseerId) : undefined;
+    if (!vera || t < this.gaze.next) return;
+    const agents = [...this.chars.entries()].filter(([id, ch]) => id !== this.overseerId && !id.startsWith("~") && id !== INTAKE_ID && !id.startsWith("worker-") && ch.root.position.y > -1);
+    if (!agents.length) return;
+    this.gaze.at = (this.gaze.at + 1) % agents.length;
+    vera.face(agents[this.gaze.at][1].root.position, 5);
+    this.gaze.next = t + 5;
+  }
+
+  /* ---------- the customer's and the suppliers' people ---------- */
+
+  /** The people we know at the customer and its suppliers: drawn like our bots, in their company's colour,
+   *  seated at their company's desks. Someone away (from their own out-of-office reply) is greyed out. */
+  setPeople(rows: PersonRow[]) {
+    this.peopleRows = rows;
+    this.placePeople();
+  }
+
+  private placePeople() {
+    for (const r of this.peopleRows) {
+      const p = this.people.get(r.id);
+      if (p) p.row = r;
+    }
+    const byPlace = new Map<string, PersonRow[]>();
+    for (const r of this.peopleRows) if (this.sites.get(r.place)?.setPeople) byPlace.set(r.place, [...(byPlace.get(r.place) ?? []), r]);
+    for (const list of byPlace.values())
+      list.sort((a, b) => Number(!!a.away) - Number(!!b.away) || b.mails_in + b.mails_out - (a.mails_in + a.mails_out) || a.name.localeCompare(b.name));
+    const key = JSON.stringify([[...this.sites.keys()], [...byPlace].map(([pl, l]) => [pl, l.map((r) => [r.id, !!r.away, r.role])])]);
+    if (key === this.peopleKey) return;
+    this.peopleKey = key;
+    for (const site of this.sites.values()) if (site.setPeople && !byPlace.has(site.id)) site.setPeople(0);
+    const seen = new Set<string>();
+    for (const [place, list] of byPlace) {
+      const site = this.sites.get(place)!;
+      const seats = site.setPeople!(list.length);
+      list.forEach((row, i) => {
+        seen.add(row.id);
+        let p = this.people.get(row.id);
+        if (!p) {
+          const ch = new Character(`person:${row.id}`, 0.95);
+          this.scene.add(ch.root);
+          ch.appear(true);
+          const tag = el("div", "tag who", this.layer);
+          p = { ch, row, tag };
+          this.people.set(row.id, p);
+        }
+        const acc = ROLE_LOOK.find(([re]) => re.test(row.role ?? ""))?.[1] ?? row.id;
+        p.ch.setLook(row.role ?? "", acc, `#${shade(site.color, 0.15).getHexString()}`);
+        const old = p.ch.bodyMesh.material as THREE.Material;
+        p.ch.bodyMesh.material = new THREE.MeshStandardMaterial({ color: row.away ? 0xd6d5d0 : tint(site.color, 0.62), roughness: 0.8, transparent: !!row.away, opacity: row.away ? 0.5 : 1 });
+        if (old.userData.person) old.dispose();
+        (p.ch.bodyMesh.material as THREE.Material).userData.person = true;
+        p.ch.teleport(seats[i]);
+        const first = row.name.replace(/^(dr|prof|mr|mrs|ms)\.?\s+/i, "").split(/\s+/)[0];
+        p.tag.textContent = row.away ? `${first} · away` : first;
+        p.tag.classList.toggle("away", !!row.away);
+      });
+    }
+    for (const [id, p] of [...this.people]) {
+      if (seen.has(id)) continue;
+      this.scene.remove(p.ch.root);
+      p.ch.dispose();
+      p.tag.remove();
+      this.people.delete(id);
+      if (this.cardFor === id) this.openCard(null);
+    }
+  }
+
+  /** A small card beside a person: who they are, whether they can be reached, what we have exchanged. */
+  private openCard(id: string | null) {
+    this.card?.remove();
+    this.card = null;
+    this.cardFor = null;
+    const p = id ? this.people.get(id) : undefined;
+    for (const [pid, q] of this.people) {
+      q.ch.selected = pid === id;
+      q.tag.classList.toggle("selected", pid === id);
+    }
+    if (!p) return;
+    const r = p.row;
+    const card = el("div", "person-card", this.layer);
+    const close = el("button", "x", card);
+    close.textContent = "×";
+    close.onclick = () => this.openCard(null);
+    el("h3", "", card).textContent = r.name;
+    const place = this.siteTags.get(r.place)?.el.querySelector(".site-name")?.textContent ?? "";
+    el("div", "role", card).textContent = [r.role ?? (r.kind === "supplier" ? "Contact at the supplier" : "Role not known yet"), r.unit, place].filter(Boolean).join(" · ");
+    const day = (s: string) => new Date(s).toLocaleDateString("en-GB", { day: "numeric", month: "long" });
+    const status = el("div", `pc-status ${r.away ? "away" : "ok"}`, card);
+    status.textContent = r.away ? (r.away.until ? `Away until ${day(r.away.until)}` : "Away, no return date given") : "Reachable";
+    const dl = el("dl", "", card);
+    const row = (k: string, v: string) => {
+      el("dt", "", dl).textContent = k;
+      el("dd", "", dl).textContent = v;
+    };
+    row("Mails", `${r.mails_out} from us · ${r.mails_in} back`);
+    row("Cases", r.cases ? `${r.cases} with this person` : "none yet");
+    row("Last contact", r.last ? new Date(r.last).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "–");
+    el("div", "note", card).textContent = r.away
+      ? "From their out-of-office reply: the agents ask someone else until then."
+      : r.role ? "Title from the customer's own documents; the rest from the mail the agents exchanged." : "Known from the mail the agents exchanged.";
+    this.card = card;
+    this.cardFor = id;
+  }
+
+  private onKey = (e: KeyboardEvent) => {
+    if (e.key === "Escape" && this.card) this.openCard(null);
+  };
+
   /* ---------- camera ---------- */
 
   /** Choose the distance that keeps every place, and the sky, inside the free part of the view. */
   private reframe() {
-    const pts: THREE.Vector3[] = [new THREE.Vector3(0, SKY_Y + 3.6, -3.4), new THREE.Vector3(0, 0, 5.2)];
+    const pts: THREE.Vector3[] = [new THREE.Vector3(VERA.at.x, VERA.at.y + VERA.size * 1.45, VERA.at.z + VERA.size * 0.3)];
     let minX = -8, maxX = 8, minZ = -9, maxZ = 6;
     for (const s of this.sites.values()) {
       if (s.leaving >= 0) continue;
@@ -1875,7 +2063,7 @@ export class World {
     const r = this.renderer.domElement.getBoundingClientRect();
     const ndc = new THREE.Vector2(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1);
     this.ray.setFromCamera(ndc, this.camera);
-    const bodies = [...this.chars.values()].map((c) => c.bodyMesh);
+    const bodies = [...this.chars.values(), ...[...this.people.values()].map((p) => p.ch)].map((c) => c.bodyMesh);
     const hit = this.ray.intersectObjects(bodies, false)[0];
     return hit ? (hit.object.userData.agentId as string) : null;
   }
@@ -1892,6 +2080,11 @@ export class World {
       const c = this.chars.get(id);
       if (c) c.hovered = true;
       this.tags.get(id)?.el.classList.add("hover");
+    }
+    for (const [pid, p] of this.people) {
+      const on = id === `person:${pid}`;
+      p.ch.hovered = on;
+      p.tag.classList.toggle("hover", on);
     }
     this.renderer.domElement.style.cursor = id ? "pointer" : "";
   }
@@ -1927,6 +2120,12 @@ export class World {
       const caseId = mark.object.userData.caseId;
       if (typeof caseId === "number") return this.hooks.onOpen?.({ kind: "story", caseId });
     }
+    if (id?.startsWith("person:")) {
+      const pid = id.slice("person:".length);
+      this.people.get(pid)?.ch.hop();
+      return this.openCard(this.cardFor === pid ? null : pid);
+    }
+    if (this.card) this.openCard(null);
     if (id === INTAKE_ID || id?.startsWith("worker-") || id?.startsWith("~")) this.chars.get(id)?.hop(); // not agents: nothing to open
     else if (id) {
       this.chars.get(id)?.hop();
@@ -1954,6 +2153,13 @@ export class World {
     if (this.fx.length) this.fx = this.fx.filter((f) => !f(dt));
 
     for (const ch of this.chars.values()) ch.update(dt, t, this.speed);
+    for (const p of this.people.values()) p.ch.update(real, t, 1);
+    this.tickGaze(t);
+    for (const m of this.mists) {
+      m.s.position.x += m.v * real * 0.8;
+      if (m.s.position.x > 100) m.s.position.x = -100;
+      (m.s.material as THREE.SpriteMaterial).opacity = m.base + Math.sin(t * 0.25 + m.ph) * 0.12;
+    }
     if (this.leavingChars.length) {
       for (const ch of this.leavingChars) ch.update(dt, t, this.speed);
       this.leavingChars = this.leavingChars.filter((ch) => {
@@ -1990,8 +2196,8 @@ export class World {
     // the room dims a little while the CEO's light is on
     const dim = clamp(this.dim.step(this.dimTo > 0 ? 1 : 0, real), 0, 1);
     const sd = clamp(this.storyDim.step(this.story ? 1 : 0, real), 0, 1);
-    this.hemi.intensity = (1.25 - dim * 0.4) * (1 - sd * 0.62);
-    this.key.intensity = (2.3 - dim * 0.75) * (1 - sd * 0.7);
+    this.hemi.intensity = (1.75 - dim * 0.5) * (1 - sd * 0.62);
+    this.key.intensity = (1.55 - dim * 0.5) * (1 - sd * 0.7);
     if (this.story) this.tickStory(t);
 
     // camera
@@ -2033,6 +2239,15 @@ export class World {
     for (const tag of this.tags.values()) put(tag);
     for (const tag of this.siteTags.values()) put(tag);
     for (const tag of this.flyers) put(tag);
+    for (const [id, p] of this.people) {
+      const show = p.ch.hovered || p.ch.selected || !!p.row.away;
+      p.tag.style.visibility = show ? "" : "hidden";
+      if (!show && this.cardFor !== id) continue;
+      p.ch.top(tmp).project(this.camera);
+      const x = (tmp.x * 0.5 + 0.5) * w, y = (-tmp.y * 0.5 + 0.5) * h;
+      if (show) p.tag.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0)`;
+      if (this.cardFor === id && this.card) this.card.style.transform = `translate3d(${(x + 18).toFixed(1)}px, ${(y - 10).toFixed(1)}px, 0)`;
+    }
     this.declutter();
   }
 
@@ -2059,6 +2274,8 @@ export class World {
     dom.removeEventListener("pointerup", this.onUp);
     dom.removeEventListener("pointerleave", this.onLeave);
     dom.removeEventListener("wheel", this.takeOver);
+    window.removeEventListener("keydown", this.onKey);
+    for (const p of this.people.values()) p.ch.dispose();
     this.controls.dispose();
     this.scene.traverse((o) => {
       const m = o as THREE.Mesh;
