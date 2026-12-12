@@ -716,3 +716,28 @@ def case_get(cid):
         c = s.get(Case, cid)
         s.expunge(c)
         return c
+
+
+async def test_a_held_decision_mail_leaves_the_queue_without_crashing(world, monkeypatch):
+    """When decision-request mail is held for review (D-054), flush gets a draft back, not a sent thread."""
+    from types import SimpleNamespace
+
+    from app.runtime import decisions
+    agent, _ = world
+    cid = await open_case(agent)
+    with session() as s:
+        a = Approval(case_id=cid, customer_id="testco", requested_by=agent.id, approver="Bea", decider_name="Bea",
+                     decider_address=STAFF, question="DECISION: q\n\nPick A or B.", options=[], status="pending",
+                     queued_at=now() - timedelta(hours=1), due_at=now() + timedelta(hours=1))
+        s.add(a)
+        s.flush()
+        aid = a.id
+
+    async def held_send(**kw):
+        return SimpleNamespace(id=77)  # a MailDraft
+    monkeypatch.setattr(service, "send_email", held_send)
+    assert await decisions.flush() == []
+    with session() as s:
+        assert s.get(Approval, aid).queued_at is None and "draft #77" in s.get(Case, cid).next_action
+        assert any("held for review" in m.body for m in s.scalars(select(Message).where(Message.to_id == agent.id)))
+    assert await decisions.flush() == []  # nothing left to send twice

@@ -415,6 +415,9 @@ async def flush(only: tuple[str, str] | None = None) -> list[int]:
         except service.MailRefused as e:
             log.info("decision list to %s waits: %s", addr, e)
             continue
+        if not isinstance(res, (list, tuple)):  # held: the mail waits for a person on the customer's side (D-054)
+            _held(items, getattr(res, "id", None))
+            continue
         thread = res[0].id
         sent.append(thread)
         follow = now() + FOLLOW_UP
@@ -435,6 +438,28 @@ async def flush(only: tuple[str, str] | None = None) -> list[int]:
                 f"{item}. Their reply wakes you; record only your item."), kind="chat")
             emit_case(a.case_id, a.requested_by)
     return sent
+
+
+def _held(items: list[Approval], draft_id: int | None) -> None:
+    """A decision request whose mail is held for review: it leaves the queue (no second draft), the case says what it
+    waits on, and the asking agent is told. The request also shows in the case panel, where it can be decided."""
+    from app.runtime import messaging
+    follow = now() + FOLLOW_UP
+    with session() as s:
+        for a in items:
+            row = s.get(Approval, a.id)
+            row.queued_at = None
+            c = s.get(Case, a.case_id)
+            if c is not None and c.stage != "closed":
+                c.next_action = (f"Decision request #{a.id} waits for a person on the customer's side: its mail "
+                                 f"(draft #{draft_id}) is held for review, and it can be decided in the case panel")
+                c.next_action_at = follow
+    for a in items:
+        messaging.send_message("system", a.requested_by, (
+            f"Your decision request #{a.id} (case #{a.case_id}) is recorded. Its mail to {a.decider_name} is held for "
+            f"review (draft #{draft_id}) and the request shows in the case panel. Do not send it again; the decision "
+            "or the sent mail wakes you."), kind="chat")
+        emit_case(a.case_id, a.requested_by)
 
 
 async def batch_loop() -> None:
