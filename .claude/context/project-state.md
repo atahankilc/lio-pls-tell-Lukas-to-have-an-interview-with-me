@@ -1,6 +1,6 @@
 # Project state
 
-_Last updated: Sat 12 Dec 2026, 19:05 CET. Update this file whenever the state changes._
+_Last updated: Sat 12 Dec 2026, 22:35 CET. Update this file whenever the state changes._
 
 ## Phase
 
@@ -9,7 +9,37 @@ built, tested (202 tests) and pushed to GitHub (`main`). The user decided to kee
 Spend so far (OpenAI): about USD 11 by the company (turns table) plus about USD 7 in
 benchmark runs (separate databases, not in the turns table; C's reports).
 
-## Now (Sat 12 Dec, 18:40 CET): read this first
+## Now (Sat 12 Dec, 22:35 CET): read this first
+
+- **The live company is paused (22:19).** OpenAI has answered every call with 429 "account not active, check
+  billing details" since 22:10; there is no Anthropic key, and the user does not want one ("anthropic'i boşver").
+  To resume: fix the OpenAI billing, then run `POST /api/runtime/resume` on :8000 (the API is up, pid in
+  `lsof -ti :8000`). The user is moving on to the demo video.
+- Main session, 19:05–22:35 (D-056 follow-ups, D-058 to D-066; all pushed, last 08b6f24):
+  - Money is counted only when the supplier's own evidence shows it coming back (D-060). The plan shows cases by
+    state, not "gains". Ten cases closed on our own notice were reopened. Late orders now carry their stock-out
+    exposure. Recovered so far: none.
+  - Goods already shipped are watched, not chased (D-061). Supplier and customer waits sleep until their date,
+    their reply, or our follow-up time (D-062, D-066). The idle guard no longer overrides a chosen date. This was
+    not yet measured live when the provider failed.
+  - Hand-steered cases are tagged `founder-hint` in Langfuse and counted apart (D-063). The team leaves no more
+    case hints: causes become general rules.
+  - A refused claim goes to the decider at once. The decision must offer pursuing the money (D-065). #22: the
+    decider chose to pursue, the escalation went to Boise's billing and contracts, and they forwarded it.
+  - The company learns (D-064): every customer-person mail is read for standing instructions, and an hourly
+    experience digest writes behaviour patterns per supplier or person, quote-checked. 37 patterns for 5 suppliers
+    and 4 people. They come first in the case briefing (the length cap used to cut them).
+  - Experiment `app/evals/experience_ab.py`, draft mode, 12 open cases with patterns hidden vs shown:
+    pointless asks 4/11 → 2/9, fits 64 % → 78 %, no pair worse. Small sample. The 33-case rerun at 22:0x is void
+    (OpenAI failing); rerun once the provider works.
+  - The 3D world (UI session): post office, rulebooks with learned patterns, vault, ships, jury lamp,
+    data-room reader, and a timeline in place of Replay.
+- State at 22:16: 34 open cases (28 waiting on suppliers, mostly dates on Mon 14 Dec; 6 on people at the customer),
+  40 closed (23 by the agents alone, 2 after a hint).
+- Uncommitted in the tree, not the main session's: the "Langfuse vizyonumuzun gerçekleşme durumu" session (overseer
+  experiment verdicts, role playbooks, D-067) and UI-session web files. They commit their own.
+
+## Now (Sat 12 Dec, 18:40 CET): earlier
 
 - Main session, 16:20–18:40 (D-045 to D-050, D-056; all live, pushed through 9009186):
   - Pace (D-045): an agent's next look at a case is at most 30 min ahead (`CASE_MAX_WAIT_MINUTES`); the overseer
