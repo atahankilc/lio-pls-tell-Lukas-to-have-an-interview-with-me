@@ -3,6 +3,7 @@ import { defineConfig } from "vite";
 
 export default defineConfig({
   plugins: [react()],
-  server: { port: 5173, strictPort: true },
+  // allowedHosts: lets a Cloudflare quick tunnel (*.trycloudflare.com) reach the dev server.
+  server: { port: 5173, strictPort: true, allowedHosts: [".trycloudflare.com"] },
   build: { chunkSizeWarningLimit: 1200 },
 });

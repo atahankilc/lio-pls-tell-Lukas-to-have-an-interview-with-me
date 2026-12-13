@@ -99,7 +99,8 @@ right.
 > But nothing binding leaves without a person. When a step would commit Acme's money or a date, the draft waits
 > here, with the whole case beside it. I change one line and say why: that edit becomes a rule every agent
 > follows, and the mail checker checks for it. Decisions come as one question with a recommendation. When I trust
-> the team with a supplier, I tell it: stop asking me. And I can ask any agent, any time, what it is doing.
+> The decision is always yours. Hand it over when you trust the team, or stay in every step. And I can ask any
+> agent, any time, what it is doing.
 
 ## 4. It learns, all the time (2:20–3:15)
 
@@ -153,6 +154,9 @@ beyond money". Then the vault in the overseer's office: at risk, claimed, recove
 > Atem now flags problems a median of [17] days before the part is needed, for about [seventy] cents a case.
 > [14] claims are out with suppliers. Recovered so far: zero. Money counts only when the supplier's own document
 > says it came back.
+>
+> And yes, we wrote a lot of email. That was on purpose: in the pilot we were learning Acme's people and suppliers,
+> and testing which way works. In production, Atem asks far less.
 
 ## 7. Business model (4:05–4:35)
 

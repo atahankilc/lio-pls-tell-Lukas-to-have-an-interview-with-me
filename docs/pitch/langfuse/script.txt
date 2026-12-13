@@ -1,0 +1,6 @@
+Atem runs on Langfuse. It is not a dashboard we bolted on. It is the nervous system of our company of agents.
+Every agent turn is one trace. Each model call is a generation, with tokens and cost. Each tool call is a span. All of it tagged with the agent, its role, its version and its case.
+On every finished turn, code checks score the work. Is the evidence really in the source? Was the human's decision respected? Did the mail go to an allowed recipient?
+Our two LLM judges are calibrated against gold datasets in Langfuse, with a measured error rate. And every score carries its evaluator version, so a looser judge never looks like a better agent.
+Then the loop closes. Our overseer agent reads those traces and scores, proposes a change, predicts its effect, tests it as an experiment, and keeps it only when the numbers agree.
+Langfuse is how our company manages itself.
